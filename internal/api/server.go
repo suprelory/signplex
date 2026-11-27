@@ -1,0 +1,295 @@
+package api
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
+	"signplex/internal/checkin"
+	"signplex/internal/service"
+	webui "signplex/web"
+)
+
+type server struct{ runner checkin.Runner }
+
+func New(runner checkin.Runner, adminToken string) http.Handler {
+	s := server{runner}
+	a := &access{token: adminToken, sessions: make(map[string]time.Time)}
+	r := chi.NewRouter()
+	r.Use(a.guardHost, http.NewCrossOriginProtection().Handler)
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				next.ServeHTTP(w, r)
+			})
+		})
+		r.Get("/session", a.session)
+		r.Post("/session", a.login)
+		r.Delete("/session", a.logout)
+		r.Group(func(r chi.Router) {
+			r.Use(a.require)
+			r.Get("/overview", s.overview)
+			r.Route("/sites", func(r chi.Router) {
+				r.Get("/", s.sites)
+				r.Post("/", s.createSite)
+				r.Patch("/{site}", s.editSite)
+				r.Post("/{site}/runs", s.run)
+				r.Route("/{site}/accounts", func(r chi.Router) {
+					r.Get("/", s.accounts)
+					r.Post("/", s.createAccount)
+					r.Route("/{account}", func(r chi.Router) {
+						r.Use(s.accountScope)
+						r.Patch("/", s.editAccount)
+						r.Put("/credential", s.rotate)
+						r.Post("/test", s.test)
+						r.Post("/runs", s.run)
+					})
+				})
+			})
+			r.Get("/runs", s.history)
+			r.Get("/runs/{run}", s.detail)
+			r.Post("/runs/{run}/verify", s.verify)
+		})
+		r.NotFound(func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") })
+	})
+	files := http.FileServerFS(webui.Assets())
+	r.Get("/*", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		files.ServeHTTP(w, r)
+	})
+	return r
+}
+
+func jsonResponse(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func fail(w http.ResponseWriter, status int, message string) {
+	jsonResponse(w, status, map[string]string{"error": message})
+}
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if typ != "application/json" {
+		fail(w, http.StatusUnsupportedMediaType, "请使用 JSON 请求")
+		return false
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
+	d.DisallowUnknownFields()
+	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
+		fail(w, http.StatusBadRequest, "请求内容无效或过长")
+		return false
+	}
+	return true
+}
+
+func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any, err error) {
+	if err == nil {
+		jsonResponse(w, status, v)
+		return
+	}
+	var dbErr *sqlite.Error
+	var invalid service.InvalidInput
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		fail(w, 404, "找不到指定的站点、账号或任务")
+	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts):
+		fail(w, 409, err.Error())
+	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+		fail(w, 409, "站点地址、站内账号名或 PAT 已存在")
+	case errors.As(err, &invalid):
+		fail(w, 400, invalid.Error())
+	default:
+		if s.runner.Logger != nil && r.Context().Err() == nil {
+			s.runner.Logger.ErrorContext(r.Context(), "management operation failed", "error", err)
+		}
+		fail(w, 500, "操作未能完成，请检查服务日志")
+	}
+}
+
+func siteID(r *http.Request) string    { return chi.URLParam(r, "site") }
+func accountID(r *http.Request) string { return chi.URLParam(r, "account") }
+
+func (s server) sites(w http.ResponseWriter, r *http.Request) {
+	v, e := service.Sites(r.Context(), s.runner.DB)
+	s.result(w, r, 200, v, e)
+}
+
+func (s server) createSite(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Name      string `json:"name"`
+		URL       string `json:"base_url"`
+		Zone      string `json:"timezone"`
+		Cron      string `json:"default_cron"`
+		AllowHTTP bool   `json:"allow_http"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	v, e := s.runner.AddSite(r.Context(), b.Name, b.URL, b.Zone, b.Cron, b.AllowHTTP)
+	s.result(w, r, 201, v, e)
+}
+
+func (s server) editSite(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Name      *string `json:"name"`
+		URL       *string `json:"base_url"`
+		Zone      *string `json:"timezone"`
+		Cron      *string `json:"default_cron"`
+		Enabled   *bool   `json:"enabled"`
+		AllowHTTP bool    `json:"allow_http"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	v, e := s.runner.EditSite(r.Context(), siteID(r), service.SiteEdit{Name: b.Name, URL: b.URL, Timezone: b.Zone, Cron: b.Cron, Enabled: b.Enabled, AllowHTTP: b.AllowHTTP})
+	s.result(w, r, 200, v, e)
+}
+
+func (s server) accounts(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if _, err := service.SiteByID(ctx, s.runner.DB, siteID(r)); err != nil {
+		s.result(w, r, 200, nil, err)
+		return
+	}
+	v, e := service.Accounts(ctx, s.runner.DB, siteID(r))
+	s.result(w, r, 200, v, e)
+}
+
+func (s server) createAccount(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Name  string `json:"name"`
+		Token string `json:"token"`
+		Cron  string `json:"cron_override"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	v, e := s.runner.AddAccount(r.Context(), siteID(r), b.Name, b.Token, b.Cron)
+	s.result(w, r, 201, v, e)
+}
+
+// Account ownership is immutable. Check both path IDs before every nested operation.
+func (s server) accountScope(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, e := service.AccountInSite(r.Context(), s.runner.DB, siteID(r), accountID(r)); e != nil {
+			s.result(w, r, 200, nil, e)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s server) editAccount(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Name    *string `json:"name"`
+		Cron    *string `json:"cron_override"`
+		Enabled *bool   `json:"enabled"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	v, e := s.runner.EditAccount(r.Context(), accountID(r), service.AccountEdit{Name: b.Name, Override: b.Cron, Enabled: b.Enabled})
+	s.result(w, r, 200, v, e)
+}
+
+func (s server) rotate(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Token string `json:"token"`
+	}
+	if !decode(w, r, &b) {
+		return
+	}
+	e := s.runner.Rotate(r.Context(), accountID(r), b.Token)
+	s.result(w, r, 200, struct{}{}, e)
+}
+
+func (s server) test(w http.ResponseWriter, r *http.Request) {
+	v, e := s.runner.TestAccount(r.Context(), accountID(r))
+	s.result(w, r, 200, v, e)
+}
+
+func (s server) run(w http.ResponseWriter, r *http.Request) {
+	site, account := siteID(r), accountID(r)
+	if account != "" {
+		site = ""
+	}
+	v, e := s.runner.Execute(r.Context(), site, account, false)
+	s.result(w, r, 200, v, e)
+}
+
+func (s server) history(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	offset := 0
+	var err error
+	if q.Has("offset") {
+		offset, err = strconv.Atoi(q.Get("offset"))
+		if err != nil || offset < 0 {
+			fail(w, 400, "分页起点无效")
+			return
+		}
+	}
+	day := q.Get("day")
+	if day != "" {
+		if _, err := time.Parse(time.DateOnly, day); err != nil {
+			fail(w, 400, "日期格式应为 YYYY-MM-DD")
+			return
+		}
+	}
+	const size = 30
+	items, e := s.runner.HistoryPage(r.Context(), q.Get("site_id"), q.Get("account_id"), day, size+1, offset)
+	more := len(items) > size
+	if more {
+		items = items[:size]
+	}
+	s.result(w, r, 200, map[string]any{"items": items, "has_more": more}, e)
+}
+
+func runID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, e := strconv.ParseInt(chi.URLParam(r, "run"), 10, 64)
+	if e != nil || id < 1 {
+		fail(w, 400, "任务 ID 必须是正整数")
+		return 0, false
+	}
+	return id, true
+}
+
+func (s server) detail(w http.ResponseWriter, r *http.Request) {
+	id, ok := runID(w, r)
+	if !ok {
+		return
+	}
+	v, e := s.runner.History(r.Context(), "", "", "", id)
+	if e != nil {
+		s.result(w, r, 200, nil, e)
+		return
+	}
+	jsonResponse(w, 200, v[0])
+}
+
+func (s server) verify(w http.ResponseWriter, r *http.Request) {
+	id, ok := runID(w, r)
+	if !ok {
+		return
+	}
+	v, e := s.runner.Verify(r.Context(), id)
+	s.result(w, r, 200, v, e)
+}

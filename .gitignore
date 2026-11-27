@@ -1,7 +1,11 @@
 /dist/
 /signplex
 /signplex.exe
+/.env
+/data/
 signplex.db
 signplex.db-*
 master.key
 .signplex-key-*
+/web/node_modules/
+/web/dist/

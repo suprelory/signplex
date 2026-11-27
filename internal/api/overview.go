@@ -1,0 +1,89 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"time"
+
+	"signplex/internal/checkin"
+	"signplex/internal/service"
+)
+
+type siteView struct {
+	service.Site
+	Accounts []service.Account `json:"accounts"`
+	Today    map[string]string `json:"today"`
+}
+type activity struct {
+	Total     int `json:"total"`
+	Completed int `json:"completed"`
+}
+type overview struct {
+	AsOf     int64       `json:"as_of"`
+	Sites    []siteView  `json:"sites"`
+	Activity [7]activity `json:"activity"`
+}
+
+func (s server) overview(w http.ResponseWriter, r *http.Request) {
+	v, err := s.snapshot(r.Context())
+	s.result(w, r, 200, v, err)
+}
+
+func (s server) snapshot(ctx context.Context) (overview, error) {
+	now := s.runner.Now()
+	result := overview{AsOf: now.Unix(), Sites: []siteView{}}
+	tx, err := s.runner.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	sites, err := service.Sites(ctx, tx)
+	if err != nil {
+		return result, err
+	}
+	for _, site := range sites {
+		accounts, err := service.Accounts(ctx, tx, site.ID)
+		if err != nil {
+			return result, err
+		}
+		loc, err := time.LoadLocation(site.Timezone)
+		if err != nil {
+			return result, err
+		}
+		today := now.In(loc)
+		days := make(map[string]int, 7)
+		for i := range 7 {
+			days[today.AddDate(0, 0, i-6).Format(time.DateOnly)] = i
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT r.account_id,r.target_day,r.state FROM accounts a
+			JOIN runs r ON r.account_id=a.id WHERE a.site_id=? AND r.target_day BETWEEN ? AND ?`,
+			site.ID, today.AddDate(0, 0, -6).Format(time.DateOnly), today.Format(time.DateOnly))
+		if err != nil {
+			return result, err
+		}
+		view := siteView{Site: site, Accounts: accounts, Today: map[string]string{}}
+		for rows.Next() {
+			var run checkin.Run
+			if err = rows.Scan(&run.AccountID, &run.Day, &run.State); err != nil {
+				rows.Close()
+				return result, err
+			}
+			i := days[run.Day]
+			result.Activity[i].Total++
+			if run.Complete() {
+				result.Activity[i].Completed++
+			}
+			if i == 6 {
+				view.Today[run.AccountID] = run.State
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return result, err
+		}
+		result.Sites = append(result.Sites, view)
+	}
+	return result, tx.Commit()
+}

@@ -33,10 +33,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: .go-version
+      - uses: ./.github/actions/build-web
       - name: Check formatting and module files
         if: runner.os == 'Linux'
         run: |
-          unformatted=$(gofmt -l .)
+          unformatted=$(gofmt -l cmd internal web/embed.go)
           if [[ -n "$unformatted" ]]; then
             printf 'Run gofmt on these files:\n%s\n' "$unformatted"
             exit 1
@@ -46,7 +47,7 @@ jobs:
         run: go vet ./...
       - name: Test with the race detector
         run: go test -race -count=1 -timeout=5m ./...
-      - name: Build and run the CLI
+      - name: Build the server and check its entry point
         env:
           CGO_ENABLED: '0'
         run: |
@@ -65,5 +66,19 @@ jobs:
       - name: Build and run with a persistent data volume
         run: |
           docker build --tag signplex:ci .
-          docker run --rm --volume signplex-ci:/data signplex:ci init
-          docker run --rm --volume signplex-ci:/data signplex:ci run --due --json
+          docker run -d --name signplex-ci -p 127.0.0.1:18080:8080 -v signplex-ci:/data \
+            -e SIGNPLEX_ADMIN_TOKEN=ci-test signplex:ci
+          trap 'docker logs signplex-ci; docker rm -f signplex-ci' EXIT
+          base=http://127.0.0.1:18080
+          login() {
+            curl --retry 15 --retry-connrefused --retry-delay 1 -fsS "$base/" | grep 'id="root"'
+            curl -fsS -c cookie -H 'Content-Type: application/json' \
+              -d '{"token":"ci-test"}' "$base/api/v1/session" | jq -e .authenticated
+          }
+          login
+          curl -fsS -b cookie -H 'Content-Type: application/json' \
+            -d '{"name":"ci","base_url":"https://example.invalid","timezone":"UTC","default_cron":"0 8 * * *"}' \
+            "$base/api/v1/sites" | jq -e '.name == "ci"'
+          docker restart signplex-ci
+          login
+          curl -fsS -b cookie "$base/api/v1/overview" | jq -e '.sites[0].name == "ci"'

@@ -64,6 +64,15 @@ func (r Run) Complete() bool {
 }
 
 func (w Runner) History(ctx context.Context, site, account, day string, id int64) ([]Run, error) {
+	return w.history(ctx, site, account, day, id, 0, 0)
+}
+
+// HistoryPage lists a bounded portion of the history without loading attempt details.
+func (w Runner) HistoryPage(ctx context.Context, site, account, day string, limit, offset int) ([]Run, error) {
+	return w.history(ctx, site, account, day, 0, limit, offset)
+}
+
+func (w Runner) history(ctx context.Context, site, account, day string, id int64, limit, offset int) ([]Run, error) {
 	if day != "" {
 		if _, err := time.Parse(time.DateOnly, day); err != nil {
 			return nil, fmt.Errorf("日期格式应为 YYYY-MM-DD")
@@ -87,7 +96,12 @@ func (w Runner) History(ctx context.Context, site, account, day string, id int64
 		query += " AND r.id=?"
 		args = append(args, id)
 	}
-	rows, err := w.DB.QueryContext(ctx, query+" ORDER BY r.target_day DESC,r.id DESC", args...)
+	query += " ORDER BY r.target_day DESC,r.id DESC"
+	if limit > 0 {
+		query += " LIMIT ? OFFSET ?"
+		args = append(args, limit, offset)
+	}
+	rows, err := w.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +145,11 @@ type item struct {
 	site string
 }
 
+var (
+	ErrSiteDisabled    = errors.New("站点已停用")
+	ErrAccountDisabled = errors.New("账号已停用")
+)
+
 func ensure(ctx context.Context, tx *sql.Tx, s service.Site, a service.Account, now time.Time, mode string) (item, error) {
 	loc, err := time.LoadLocation(s.Timezone)
 	if err != nil {
@@ -161,7 +180,7 @@ func (w Runner) manual(ctx context.Context, siteID, accountID string) (items []i
 			return x
 		}
 		if !s.Enabled {
-			return errors.New("站点已停用")
+			return ErrSiteDisabled
 		}
 		if accountID == "" {
 			accounts, x = service.Accounts(ctx, tx, siteID)
@@ -173,7 +192,7 @@ func (w Runner) manual(ctx context.Context, siteID, accountID string) (items []i
 		for _, a := range accounts {
 			if !a.Enabled {
 				if accountID != "" {
-					return errors.New("账号已停用")
+					return ErrAccountDisabled
 				}
 				continue
 			}
@@ -291,7 +310,7 @@ func summarize(runs []Run) Batch {
 func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled bool) (Batch, error) {
 	switch {
 	case scheduled && (siteID != "" || accountID != ""), !scheduled && (siteID == "") == (accountID == ""):
-		return Batch{}, errors.New("run 需要恰好一个范围 --due、--site 或 --account")
+		return Batch{}, errors.New("请选择一个执行范围：到期任务、站点或账号")
 	}
 	var items []item
 	var err error

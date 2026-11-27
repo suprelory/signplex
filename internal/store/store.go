@@ -59,7 +59,7 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		}
 	}()
 	if _, err = db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
-		return nil, fmt.Errorf("打开数据库失败，请检查数据目录或先执行 init: %w", err)
+		return nil, fmt.Errorf("打开数据库失败，请检查数据目录: %w", err)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -77,7 +77,7 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 			return nil, err
 		}
 	case fresh:
-		return nil, errors.New("请先执行 init")
+		return nil, errors.New("数据库尚未初始化")
 	case version != 1:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

@@ -1,0 +1,16 @@
+name: Build web interface
+description: Type-check and bundle the management interface for go:embed
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: '24'
+        package-manager-cache: false
+    - name: Install and build
+      shell: bash
+      working-directory: web
+      run: |
+        manager=$(node -p 'require("./package.json").packageManager')
+        npm exec --yes --package="$manager" -- pnpm install --frozen-lockfile
+        npm exec --yes --package="$manager" -- pnpm run build

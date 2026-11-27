@@ -9,7 +9,7 @@ builds:
     goos: [linux, windows]
     goarch: [amd64, arm64]
     flags: [-mod=readonly, -trimpath]
-    ldflags: ['-s -w']
+    ldflags: ['-s -w -X main.version={{ .Version }}']
 
 archives:
   - name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'

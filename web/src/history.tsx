@@ -1,0 +1,352 @@
+import { useEffect, useState } from 'react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  ListFilter,
+  ListTree,
+  LoaderCircle,
+  RotateCw,
+} from 'lucide-react'
+import { api, clock, completed, label, message, number } from './api'
+import type { Batch, Page, Run, SiteView } from './api'
+import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
+import type { Controls } from './ui'
+
+export function History({ sites, revision, ui }: { sites: SiteView[]; revision: number; ui: Controls }) {
+  const [site, setSite] = useState('')
+  const [account, setAccount] = useState('')
+  const [day, setDay] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [page, setPage] = useState<Page | null>(null)
+  const [error, setError] = useState('')
+  const selected = sites.find((s) => s.site_id === site)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    const query = new URLSearchParams({
+      site_id: site,
+      account_id: account,
+      day,
+      offset: String(offset),
+    })
+    setError('')
+    api<Page>('/runs?' + query, 'GET', undefined, ctrl.signal)
+      .then((data) => {
+        if (!ctrl.signal.aborted) setPage(data)
+      })
+      .catch((err) => {
+        if (!ctrl.signal.aborted) setError(message(err))
+      })
+    return () => ctrl.abort()
+  }, [site, account, day, offset, revision])
+  function filter(change: () => void) {
+    setPage(null)
+    setOffset(0)
+    change()
+  }
+  return (
+    <>
+      <PageHead title="执行记录" sub="按业务日期查询签到结果，查看每个任务的请求与回执" />
+      <section className="panel">
+        <PanelHead title="签到记录" icon={ClipboardList} />
+        <div className="filters">
+          <ListFilter size={17} />
+          <label>
+            站点
+            <select
+              aria-label="按站点筛选"
+              value={site}
+              onChange={(e) =>
+                filter(() => {
+                  setSite(e.target.value)
+                  setAccount('')
+                })
+              }
+            >
+              <option value="">全部站点</option>
+              {sites.map((s) => (
+                <option key={s.site_id} value={s.site_id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            账号
+            <select
+              aria-label="按账号筛选"
+              disabled={!selected}
+              value={account}
+              onChange={(e) => filter(() => setAccount(e.target.value))}
+            >
+              <option value="">全部账号</option>
+              {selected?.accounts.map((a) => (
+                <option key={a.account_id} value={a.account_id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            业务日期
+            <input type="date" value={day} onChange={(e) => filter(() => setDay(e.target.value))} />
+          </label>
+          {(site || day) && (
+            <button
+              className="quiet"
+              onClick={() =>
+                filter(() => {
+                  setSite('')
+                  setAccount('')
+                  setDay('')
+                })
+              }
+            >
+              重置
+            </button>
+          )}
+        </div>
+        {error ? (
+          <Problem text={error} />
+        ) : !page ? (
+          <p className="loading" role="status">
+            正在读取记录…
+          </p>
+        ) : page.items.length === 0 ? (
+          <Empty
+            icon={ClipboardList}
+            title={site || day ? '没有匹配的记录' : '还没有执行记录'}
+            detail={
+              site || day
+                ? '可调整站点、账号或日期筛选条件。'
+                : '定时或手动完成第一次签到后，结果将在这里显示。'
+            }
+          />
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>业务日期</th>
+                  <th>站点 / 账号</th>
+                  <th>签到状态</th>
+                  <th>触发方式</th>
+                  <th>奖励额度</th>
+                  <th aria-label="详情" />
+                </tr>
+              </thead>
+              <tbody>
+                {page.items.map((run) => (
+                  <tr key={run.run_id}>
+                    <td className="numeric">{run.target_day}</td>
+                    <td>
+                      <strong>{run.account_name}</strong>
+                      <small>{sites.find((s) => s.site_id === run.site_id)?.name}</small>
+                    </td>
+                    <td>
+                      <StateTag value={run.state} />
+                    </td>
+                    <td>{run.first_trigger === 'manual' ? '手动' : '定时'}</td>
+                    <td className="numeric">
+                      {run.reward_quota === null ? '—' : number(run.reward_quota)}
+                    </td>
+                    <td>
+                      <button className="quiet" onClick={() => ui.open({ kind: 'run', id: run.run_id })}>
+                        详情
+                        <ChevronRight size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {page && (offset > 0 || page.has_more) && (
+          <div className="pager">
+            <button
+              className="secondary compact"
+              disabled={offset === 0}
+              onClick={() => {
+                setPage(null)
+                setOffset(offset - 30)
+              }}
+            >
+              <ChevronLeft />
+              上一页
+            </button>
+            <span>第 {offset / 30 + 1} 页</span>
+            <button
+              className="secondary compact"
+              disabled={!page.has_more}
+              onClick={() => {
+                setPage(null)
+                setOffset(offset + 30)
+              }}
+            >
+              下一页
+              <ChevronRight />
+            </button>
+          </div>
+        )}
+      </section>
+    </>
+  )
+}
+
+export function RunDetail({
+  id,
+  close,
+  changed,
+}: {
+  id: number
+  close: () => void
+  changed: () => void
+}) {
+  const [run, setRun] = useState<Run | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [reload, setReload] = useState(0)
+  const path = '/runs/' + id
+  useEffect(() => {
+    const ctrl = new AbortController()
+    setError('')
+    api<Run>(path, 'GET', undefined, ctrl.signal)
+      .then((r) => {
+        if (!ctrl.signal.aborted) setRun(r)
+      })
+      .catch((err) => {
+        if (!ctrl.signal.aborted) setError(message(err))
+      })
+    return () => ctrl.abort()
+  }, [path, reload])
+  async function verify() {
+    setBusy(true)
+    setError('')
+    try {
+      await api(path + '/verify', 'POST')
+      setReload((n) => n + 1)
+      changed()
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal
+      title={'任务 #' + id}
+      sub={(run && run.account_name + ' / ' + run.target_day) || undefined}
+      close={close}
+    >
+      <div className="form-body">
+        {error && <Problem text={error} />}
+        {run ? (
+          <>
+            <dl className="detail-list">
+              <div>
+                <dt>结果</dt>
+                <dd>
+                  <StateTag value={run.state} />
+                </dd>
+              </div>
+              <div>
+                <dt>站点时区</dt>
+                <dd>{run.timezone}</dd>
+              </div>
+              {run.reason && (
+                <div>
+                  <dt>原因</dt>
+                  <dd>{label(run.reason)}</dd>
+                </div>
+              )}
+              <div>
+                <dt>奖励额度</dt>
+                <dd>{run.reward_quota === null ? '—' : number(run.reward_quota) + ' quota'}</dd>
+              </div>
+              {run.next_try_at && (
+                <div>
+                  <dt>下次尝试</dt>
+                  <dd>{clock(run.next_try_at, run.timezone, true)}</dd>
+                </div>
+              )}
+              {run.remote_day && (
+                <div>
+                  <dt>回执日期</dt>
+                  <dd>{run.remote_day}</dd>
+                </div>
+              )}
+            </dl>
+            <h3 className="attempt-heading">
+              <ListTree size={17} />
+              请求尝试
+            </h3>
+            {!run.attempts?.length ? (
+              <p className="hint">还没有请求尝试。</p>
+            ) : (
+              <ol className="attempts">
+                {run.attempts.map((a, i) => (
+                  <li key={i}>
+                    <div className="attempt-dot" />
+                    <div>
+                      <strong>
+                        {{ status: '查询签到状态', submit: '提交签到', verify: '核对远端记录' }[
+                          a.step
+                        ] ?? a.step}
+                      </strong>
+                      <small>
+                        {clock(a.started_at, run.timezone, true)} · 凭据 v{a.credential_version}
+                        {a.http_status ? ' · HTTP ' + a.http_status : ''}
+                      </small>
+                    </div>
+                    <span>{a.finished_at ? label(a.result_code) : '进行中'}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </>
+        ) : (
+          !error && <p role="status">正在读取任务…</p>
+        )}
+      </div>
+      <footer className="modal-footer">
+        <button className="secondary" onClick={close}>
+          关闭
+        </button>
+        {run && !completed(run.state) && (
+          <button className="primary" disabled={busy} onClick={verify}>
+            {busy ? <LoaderCircle className="spin" /> : <RotateCw />}只读核对
+          </button>
+        )}
+      </footer>
+    </Modal>
+  )
+}
+
+export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => void; ui: Controls }) {
+  return (
+    <Modal
+      title="签到结果"
+      sub={`完成 ${batch.completed} / ${batch.total} 个账号 · 本次新领 ${number(batch.new_quota)} quota`}
+      close={close}
+    >
+      <div className="form-body batch-list">
+        {batch.accounts.map((r) => (
+          <button key={r.run_id} onClick={() => ui.open({ kind: 'run', id: r.run_id })}>
+            <span>
+              <strong>{r.account_name}</strong>
+              <small>{r.reason ? label(r.reason) : r.target_day}</small>
+            </span>
+            <StateTag value={r.state} />
+            <ChevronRight size={15} />
+          </button>
+        ))}
+      </div>
+      <footer className="modal-footer">
+        <button className="primary" onClick={close}>
+          完成
+        </button>
+      </footer>
+    </Modal>
+  )
+}

@@ -1,0 +1,172 @@
+export interface Account {
+  account_id: string
+  site_id: string
+  name: string
+  cron_override?: string
+  enabled: boolean
+  credential_version: number
+  next_due_at: number | null
+}
+export interface Site {
+  site_id: string
+  name: string
+  base_url: string
+  timezone: string
+  default_cron: string
+  enabled: boolean
+}
+export interface SiteView extends Site {
+  accounts: Account[]
+  today: Record<string, string>
+}
+export interface DayActivity {
+  total: number
+  completed: number
+}
+export interface Overview {
+  as_of: number
+  sites: SiteView[]
+  activity: DayActivity[]
+}
+export interface Attempt {
+  step: string
+  credential_version: number
+  started_at: number
+  finished_at: number | null
+  http_status: number | null
+  result_code?: string
+}
+export interface Run {
+  run_id: number
+  site_id: string
+  account_id: string
+  account_name: string
+  target_day: string
+  timezone: string
+  first_trigger: string
+  state: string
+  reason?: string
+  reward_quota: number | null
+  next_try_at: number | null
+  remote_day?: string
+  attempts?: Attempt[]
+}
+export interface Batch {
+  total: number
+  completed: number
+  newly_signed: number
+  new_quota: number
+  accounts: Run[]
+}
+export interface Session {
+  authenticated: boolean
+  protected: boolean
+}
+export interface Page {
+  items: Run[]
+  has_more: boolean
+}
+
+export async function api<T>(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch('/api/v1' + path, {
+    method,
+    signal,
+    credentials: 'same-origin',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (response.status === 204) return undefined as T
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    if (response.status === 401 && path !== '/session') window.dispatchEvent(new Event('signplex:login'))
+    throw new Error(result.error || `请求失败（HTTP ${response.status}）`)
+  }
+  return result as T
+}
+export const sitePath = (site: Site) => '/sites/' + encodeURIComponent(site.site_id)
+export const accountPath = (site: Site, account: Account) =>
+  sitePath(site) + '/accounts/' + encodeURIComponent(account.account_id)
+export const completed = (state?: string) =>
+  ['signed', 'already_signed', 'confirmed'].includes(state ?? '')
+export function eligible(site: SiteView) {
+  return site.accounts.filter((a) => site.enabled && a.enabled)
+}
+export function upcoming(sites: SiteView[]) {
+  return sites
+    .flatMap((site) =>
+      eligible(site).flatMap((account) =>
+        account.next_due_at === null ? [] : [{ site, account, at: account.next_due_at }],
+      ),
+    )
+    .sort((a, b) => a.at - b.at)
+}
+
+const labels: Record<string, string> = {
+  signed: '签到成功',
+  already_signed: '已签到',
+  confirmed: '已核实',
+  pending: '等待执行',
+  checking: '查询中',
+  submitting: '提交中',
+  verifying: '核对中',
+  needs_action: '需处理',
+  failed: '失败',
+  unknown: '待确认',
+  expired: '已过期',
+  ready: '连接正常',
+  auth_invalid: '凭据无效',
+  scope_denied: '权限不足',
+  feature_disabled: '站点未开启签到',
+  interaction_required: '需要交互验证',
+  rate_limit: '站点限流',
+  remote_unavailable: '站点暂不可用',
+  network: '网络连接失败',
+  date_mismatch: '站点日期不一致',
+  invalid_response: '响应格式异常',
+  business_error: '站点返回业务错误',
+  redirect: '站点返回重定向',
+  forbidden: '站点拒绝访问',
+  http_error: '请求失败',
+  paused: '已暂停',
+  interrupted: '执行中断',
+  no_record: '未找到对应日期记录',
+  credential_changed: '凭据已更新',
+  duplicate: '当日已签到',
+  past_day: '目标日期已过',
+  response_too_large: '站点响应过大',
+}
+export const label = (value?: string) => (value ? (labels[value] ?? value) : '—')
+export const message = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
+export const number = (value: number) => value.toLocaleString('zh-CN')
+export function clock(at: number, zone?: string, withDate = false) {
+  const options: Intl.DateTimeFormatOptions = {
+    timeZone: zone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    ...(withDate ? { month: '2-digit', day: '2-digit' } as const : {}),
+  }
+  const date = new Date(at * 1000)
+  try {
+    return date.toLocaleTimeString('zh-CN', options)
+  } catch (err) {
+    // Browsers and the embedded Go timezone database may support different IANA aliases.
+    if (!(err instanceof RangeError)) throw err
+    return date.toLocaleTimeString('zh-CN', { ...options, timeZone: 'UTC' }) + ' UTC'
+  }
+}
+export function dailyTime(cron: string) {
+  const match = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/.exec(cron.trim())
+  return match && Number(match[1]) < 60 && Number(match[2]) < 24
+    ? match[2].padStart(2, '0') + ':' + match[1].padStart(2, '0')
+    : ''
+}
+export function planLabel(expr: string) {
+  const time = dailyTime(expr)
+  return time ? '每天 ' + time : expr
+}

@@ -1,0 +1,11 @@
+services:
+  signplex:
+    image: "${SIGNPLEX_IMAGE:-ghcr.io/suprelory/signplex:latest}"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SIGNPLEX_HOST_PORT:-8080}:8080"
+    environment:
+      SIGNPLEX_ADMIN_TOKEN: "${SIGNPLEX_ADMIN_TOKEN:?请在 .env 或宿主机环境中设置 SIGNPLEX_ADMIN_TOKEN}"
+      SIGNPLEX_LOG_LEVEL: "${SIGNPLEX_LOG_LEVEL:-WARN}"
+    volumes:
+      - ./data:/data

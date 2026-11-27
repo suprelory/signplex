@@ -35,6 +35,14 @@ type Account struct {
 	Box      []byte `json:"-"`
 }
 type Config struct{ *store.Store }
+
+// InvalidInput is a configuration error suitable for display in a form.
+type InvalidInput string
+
+func (e InvalidInput) Error() string { return string(e) }
+
+var ErrSiteHasAccounts = errors.New("已绑定账号，迁移地址请建立新站点")
+
 type SiteEdit struct {
 	Name, URL, Timezone, Cron *string
 	Enabled                   *bool
@@ -48,17 +56,17 @@ type AccountEdit struct {
 func NormalizeURL(raw string, allowHTTP bool) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(raw, "#\\") {
-		return "", errors.New("站点地址无效或含凭据、查询或片段")
+		return "", InvalidInput("站点地址无效或含凭据、查询或片段")
 	}
 	if u.Scheme != "https" && !(allowHTTP && u.Scheme == "http") {
-		return "", errors.New("请使用 HTTPS，明文 HTTP 需显式指定 --allow-http")
+		return "", InvalidInput("请使用 HTTPS，或在站点设置中允许明文 HTTP")
 	}
 	host := strings.ToLower(u.Hostname())
 	port := u.Port()
 	if port != "" {
 		n, err := strconv.ParseUint(port, 10, 16)
 		if err != nil || n == 0 {
-			return "", errors.New("站点端口应在 1 到 65535 之间")
+			return "", InvalidInput("站点端口应在 1 到 65535 之间")
 		}
 		port = strconv.FormatUint(n, 10)
 	}
@@ -70,7 +78,7 @@ func NormalizeURL(raw string, allowHTTP bool) (string, error) {
 	u.Host = host
 	for _, part := range strings.Split(u.Path, "/") {
 		if part == "." || part == ".." {
-			return "", errors.New("部署路径不能包含相对路径段")
+			return "", InvalidInput("部署路径不能包含相对路径段")
 		}
 	}
 	return strings.TrimRight(u.String(), "/"), nil
@@ -78,7 +86,7 @@ func NormalizeURL(raw string, allowHTTP bool) (string, error) {
 
 func validName(name string) error {
 	if strings.TrimSpace(name) == "" {
-		return errors.New("名称不能为空")
+		return InvalidInput("名称不能为空")
 	}
 	return nil
 }
@@ -93,11 +101,7 @@ func (c Config) AddSite(ctx context.Context, name, raw, zone, expr string, allow
 	if err != nil {
 		return s, err
 	}
-	p, err := schedule.Parse(expr, zone)
-	if err != nil {
-		return s, err
-	}
-	if _, err = p.NextUnix(c.Now()); err != nil {
+	if _, err = due(s, Account{Enabled: true}, c.Now()); err != nil {
 		return s, err
 	}
 	_, err = c.DB.ExecContext(ctx, "INSERT INTO sites(id,name,base_url,timezone,default_cron) VALUES (?,?,?,?,?)", s.ID, s.Name, s.BaseURL, zone, expr)
@@ -115,8 +119,8 @@ func scanSite(r scanner) (s Site, err error) {
 func SiteByID(ctx context.Context, q store.Queryer, id string) (Site, error) {
 	return scanSite(q.QueryRowContext(ctx, siteSelect+" WHERE id=?", id))
 }
-func (c Config) Sites(ctx context.Context) ([]Site, error) {
-	rows, err := c.DB.QueryContext(ctx, siteSelect+" ORDER BY name,id")
+func Sites(ctx context.Context, q store.Queryer) ([]Site, error) {
+	rows, err := q.QueryContext(ctx, siteSelect+" ORDER BY name,id")
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +144,9 @@ func scanAccount(r scanner) (a Account, err error) {
 }
 func AccountByID(ctx context.Context, q store.Queryer, id string) (Account, error) {
 	return scanAccount(q.QueryRowContext(ctx, accountSelect+" WHERE id=?", id))
+}
+func AccountInSite(ctx context.Context, q store.Queryer, siteID, accountID string) (Account, error) {
+	return scanAccount(q.QueryRowContext(ctx, accountSelect+" WHERE site_id=? AND id=?", siteID, accountID))
 }
 func Accounts(ctx context.Context, q store.Queryer, siteID string) ([]Account, error) {
 	rows, err := q.QueryContext(ctx, accountSelect+" WHERE site_id=? ORDER BY name,id", siteID)
@@ -169,11 +176,11 @@ func Plan(s Site, a Account) (schedule.Plan, error) {
 func due(s Site, a Account, now time.Time) (*int64, error) {
 	p, err := Plan(s, a)
 	if err != nil {
-		return nil, err
+		return nil, InvalidInput(err.Error())
 	}
 	n, err := p.NextUnix(now)
 	if err != nil {
-		return nil, err
+		return nil, InvalidInput(err.Error())
 	}
 	if !s.Enabled || !a.Enabled {
 		return nil, nil
@@ -205,7 +212,7 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 					return x
 				}
 				if exists {
-					return errors.New("已绑定账号，迁移地址请建立新站点")
+					return ErrSiteHasAccounts
 				}
 			}
 		}
@@ -248,7 +255,7 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 
 func tokenOK(token string) error {
 	if token == "" || strings.IndexFunc(token, func(r rune) bool { return r <= 32 || r >= 127 }) >= 0 {
-		return errors.New("PAT 为空或含无效字符")
+		return InvalidInput("PAT 为空或含无效字符")
 	}
 	return nil
 }
