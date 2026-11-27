@@ -1,0 +1,7 @@
+/dist/
+/signplex
+/signplex.exe
+signplex.db
+signplex.db-*
+master.key
+.signplex-key-*

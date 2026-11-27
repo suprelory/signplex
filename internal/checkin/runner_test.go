@@ -1,0 +1,506 @@
+package checkin
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"signplex/internal/newapi"
+	"signplex/internal/service"
+	"signplex/internal/store"
+)
+
+const today = "2026-11-27"
+
+type fixture struct {
+	Runner
+	dir   string
+	site  service.Site
+	clock *atomic.Int64
+}
+
+func setup(t *testing.T, handler http.HandlerFunc) *fixture {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	db, err := store.Open(t.Context(), dir, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Close() })
+	clock := new(atomic.Int64)
+	clock.Store(time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC).Unix())
+	db.Now = func() time.Time { return time.Unix(clock.Load(), 0).UTC() }
+	w := Runner{Config: service.Config{Store: db}, Client: newapi.New(nil)}
+	s, err := w.AddSite(t.Context(), "test", srv.URL+"/prefix", "UTC", "0 8 * * *", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{w, dir, s, clock}
+}
+func (f *fixture) account(t *testing.T, name, token string) service.Account {
+	t.Helper()
+	a, err := f.AddAccount(t.Context(), f.site.ID, name, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+func runOne(t *testing.T, w Runner, a service.Account) Run {
+	t.Helper()
+	b, err := w.Execute(t.Context(), "", a.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Accounts) != 1 {
+		t.Fatalf("expected 1 run, got %+v", b)
+	}
+	return b.Accounts[0]
+}
+func flags(w http.ResponseWriter, enabled, turnstile bool) {
+	json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]bool{"checkin_enabled": enabled, "turnstile_check": turnstile}})
+}
+func status(w http.ResponseWriter, checked bool, records ...map[string]any) {
+	if records == nil {
+		records = []map[string]any{}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]any{"stats": map[string]any{"checked_in_today": checked, "records": records}}})
+}
+func receipt(w http.ResponseWriter, day string, n int) {
+	json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]any{"checkin_date": day, "quota_awarded": n}})
+}
+func abortResponse(w http.ResponseWriter) {
+	conn, _, err := w.(http.Hijacker).Hijack()
+	if err == nil {
+		conn.Close()
+	}
+}
+
+func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
+	var probes, posts atomic.Int32
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/prefix/api/status":
+			if auth != "" {
+				t.Error("credential leaked to public endpoint")
+			}
+			probes.Add(1)
+			flags(w, true, false)
+		case "/prefix/api/user/checkin":
+			if auth == "Bearer expired" {
+				w.WriteHeader(401)
+				return
+			}
+			if auth != "Bearer work" && auth != "Bearer replacement" {
+				t.Error("wrong account")
+				w.WriteHeader(401)
+				return
+			}
+			if r.Method == "GET" {
+				if r.URL.Query().Get("month") != "2026-11" {
+					t.Error("wrong month")
+				}
+				status(w, false)
+				return
+			}
+			posts.Add(1)
+			receipt(w, today, 12)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	a := f.account(t, "work", "work")
+	b := f.account(t, "personal", "expired")
+	first, err := f.Execute(t.Context(), f.site.ID, "", false)
+	if err != nil || first.Completed != 1 || first.Total != 2 || first.NewQuota != 12 || posts.Load() != 1 || probes.Load() != 1 {
+		t.Fatalf("first batch %+v %v", first, err)
+	}
+	for _, r := range first.Accounts {
+		if r.AccountID == b.ID && (r.State != "needs_action" || r.Reason != "auth_invalid") {
+			t.Fatalf("bad rejection %+v", r)
+		}
+	}
+	second := runOne(t, f.Runner, a)
+	if second.NewlySigned || second.State != "signed" {
+		t.Fatalf("recount %+v", second)
+	}
+	if err = f.Rotate(t.Context(), b.ID, "replacement"); err != nil {
+		t.Fatal(err)
+	}
+	r := runOne(t, f.Runner, b)
+	if r.State != "signed" || posts.Load() != 2 {
+		t.Fatalf("rotation %+v", r)
+	}
+	h, err := f.History(t.Context(), f.site.ID, b.ID, today, r.ID)
+	if err != nil || len(h) != 1 || len(h[0].Attempts) != 3 || h[0].Attempts[2].Version != 2 {
+		t.Fatalf("attempt history %+v %v", h, err)
+	}
+}
+
+func TestDroppedReceiptOnlyReconciles(t *testing.T) {
+	for _, committed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "record_found", false: "unknown_after_retries"}[committed], func(t *testing.T) {
+			var posted atomic.Int32
+			f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/prefix/api/status" {
+					flags(w, true, false)
+					return
+				}
+				if r.Method == "POST" {
+					posted.Add(1)
+					abortResponse(w)
+					return
+				}
+				if committed && posted.Load() > 0 {
+					status(w, true, map[string]any{"checkin_date": today, "quota_awarded": 0})
+					return
+				}
+				status(w, false)
+			})
+			a := f.account(t, "user", "key")
+			r := runOne(t, f.Runner, a)
+			if committed {
+				if r.State != "confirmed" || r.NewlySigned || r.Reward == nil || *r.Reward != 0 {
+					t.Fatalf("bad recovery %+v", r)
+				}
+			} else {
+				for range 2 {
+					if r.State != "verifying" || r.NextTry == nil {
+						t.Fatalf("bad retry %+v", r)
+					}
+					f.clock.Store(*r.NextTry)
+					b, e := f.Execute(t.Context(), "", "", true)
+					if e != nil || len(b.Accounts) != 1 {
+						t.Fatalf("due %+v %v", b, e)
+					}
+					r = b.Accounts[0]
+				}
+				if r.State != "unknown" {
+					t.Fatalf("expected unknown %+v", r)
+				}
+				r = runOne(t, f.Runner, a)
+				if r.State == "signed" {
+					t.Fatal("unverified reward")
+				}
+			}
+			if posted.Load() != 1 {
+				t.Fatalf("got %d submissions", posted.Load())
+			}
+		})
+	}
+}
+
+func TestCapabilityAndEnvelopeDecisions(t *testing.T) {
+	cases := []struct {
+		name                        string
+		enabled, turnstile, already bool
+		reply, state                string
+		count                       int32
+	}{
+		{"feature_off", false, false, false, "", "needs_action", 0},
+		{"interactive", true, true, false, "", "needs_action", 0},
+		{"manual_sign_before_challenge", true, true, true, "", "already_signed", 0},
+		{"zero_reward", true, false, false, `{"success":true,"data":{"checkin_date":"2026-11-27","quota_awarded":0}}`, "signed", 1},
+		{"http_200_business_failure", true, false, false, `{"success":false,"message":"unexpected"}`, "verifying", 1},
+		{"empty_success", true, false, false, `{"success":true,"data":{}}`, "verifying", 1},
+		{"duplicate", true, false, false, `{"success":false,"message_key":"Already checked in today"}`, "already_signed", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var posted atomic.Int32
+			f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/prefix/api/status" {
+					flags(w, tc.enabled, tc.turnstile)
+					return
+				}
+				if r.Method == "POST" {
+					posted.Add(1)
+					w.Write([]byte(tc.reply))
+					return
+				}
+				if tc.already || tc.name == "duplicate" && posted.Load() > 0 {
+					status(w, true, map[string]any{"checkin_date": today, "quota_awarded": 3})
+					return
+				}
+				status(w, false)
+			})
+			a := f.account(t, "a", "key")
+			r := runOne(t, f.Runner, a)
+			if r.State != tc.state || posted.Load() != tc.count {
+				t.Fatalf("%+v posts=%d", r, posted.Load())
+			}
+			if tc.name == "zero_reward" && (r.Reward == nil || *r.Reward != 0) {
+				t.Fatalf("zero reward lost: %+v", r)
+			}
+		})
+	}
+}
+
+func TestIndependentConnectionsClaimOneDailyRun(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var posts atomic.Int32
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/prefix/api/status" {
+			flags(w, true, false)
+			return
+		}
+		if r.Method == "POST" {
+			if posts.Add(1) == 1 {
+				close(entered)
+				<-release
+			}
+			receipt(w, today, 1)
+			return
+		}
+		status(w, false)
+	})
+	a := f.account(t, "a", "key")
+	if _, err := f.DB.Exec("UPDATE accounts SET next_due_at=? WHERE id=?", f.clock.Load(), a.ID); err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.Open(t.Context(), f.dir, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.DB.Close()
+	other.Now = f.Now
+	scheduled := Runner{Config: service.Config{Store: other}, Client: newapi.New(nil)}
+	type outcome struct {
+		b Batch
+		e error
+	}
+	done := make(chan outcome, 1)
+	go func() { b, e := scheduled.Execute(t.Context(), "", "", true); done <- outcome{b, e} }()
+	select {
+	case <-entered:
+	case o := <-done:
+		t.Fatalf("scheduler stopped before submit %+v", o)
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("scheduler did not submit")
+	}
+	manual, err := f.Execute(t.Context(), "", a.ID, false)
+	close(release)
+	o := <-done
+	if err != nil || o.e != nil || len(manual.Accounts) != 1 || len(o.b.Accounts) != 1 || manual.Accounts[0].ID != o.b.Accounts[0].ID || manual.Accounts[0].State != "submitting" || o.b.NewlySigned != 1 || posts.Load() != 1 {
+		t.Fatalf("manual=%+v scheduled=%+v %v", manual, o, err)
+	}
+}
+
+func TestRestartReconcilesOriginalMonthAndCredentialVersion(t *testing.T) {
+	var gotMonth atomic.Value
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/prefix/api/user/checkin" {
+			t.Error("recovery issued an unexpected request")
+			http.Error(w, "unexpected", 400)
+			return
+		}
+		gotMonth.Store(r.URL.Query().Get("month"))
+		status(w, false, map[string]any{"checkin_date": today, "quota_awarded": 9})
+	})
+	a := f.account(t, "a", "old")
+	items, err := f.manual(t.Context(), "", a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := f.claim(t.Context(), items[0].id, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.beginSubmit(t.Context(), &j, 200); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Store(time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC).Unix())
+	if err = f.Rotate(t.Context(), a.ID, "new"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(t.Context(), f.dir, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.DB.Close()
+	db.Now = f.Now
+	w := Runner{Config: service.Config{Store: db}, Client: newapi.New(nil)}
+	b, err := w.Execute(t.Context(), "", "", true)
+	if err != nil || len(b.Accounts) != 1 || b.Accounts[0].State != "unknown" || b.Accounts[0].Reason != "credential_changed" {
+		t.Fatalf("recovery %+v %v", b, err)
+	}
+	r, err := w.Verify(t.Context(), j.ID)
+	if err != nil || r.State != "confirmed" || gotMonth.Load() != "2026-11" {
+		t.Fatalf("verify %+v %v", r, err)
+	}
+	h, err := w.History(t.Context(), "", "", "", j.ID)
+	if err != nil || len(h[0].Attempts) != 3 || h[0].Attempts[1].Code != "interrupted" {
+		t.Fatalf("history %+v %v", h, err)
+	}
+}
+
+func TestRateLimitAndMissingStatusFields(t *testing.T) {
+	var reads, posts atomic.Int32
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/prefix/api/status" {
+			flags(w, true, false)
+			return
+		}
+		if r.Method == "POST" {
+			posts.Add(1)
+			return
+		}
+		if reads.Add(1) == 1 {
+			w.Header().Set("Retry-After", "600")
+			w.WriteHeader(429)
+			return
+		}
+		w.Write([]byte(`{"success":true,"data":{"stats":{"records":[]}}}`))
+	})
+	a := f.account(t, "a", "key")
+	r := runOne(t, f.Runner, a)
+	if r.State != "pending" || r.NextTry == nil || *r.NextTry < f.clock.Load()+600 {
+		t.Fatalf("rate limit %+v", r)
+	}
+	runOne(t, f.Runner, a)
+	if reads.Load() != 1 {
+		t.Fatal("retried before Retry-After")
+	}
+	f.clock.Store(*r.NextTry)
+	r = runOne(t, f.Runner, a)
+	if r.State != "failed" || r.Reason != "invalid_response" || posts.Load() != 0 {
+		t.Fatalf("bad response %+v", r)
+	}
+}
+
+func TestConfigurationAndLocalMidnightAreRecheckedAtSubmit(t *testing.T) {
+	for _, change := range []string{"rotate", "pause", "midnight"} {
+		t.Run(change, func(t *testing.T) {
+			checked := make(chan struct{})
+			release := make(chan struct{})
+			var posts atomic.Int32
+			f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/prefix/api/status" {
+					flags(w, true, false)
+					return
+				}
+				if r.Method == "POST" {
+					posts.Add(1)
+					receipt(w, today, 1)
+					return
+				}
+				close(checked)
+				select {
+				case <-release:
+					status(w, false)
+				case <-r.Context().Done():
+				}
+			})
+			zone := "Asia/Shanghai"
+			if _, err := f.EditSite(t.Context(), f.site.ID, service.SiteEdit{Timezone: &zone}); err != nil {
+				t.Fatal(err)
+			}
+			f.clock.Store(time.Date(2026, 11, 30, 15, 59, 59, 0, time.UTC).Unix())
+			a := f.account(t, "a", "original")
+			type result struct {
+				batch Batch
+				err   error
+			}
+			done := make(chan result, 1)
+			go func() { b, e := f.Execute(t.Context(), "", a.ID, false); done <- result{b, e} }()
+			select {
+			case <-checked:
+			case res := <-done:
+				t.Fatalf("check never started: %+v", res)
+			case <-time.After(5 * time.Second):
+				close(release)
+				t.Fatal("check never started")
+			}
+			var err error
+			wantState, wantReason := "needs_action", "credential_changed"
+			switch change {
+			case "rotate":
+				err = f.Rotate(t.Context(), a.ID, "replacement")
+			case "pause":
+				enabled := false
+				_, err = f.EditSite(t.Context(), f.site.ID, service.SiteEdit{Enabled: &enabled})
+				wantReason = "paused"
+			case "midnight":
+				f.clock.Add(2)
+				wantState, wantReason = "expired", "past_day"
+			}
+			close(release)
+			res := <-done
+			if err != nil || res.err != nil || res.batch.Total != 1 {
+				t.Fatalf("run %+v, config error %v", res, err)
+			}
+			r := res.batch.Accounts[0]
+			if r.Day != "2026-11-30" || r.State != wantState || r.Reason != wantReason || posts.Load() != 0 {
+				t.Fatalf("unexpected %s result %+v; posts=%d", change, r, posts.Load())
+			}
+		})
+	}
+}
+
+func TestStopAtRedirect(t *testing.T) {
+	var forwarded atomic.Int32
+	dst := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { forwarded.Add(1) }))
+	defer dst.Close()
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/prefix/api/status" {
+			flags(w, true, false)
+			return
+		}
+		http.Redirect(w, r, dst.URL, http.StatusTemporaryRedirect)
+	})
+	a := f.account(t, "a", "key")
+	r := runOne(t, f.Runner, a)
+	if r.Reason != "redirect" || forwarded.Load() != 0 {
+		t.Fatalf("%+v forwarded=%d", r, forwarded.Load())
+	}
+}
+
+func TestScheduleInheritanceAndPause(t *testing.T) {
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("configuration issued remote request") })
+	a := f.account(t, "default", "one")
+	b, err := f.AddAccount(t.Context(), f.site.ID, "override", "two", "0 11 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expr := "0 12 * * *"
+	if _, err = f.EditSite(t.Context(), f.site.ID, service.SiteEdit{Cron: &expr}); err != nil {
+		t.Fatal(err)
+	}
+	a, err = service.AccountByID(t.Context(), f.DB, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC).Unix(); a.NextDue == nil || *a.NextDue != want {
+		t.Fatalf("inherited next %v", a.NextDue)
+	}
+	override, err := service.AccountByID(t.Context(), f.DB, b.ID)
+	if err != nil || *override.NextDue != *b.NextDue {
+		t.Fatal("override rescheduled")
+	}
+	on := false
+	if _, err = f.EditAccount(t.Context(), b.ID, service.AccountEdit{Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Rotate(t.Context(), a.ID, "two"); err == nil {
+		t.Fatal("duplicate PAT allowed")
+	}
+	s, err := f.AddSite(t.Context(), "other", "https://example.invalid", "UTC", expr, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.AddAccount(t.Context(), s.ID, "default", "one", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Store(time.Date(2026, 12, 1, 11, 59, 0, 0, time.UTC).Unix())
+	batch, err := f.Execute(context.Background(), "", "", true)
+	if err != nil || batch.Total != 0 {
+		t.Fatalf("caught up a past day %+v %v", batch, err)
+	}
+}

@@ -1,0 +1,29 @@
+version: 2
+project_name: signplex
+
+builds:
+  - main: ./cmd/signplex
+    binary: signplex
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, windows]
+    goarch: [amd64, arm64]
+    flags: [-mod=readonly, -trimpath]
+    ldflags: ['-s -w']
+
+archives:
+  - name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [README.md]
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+release:
+  prerelease: auto
+  use_existing_draft: true
+  replace_existing_artifacts: true

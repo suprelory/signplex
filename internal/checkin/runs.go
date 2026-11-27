@@ -1,0 +1,342 @@
+package checkin
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"sync"
+	"time"
+
+	"signplex/internal/newapi"
+	"signplex/internal/service"
+	"signplex/internal/store"
+)
+
+type Runner struct {
+	service.Config
+	Client *newapi.Client
+	Logger *slog.Logger
+}
+type Run struct {
+	ID          int64     `json:"run_id"`
+	SiteID      string    `json:"site_id"`
+	AccountID   string    `json:"account_id"`
+	AccountName string    `json:"account_name"`
+	Day         string    `json:"target_day"`
+	Timezone    string    `json:"timezone"`
+	Trigger     string    `json:"first_trigger"`
+	State       string    `json:"state"`
+	Reason      string    `json:"reason,omitempty"`
+	RemoteDay   string    `json:"remote_day,omitempty"`
+	Reward      *int64    `json:"reward_quota"`
+	NextTry     *int64    `json:"next_try_at"`
+	Attempts    []Attempt `json:"attempts,omitempty"`
+	NewlySigned bool      `json:"newly_signed,omitempty"`
+	retries     int
+	version     *int
+	duplicate   bool
+	leaseUntil  *int64
+}
+type Attempt struct {
+	Step    string `json:"step"`
+	Version int    `json:"credential_version"`
+	Start   int64  `json:"started_at"`
+	End     *int64 `json:"finished_at"`
+	HTTP    *int   `json:"http_status"`
+	Code    string `json:"result_code,omitempty"`
+}
+
+const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.first_trigger,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.next_try_at,r.retry_count,r.submit_version,r.duplicate_reply,r.lease_until
+FROM runs r JOIN accounts a ON a.id=r.account_id`
+
+func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
+	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil)
+	return
+}
+func get(ctx context.Context, q store.Queryer, id int64) (Run, error) {
+	return scanRun(q.QueryRowContext(ctx, selectRun+" WHERE r.id=?", id))
+}
+func (r Run) Complete() bool {
+	return r.State == "signed" || r.State == "already_signed" || r.State == "confirmed"
+}
+
+func (w Runner) History(ctx context.Context, site, account, day string, id int64) ([]Run, error) {
+	if day != "" {
+		if _, err := time.Parse(time.DateOnly, day); err != nil {
+			return nil, fmt.Errorf("日期格式应为 YYYY-MM-DD")
+		}
+	}
+	query := selectRun + " WHERE 1=1"
+	args := []any{}
+	if site != "" {
+		query += " AND a.site_id=?"
+		args = append(args, site)
+	}
+	if account != "" {
+		query += " AND a.id=?"
+		args = append(args, account)
+	}
+	if day != "" {
+		query += " AND r.target_day=?"
+		args = append(args, day)
+	}
+	if id != 0 {
+		query += " AND r.id=?"
+		args = append(args, id)
+	}
+	rows, err := w.DB.QueryContext(ctx, query+" ORDER BY r.target_day DESC,r.id DESC", args...)
+	if err != nil {
+		return nil, err
+	}
+	out := []Run{}
+	for rows.Next() {
+		r, e := scanRun(rows)
+		if e != nil {
+			rows.Close()
+			return nil, e
+		}
+		out = append(out, r)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if id != 0 {
+		if len(out) == 0 {
+			return nil, sql.ErrNoRows
+		}
+		rows, err = w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,'') FROM attempts WHERE run_id=? ORDER BY id", id)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a Attempt
+			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code); err != nil {
+				return nil, err
+			}
+			out[0].Attempts = append(out[0].Attempts, a)
+		}
+		err = rows.Err()
+	}
+	return out, err
+}
+
+type item struct {
+	id   int64
+	site string
+}
+
+func ensure(ctx context.Context, tx *sql.Tx, s service.Site, a service.Account, now time.Time, mode string) (item, error) {
+	loc, err := time.LoadLocation(s.Timezone)
+	if err != nil {
+		return item{}, err
+	}
+	day := now.In(loc).Format(time.DateOnly)
+	_, err = tx.ExecContext(ctx, `INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,created_at,updated_at) VALUES (?,?,?,?,'pending',?,?) ON CONFLICT(account_id,target_day) DO NOTHING`, a.ID, day, s.Timezone, mode, now.Unix(), now.Unix())
+	if err != nil {
+		return item{}, err
+	}
+	i := item{site: s.ID}
+	err = tx.QueryRowContext(ctx, "SELECT id FROM runs WHERE account_id=? AND target_day=?", a.ID, day).Scan(&i.id)
+	return i, err
+}
+func (w Runner) manual(ctx context.Context, siteID, accountID string) (items []item, err error) {
+	err = w.Write(ctx, func(tx *sql.Tx) error {
+		var accounts []service.Account
+		if accountID != "" {
+			a, x := service.AccountByID(ctx, tx, accountID)
+			if x != nil {
+				return x
+			}
+			accounts = []service.Account{a}
+			siteID = a.SiteID
+		}
+		s, x := service.SiteByID(ctx, tx, siteID)
+		if x != nil {
+			return x
+		}
+		if !s.Enabled {
+			return errors.New("站点已停用")
+		}
+		if accountID == "" {
+			accounts, x = service.Accounts(ctx, tx, siteID)
+			if x != nil {
+				return x
+			}
+		}
+		now := w.Now()
+		for _, a := range accounts {
+			if !a.Enabled {
+				if accountID != "" {
+					return errors.New("账号已停用")
+				}
+				continue
+			}
+			i, x := ensure(ctx, tx, s, a, now, "manual")
+			if x != nil {
+				return x
+			}
+			items = append(items, i)
+		}
+		return nil
+	})
+	return
+}
+
+func (w Runner) due(ctx context.Context) (items []item, err error) {
+	err = w.Write(ctx, func(tx *sql.Tx) error {
+		now := w.Now()
+		rows, x := tx.QueryContext(ctx, "SELECT a.id FROM accounts a JOIN sites s ON a.site_id=s.id WHERE a.enabled=1 AND s.enabled=1 AND a.next_due_at<=?", now.Unix())
+		if x != nil {
+			return x
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if x = rows.Scan(&id); x != nil {
+				rows.Close()
+				return x
+			}
+			ids = append(ids, id)
+		}
+		x = rows.Err()
+		rows.Close()
+		if x != nil {
+			return x
+		}
+		for _, id := range ids {
+			a, x := service.AccountByID(ctx, tx, id)
+			if x != nil {
+				return x
+			}
+			s, x := service.SiteByID(ctx, tx, a.SiteID)
+			if x != nil {
+				return x
+			}
+			p, x := service.Plan(s, a)
+			if x != nil {
+				return x
+			}
+			if p.DueToday(now) {
+				if _, x = ensure(ctx, tx, s, a, now, "scheduled"); x != nil {
+					return x
+				}
+			}
+			n, x := p.NextUnix(now)
+			if x != nil {
+				return x
+			}
+			if _, x = tx.ExecContext(ctx, "UPDATE accounts SET next_due_at=? WHERE id=?", n, id); x != nil {
+				return x
+			}
+		}
+		rows, x = tx.QueryContext(ctx, `SELECT r.id,a.site_id FROM runs r JOIN accounts a ON r.account_id=a.id JOIN sites s ON a.site_id=s.id
+WHERE a.enabled AND s.enabled AND r.state IN ('pending','checking','submitting','verifying') AND COALESCE(r.lease_until,0)<=? AND COALESCE(r.next_try_at,0)<=? ORDER BY r.id`, now.Unix(), now.Unix())
+		if x != nil {
+			return x
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var i item
+			if x = rows.Scan(&i.id, &i.site); x != nil {
+				return x
+			}
+			items = append(items, i)
+		}
+		return rows.Err()
+	})
+	return
+}
+
+type Summary struct {
+	Total       int   `json:"total"`
+	Completed   int   `json:"completed"`
+	NewlySigned int   `json:"newly_signed"`
+	NewQuota    int64 `json:"new_quota"`
+}
+type Batch struct {
+	Summary
+	Sites    map[string]Summary `json:"sites"`
+	Accounts []Run              `json:"accounts"`
+}
+
+func (s *Summary) add(r Run) {
+	s.Total++
+	if r.Complete() {
+		s.Completed++
+	}
+	if r.NewlySigned {
+		s.NewlySigned++
+		if r.Reward != nil {
+			s.NewQuota += *r.Reward
+		}
+	}
+}
+func summarize(runs []Run) Batch {
+	b := Batch{Sites: map[string]Summary{}, Accounts: runs}
+	for _, r := range runs {
+		b.Summary.add(r)
+		s := b.Sites[r.SiteID]
+		s.add(r)
+		b.Sites[r.SiteID] = s
+	}
+	return b
+}
+
+func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled bool) (Batch, error) {
+	switch {
+	case scheduled && (siteID != "" || accountID != ""), !scheduled && (siteID == "") == (accountID == ""):
+		return Batch{}, errors.New("run 需要恰好一个范围 --due、--site 或 --account")
+	}
+	var items []item
+	var err error
+	mode := "manual"
+	if scheduled {
+		mode = "auto"
+		items, err = w.due(ctx)
+	} else {
+		items, err = w.manual(ctx, siteID, accountID)
+	}
+	if err != nil {
+		return Batch{}, err
+	}
+	groups := map[string][]item{}
+	for _, i := range items {
+		groups[i.site] = append(groups[i.site], i)
+	}
+	out := make([]Run, 0, len(items))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, group := range groups {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			cache := probeCache{}
+			for _, i := range group {
+				r, x := w.process(ctx, i.id, mode, &cache)
+				mu.Lock()
+				if x != nil {
+					err = errors.Join(err, x)
+				} else {
+					out = append(out, r)
+				}
+				mu.Unlock()
+				if ctx.Err() != nil {
+					break
+				}
+			}
+		})
+	}
+	wg.Wait()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return summarize(out), err
+}
+func (w Runner) Verify(ctx context.Context, id int64) (Run, error) {
+	return w.process(ctx, id, "verify", &probeCache{})
+}
