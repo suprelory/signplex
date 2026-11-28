@@ -213,6 +213,7 @@ export function SiteEditor({
               <option value="new-api">new-api</option>
               <option value="sub2api">Sub2API</option>
               <option value="anyrouter">AnyRouter</option>
+              <option value="agentrouter">AgentRouter</option>
             </select>
           </label>
           <label className="field">
@@ -317,10 +318,14 @@ export function AccountEditor({
   const [cron, setCron] = useState(account?.cron_override ?? '')
   const panel = site.kind === 'sub2api'
   const cookie = site.kind === 'anyrouter'
+  const agent = site.kind === 'agentrouter'
   function submit(e: FormEvent<HTMLFormElement>) {
     const fields = new FormData(e.currentTarget)
     void form.submit(e, async () => {
-      const credentials = panel ? {
+      const credentials = agent ? {
+        username: fields.get('username') || undefined,
+        password: fields.get('password'),
+      } : panel ? {
         auth_token: fields.get('auth_token'),
         refresh_token: fields.get('refresh_token') || undefined,
         token_expires_at: fields.get('token_expires_at') || undefined,
@@ -335,7 +340,7 @@ export function AccountEditor({
           name: fields.get('name'),
           cron_override: cron,
           ...(fields.get('proxy_id') !== (account?.proxy_id ?? '') ? { proxy_id: fields.get('proxy_id') } : {}),
-          ...(!panel && remoteUserID !== (account?.remote_user_id ?? '') ? { remote_user_id: remoteUserID || null } : {}),
+          ...(!agent && !panel && remoteUserID !== (account?.remote_user_id ?? '') ? { remote_user_id: remoteUserID || null } : {}),
           ...(!account ? credentials : {}),
         })
         saved(account ? '账号设置已保存' : '账号已添加')
@@ -363,14 +368,25 @@ export function AccountEditor({
               />
             </label>
           )}
-          {(!account || rotate) && (cookie ? (
+          {(!account || rotate) && (agent ? (
+            <>
+              <label className="field">用户名或邮箱{rotate ? '（可选）' : ''}
+                <input name="username" required={!rotate} autoComplete="off" spellCheck={false} />
+                {rotate && <small>留空沿用原登录名。</small>}
+              </label>
+              <label className="field">{rotate ? '新密码' : '登录密码'}
+                <input name="password" type="password" required autoComplete="new-password" />
+                <small>签到任务使用此密码登录站点。保存后可手动运行首次签到。</small>
+              </label>
+            </>
+          ) : cookie ? (
             <label className="field">账号 Cookie
               <input name="cookie" type="password" required maxLength={16384} autoComplete="new-password" spellCheck={false} placeholder="session=…" />
               <small>粘贴本人账号的 Cookie 请求头值。多项之间用分号分隔。</small>
             </label>
           ) : panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
           {!rotate && <ProxySelect value={account?.proxy_id} site={site} />}
-          {!rotate && !panel && (
+          {!rotate && !panel && !agent && (
             <label className="field">
               站点用户 ID（可选）
               <input
@@ -386,7 +402,7 @@ export function AccountEditor({
           )}
           {rotate ? (
             <p className="hint">
-              请使用同一远端账号的{cookie ? ' Cookie' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
+              请使用同一远端账号的{agent ? '登录凭据' : cookie ? ' Cookie' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
               {(account?.credential_version ?? 0) + 1}。
             </p>
           ) : (

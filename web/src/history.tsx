@@ -9,7 +9,7 @@ import {
   RotateCw,
 } from 'lucide-react'
 import { api, clock, completed, label, message, number } from './api'
-import type { Batch, Page, Run, SiteView } from './api'
+import type { Attempt, Batch, Page, Run, SiteView } from './api'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import type { Controls } from './ui'
 
@@ -200,6 +200,17 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
   )
 }
 
+function attemptName(run: Run, attempt: Attempt) {
+  if (attempt.endpoint === '/api/user/self') return '核实账号会话'
+  if (run.site_kind === 'agentrouter') {
+    if (attempt.endpoint === '/api/user/login') return '登录并签到'
+    if (attempt.endpoint === '/api/log/self/') return '核对本人签到日志'
+    if (!attempt.endpoint) return '检查本地会话'
+  }
+  if (attempt.result_code === 'receipt_only') return '检查核对方式'
+  return { status: '查询签到状态', submit: '提交签到', verify: '核对远端记录' }[attempt.step] ?? attempt.step
+}
+
 export function RunDetail({
   id,
   close,
@@ -297,9 +308,7 @@ export function RunDetail({
                     <div className="attempt-dot" />
                     <div>
                       <strong>
-                        {a.endpoint === '/api/user/self' ? '核实账号会话' : a.result_code === 'receipt_only' ? '检查核对方式' : { status: '查询签到状态', submit: '提交签到', verify: '核对远端记录' }[
-                          a.step
-                        ] ?? a.step}
+                        {attemptName(run, a)}
                       </strong>
                       <small>
                         {a.endpoint && <>{a.step === 'submit' ? 'POST ' : 'GET '}{a.endpoint} · </>}

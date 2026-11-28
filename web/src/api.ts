@@ -1,4 +1,7 @@
 export interface Account {
+  session_status?: string
+  last_login_at?: number
+  last_login_result?: string
   verified_user_id?: string
   cookie_updated_at?: number
   cookie_status?: string
@@ -19,14 +22,16 @@ export interface Account {
   last_run_at: number | null
 }
 export interface AccountBalance {
-  rate_source?: 'site' | 'anyrouter_default'
+  rate_source?: 'site' | 'anyrouter_default' | 'agentrouter_default'
+  balance_at?: number
+  stale?: boolean
   credential_version: number
   quota: string | null
   balance_usd: string | null
   reason?: string
 }
 export interface Site {
-  kind: 'new-api' | 'sub2api' | 'anyrouter'
+  kind: 'new-api' | 'sub2api' | 'anyrouter' | 'agentrouter'
   sub2api?: Sub2APIConfig
   anyrouter?: AnyRouterConfig
   site_id: string
@@ -169,6 +174,15 @@ export function upcoming(sites: SiteView[]) {
 }
 
 const labels: Record<string, string> = {
+  session_scope: '现有会话仅适用于其他接口',
+  session_missing: '首次签到后可测试会话',
+  session_unavailable_after_login: '暂无可用会话，下次签到时重新登录',
+  session_expired: '会话已过期，下次签到时重新登录',
+  identity_unverified: '尚未核实远端账号身份',
+  password_rejected: '站点拒绝登录，请更新账号密码',
+  login_ready: '已准备登录',
+  login_receipt: '登录回执确认当日已签',
+  checkin_log: '本人签到日志已确认',
   status_mapping: '响应内容与签到规则不匹配',
   submit_unconfirmed: '提交回执待核对',
   endpoint_missing: '接口路径不存在',

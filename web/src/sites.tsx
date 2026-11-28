@@ -91,6 +91,12 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
         <Enabled on={account.enabled} />
       </div>
       <dl className="account-info">
+        {site.kind === 'agentrouter' && <>
+          <div><dt>登录会话</dt><dd>{label(account.session_status)}</dd></div>
+          {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd>{account.verified_user_id}</dd></div>}
+          {account.last_login_result && <div><dt>上次登录结果</dt><dd>{label(account.last_login_result)}</dd></div>}
+          <div><dt>最近成功登录</dt><dd>{account.last_login_at ? clock(account.last_login_at, site.timezone, 'full') : '尚无记录'}</dd></div>
+        </>}
         {site.kind === 'anyrouter' && <>
           <div><dt>Cookie 状态</dt><dd>{account.needs_credentials ? '需更新 Cookie · ' : ''}{label(account.cookie_status)}</dd></div>
           {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd>{account.verified_user_id}</dd></div>}
@@ -129,7 +135,7 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
           onClick={() => execute(ui, site, account)}
         >
           <Play />
-          {ui.busy === path + '/runs' ? '签到中…' : '立即签到'}
+          {ui.busy === path + '/runs' ? '签到中…' : site.kind === 'agentrouter' ? '登录并签到' : '立即签到'}
         </button>
         <button
           className="quiet"
@@ -147,7 +153,7 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
           }
         >
           <Unplug />
-          {ui.busy === path + '/test' ? '测试中…' : '测试连接'}
+          {ui.busy === path + '/test' ? '测试中…' : site.kind === 'agentrouter' ? '测试会话' : '测试连接'}
         </button>
       </div>
       <div className="card-foot">
@@ -202,7 +208,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         <div><span>代理配置</span><strong>{proxy?.name ?? '默认网络'}</strong></div>
         <div>
           <span>站点类型</span>
-          <strong>{{ 'new-api': 'new-api', sub2api: 'Sub2API', anyrouter: 'AnyRouter' }[site.kind]}</strong>
+          <strong>{{ 'new-api': 'new-api', sub2api: 'Sub2API', anyrouter: 'AnyRouter', agentrouter: 'AgentRouter' }[site.kind]}</strong>
         </div>
         <div>
           <span>站点时区</span>
@@ -228,6 +234,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
             添加账号
           </button>
         </PanelHead>
+        {site.kind === 'agentrouter' && <p className="inline-note">AgentRouter 登录可能发放当日额度。「测试会话」和余额查询只使用已保存的会话。</p>}
         {!site.enabled && <div className="inline-note">站点已暂停，所属账号的签到计划已暂停执行。</div>}
         {site.accounts.length ? (
           <div className="account-grid">

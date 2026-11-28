@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"signplex/internal/agentrouter"
 	"signplex/internal/anyrouter"
 	"signplex/internal/newapi"
 	"signplex/internal/schedule"
@@ -36,6 +37,9 @@ type Site struct {
 	Enabled            bool              `json:"enabled"`
 }
 type Account struct {
+	LoginResult      string `json:"last_login_result,omitempty"`
+	SessionStatus    string `json:"session_status,omitempty"`
+	LastLogin        *int64 `json:"last_login_at,omitempty"`
 	VerifiedUserID   int64  `json:"verified_user_id,string,omitempty"`
 	CookieUpdated    *int64 `json:"cookie_updated_at,omitempty"`
 	CookieStatus     string `json:"cookie_status,omitempty"`
@@ -191,12 +195,12 @@ func Sites(ctx context.Context, q store.Queryer) ([]Site, error) {
 }
 
 const accountSelect = `SELECT id,site_id,name,COALESCE(remote_user_id,0),COALESCE(cron_override,''),enabled,credential_version,next_scheduled_at,next_due_at,last_run_at,token_box,COALESCE(proxy_id,''),
-	s.refresh_box IS NOT NULL,s.expires_at_ms,COALESCE(s.refresh_result,''),s.last_refresh_ms,COALESCE(s.needs_credentials,k.needs_credentials,0),
-	COALESCE(k.verified_user_id,0),k.updated_at,COALESCE(k.reason,'') FROM accounts LEFT JOIN sub2api_sessions s ON s.account_id=accounts.id
-	LEFT JOIN anyrouter_sessions k ON k.account_id=accounts.id`
+	s.refresh_box IS NOT NULL,s.expires_at_ms,COALESCE(s.refresh_result,''),s.last_refresh_ms,COALESCE(s.needs_credentials,k.needs_credentials,g.needs_credentials,0),
+	COALESCE(k.verified_user_id,g.verified_user_id,0),k.updated_at,COALESCE(k.reason,''),COALESCE(g.reason,''),g.last_login_at,COALESCE(g.last_login_result,'') FROM accounts LEFT JOIN sub2api_sessions s ON s.account_id=accounts.id
+	LEFT JOIN anyrouter_sessions k ON k.account_id=accounts.id LEFT JOIN agentrouter_sessions g ON g.account_id=accounts.id`
 
 func scanAccount(r scanner) (a Account, err error) {
-	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box, &a.ProxyID, &a.HasRefresh, &a.ExpiresAt, &a.RefreshResult, &a.LastRefresh, &a.NeedsCredentials, &a.VerifiedUserID, &a.CookieUpdated, &a.CookieStatus)
+	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box, &a.ProxyID, &a.HasRefresh, &a.ExpiresAt, &a.RefreshResult, &a.LastRefresh, &a.NeedsCredentials, &a.VerifiedUserID, &a.CookieUpdated, &a.CookieStatus, &a.SessionStatus, &a.LastLogin, &a.LoginResult)
 	return
 }
 func AccountByID(ctx context.Context, q store.Queryer, id string) (Account, error) {
@@ -385,10 +389,17 @@ func (c Config) CreateAccount(ctx context.Context, siteID, name, override string
 		if x != nil {
 			return x
 		}
+		if s.Kind == agentrouter.Kind && remoteUserID != 0 {
+			return InvalidInput("AgentRouter 自动核实站点用户 ID")
+		}
 		if s.Kind == sub2api.Kind && remoteUserID != 0 {
 			return InvalidInput("Sub2API 账号使用面板会话")
 		}
 		_, x = tx.ExecContext(ctx, "INSERT INTO accounts(id,site_id,name,token_box,token_fingerprint,remote_user_id,cron_override,next_scheduled_at,next_due_at,proxy_id) VALUES (?,?,?,?,?,NULLIF(?,0),NULLIF(?,''),?,?,NULLIF(?,''))", a.ID, siteID, a.Name, box, fingerprint, a.RemoteUserID, override, a.nextScheduledAt, a.NextDue, proxyID)
+		if x == nil && s.Kind == agentrouter.Kind {
+			a.SessionStatus = "session_missing"
+			return resetAgentSession(ctx, tx, a.ID)
+		}
 		if x == nil && s.Kind == anyrouter.Kind {
 			return c.importCookies(ctx, tx, &a)
 		}
@@ -419,6 +430,10 @@ func (c Config) SetCredentials(ctx context.Context, id string, input AccountToke
 		}
 		if s.Kind == sub2api.Kind {
 			if err = c.importSession(ctx, tx, a, input); err != nil {
+				return err
+			}
+		} else if s.Kind == agentrouter.Kind {
+			if err = resetAgentSession(ctx, tx, a.ID); err != nil {
 				return err
 			}
 		} else if s.Kind == anyrouter.Kind {
@@ -453,6 +468,9 @@ func (c Config) EditAccount(ctx context.Context, id string, e AccountEdit) (a Ac
 		}
 		if e.ProxyID != nil {
 			a.ProxyID = *e.ProxyID
+		}
+		if s.Kind == agentrouter.Kind && e.RemoteUserID != nil {
+			return InvalidInput("AgentRouter 自动核实站点用户 ID")
 		}
 		if e.RemoteUserID != nil && *e.RemoteUserID != a.RemoteUserID {
 			if s.Kind == sub2api.Kind {

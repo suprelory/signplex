@@ -44,6 +44,9 @@ var sub2apiMigration string
 //go:embed migrations/010_anyrouter.sql
 var anyrouterMigration string
 
+//go:embed migrations/011_agentrouter.sql
+var agentrouterMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -168,7 +171,12 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, anyrouterMigration); err != nil {
 			return nil, err
 		}
+		fallthrough
 	case 10:
+		if _, err = tx.ExecContext(ctx, agentrouterMigration); err != nil {
+			return nil, err
+		}
+	case 11:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

@@ -1,5 +1,5 @@
-// Package anyrouter implements the Cookie-authenticated AnyRouter check-in protocol.
-package anyrouter
+// Package routersession handles cookies and identity headers scoped to a router deployment.
+package routersession
 
 import (
 	"encoding/json"
@@ -64,12 +64,12 @@ func pathMatch(path, scope string) bool {
 	return path == scope || strings.HasPrefix(path, scope) && (strings.HasSuffix(scope, "/") || len(path) > len(scope) && path[len(scope)] == '/')
 }
 
-func inScope(base, target *url.URL) bool {
+func InScope(base, target *url.URL) bool {
 	return target.Scheme == base.Scheme && target.Host == base.Host && pathMatch(target.Path, strings.TrimSuffix(base.Path, "/"))
 }
 
 func (s State) Cookies(base, target *url.URL, now time.Time) []*http.Cookie {
-	if !inScope(base, target) {
+	if !InScope(base, target) {
 		return nil
 	}
 	var matching State
@@ -106,7 +106,7 @@ func cookieDomain(host, raw string) (string, bool) {
 // Merge retains creation order for equal paths. The first server-issued scope replaces
 // an imported same-name value, whose original attributes were absent from the request header.
 func (s *State) Merge(base, target *url.URL, cookies []*http.Cookie, now time.Time) (bool, error) {
-	if !inScope(base, target) || len(cookies) == 0 {
+	if !InScope(base, target) || len(cookies) == 0 {
 		return false, nil
 	}
 	original := slices.Clone(*s)
@@ -159,7 +159,7 @@ func (s *State) Merge(base, target *url.URL, cookies []*http.Cookie, now time.Ti
 }
 
 // CandidateID only considers explicit user-ID cookies applicable to the profile request.
-func candidateID(cookies []*http.Cookie) int64 {
+func CandidateID(cookies []*http.Cookie) int64 {
 	var id int64
 	for _, c := range cookies {
 		switch strings.ToLower(c.Name) {

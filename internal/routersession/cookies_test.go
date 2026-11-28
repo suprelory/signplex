@@ -1,4 +1,4 @@
-package anyrouter
+package routersession
 
 import (
 	"encoding/json"
@@ -28,7 +28,7 @@ func TestCookieImportAndPersistedScope(t *testing.T) {
 		return u
 	}
 	base := parse("https://router.example.com:8443/panel")
-	target := parse(base.String() + ProfilePath)
+	target := parse(base.String() + "/api/user/self")
 	cookies := func(raw string) string {
 		req := http.Request{Header: http.Header{}}
 		for _, c := range state.Cookies(base, parse(raw), now) {
@@ -36,7 +36,7 @@ func TestCookieImportAndPersistedScope(t *testing.T) {
 		}
 		return req.Header.Get("Cookie")
 	}
-	if cookies(target.String()) != "session=a==; user_id=42" || candidateID(state.Cookies(base, target, now)) != 42 {
+	if cookies(target.String()) != "session=a==; user_id=42" || CandidateID(state.Cookies(base, target, now)) != 42 {
 		t.Fatal("header was not preserved")
 	}
 	for _, other := range []string{"https://router.example.com/panel/a", "http://router.example.com:8443/panel/a", "https://other.example.com:8443/panel/a", "https://router.example.com:8443/panel2/a"} {

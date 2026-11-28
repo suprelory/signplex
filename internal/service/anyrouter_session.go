@@ -7,18 +7,26 @@ import (
 	"errors"
 	"time"
 
+	"signplex/internal/agentrouter"
 	"signplex/internal/anyrouter"
 	"signplex/internal/checkinrule"
 	"signplex/internal/outbound"
+	"signplex/internal/routersession"
 	"signplex/internal/secret"
 )
 
 func (c Config) sealCredentials(site Site, a Account, input AccountTokens) (box, fingerprint []byte, err error) {
+	if site.Kind == agentrouter.Kind {
+		return c.sealAgentCredentials(a, input)
+	}
+	if input.Username != nil || input.Password != nil {
+		return nil, nil, InvalidInput("只有 AgentRouter 账号使用用户名和密码")
+	}
 	if site.Kind == anyrouter.Kind {
 		if input.Token != "" || input.Refresh != "" || input.AuthToken != "" || input.ExpiresAt != nil {
 			return nil, nil, InvalidInput("AnyRouter 账号仅使用 Cookie 凭据")
 		}
-		state, e := anyrouter.ImportCookie(input.Cookie)
+		state, e := routersession.ImportCookie(input.Cookie)
 		if e != nil {
 			return nil, nil, InvalidInput(e.Error())
 		}
@@ -32,7 +40,7 @@ func (c Config) sealCredentials(site Site, a Account, input AccountTokens) (box,
 	return c.Vault.Seal(site.ID, a.ID, token), c.Vault.Fingerprint(site.ID, token), nil
 }
 
-func (c Config) sealCookieState(a Account, state anyrouter.State) ([]byte, []byte) {
+func (c Config) sealCookieState(a Account, state routersession.State) ([]byte, []byte) {
 	scope := "cookie/" + a.SiteID
 	raw := state.Encode()
 	fpScope := scope
@@ -91,7 +99,7 @@ func (c Config) OpenCookieSession(ctx context.Context, site Site, a Account, rou
 	deadline := time.NewTimer(30 * time.Second)
 	defer deadline.Stop()
 	for {
-		var state anyrouter.State
+		var state routersession.State
 		err := c.Write(ctx, func(tx *sql.Tx) error {
 			current, err := AccountByID(ctx, tx, a.ID)
 			if err != nil {
@@ -158,7 +166,7 @@ func (s *CookieSession) renew(ctx context.Context) *outbound.Failure {
 	return cookieError(s.config.Write(ctx, func(tx *sql.Tx) error { return s.Fence(ctx, tx) }))
 }
 
-func (s *CookieSession) save(ctx context.Context, state anyrouter.State) *outbound.Failure {
+func (s *CookieSession) save(ctx context.Context, state routersession.State) *outbound.Failure {
 	box, fp := s.config.sealCookieState(s.account, state)
 	err := s.config.Write(ctx, func(tx *sql.Tx) error {
 		if err := s.update(ctx, tx, "revision=revision+1,updated_at=?", s.config.Now().Unix()); err != nil {

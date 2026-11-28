@@ -24,7 +24,7 @@ func (f *Failure) Temporary() bool {
 }
 func (f *Failure) NeedsAction() bool {
 	switch f.Code {
-	case "auth_invalid", "remote_user_id_required", "remote_user_id_invalid", "scope_denied", "proxy_auth", "feature_disabled", "interaction_required",
+	case "password_rejected", "identity_unverified", "auth_invalid", "remote_user_id_required", "remote_user_id_invalid", "scope_denied", "proxy_auth", "feature_disabled", "interaction_required",
 		"refresh_invalid", "session_binding", "identity_changed", "credential_changed", "status_mapping", "endpoint_missing", "session_revoked", "session_invalid", "cookie_missing":
 		return true
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"signplex/internal/agentrouter"
 	"signplex/internal/anyrouter"
 	"signplex/internal/newapi"
 	"signplex/internal/outbound"
@@ -33,14 +34,19 @@ func (c *probeCache) read(ctx context.Context, client *newapi.Client, url, route
 
 type claim struct {
 	Run
-	site    service.Site
-	account service.Account
-	lease   string
-	attempt int64
-	restore string
-	verify  bool
-	started time.Time
-	cookie  *service.CookieSession
+	site          service.Site
+	account       service.Account
+	lease         string
+	attempt       int64
+	restore       string
+	verify        bool
+	started       time.Time
+	cookie        *service.CookieSession
+	agent         *service.AgentSession
+	loginSnapshot service.LoginSnapshot
+	loginStarted  int64
+	readEndpoint  string
+	readCode      string
 }
 
 func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err error) {
@@ -86,6 +92,16 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 			// Decode into a fresh object so fields omitted by the snapshot stay absent.
 			j.site.Sub2API, j.site.AnyRouter = nil, nil
 			if x = json.Unmarshal(snapshot, config); x != nil {
+				return x
+			}
+		}
+		if j.site.Kind == agentrouter.Kind && j.version != nil {
+			var raw []byte
+			x = tx.QueryRowContext(ctx, `SELECT verify_config,COALESCE((SELECT MAX(started_at) FROM attempts WHERE run_id=runs.id AND step='submit' AND endpoint=?),0) FROM runs WHERE id=?`, agentrouter.LoginPath, id).Scan(&raw, &j.loginStarted)
+			if x != nil {
+				return x
+			}
+			if x = json.Unmarshal(raw, &j.loginSnapshot); x != nil {
 				return x
 			}
 		}
@@ -166,6 +182,7 @@ type result struct {
 	next          *int64
 	tries         int
 	clearSubmit   bool
+	transaction   func(*sql.Tx) error
 }
 
 var errLease = errors.New("任务租约已转移")
@@ -202,6 +219,11 @@ reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>
 			o.state, o.reason, day, o.record != nil, reward, o.next, o.tries, now, o.clearSubmit, o.reason, o.accepted, o.rewardValue, o.rewardSource, o.rewardValue, j.ID, j.lease, now))
 		if x != nil {
 			return x
+		}
+		if o.transaction != nil {
+			if err := o.transaction(tx); err != nil {
+				return err
+			}
 		}
 		code := o.reason
 		if code == "" {
@@ -319,7 +341,33 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 			value := string(raw)
 			verifyConfig = &value
 		}
+		if s.Kind == agentrouter.Kind {
+			if a.NeedsCredentials {
+				blocked = result{state: "needs_action", reason: a.SessionStatus}
+				return nil
+			}
+			if err := j.agent.Fence(ctx, tx); err != nil {
+				if f, ok := errors.AsType[*outbound.Failure](err); ok {
+					blocked = result{state: "needs_action", reason: f.Code}
+					return nil
+				}
+				return err
+			}
+			j.loginSnapshot = j.agent.Snapshot()
+			raw, err := json.Marshal(j.loginSnapshot)
+			if err != nil {
+				return err
+			}
+			value := string(raw)
+			verifyConfig = &value
+		}
 		previousState, code := "checking", "ready"
+		if s.Kind == agentrouter.Kind {
+			code = j.readCode
+			if code == "" {
+				code = "login_ready"
+			}
+		}
 		var previousVersion *int
 		var previousEndpoint *string
 		if endpoint == anyrouter.FallbackPath {
@@ -331,7 +379,7 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 		if x != nil {
 			return x
 		}
-		if x = requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=?,result_code=? WHERE id=? AND finished_at IS NULL AND (? IS NULL OR endpoint=?)", now.Unix(), statusHTTP, code, j.attempt, previousEndpoint, previousEndpoint)); x != nil {
+		if x = requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=? WHERE id=? AND finished_at IS NULL AND (? IS NULL OR endpoint=?)", now.Unix(), statusHTTP, code, j.attempt, previousEndpoint, previousEndpoint)); x != nil {
 			return x
 		}
 		res, x := tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at,endpoint) VALUES (?,'submit',?,?,NULLIF(?,''))", j.ID, a.Version, now.Unix(), endpoint)
@@ -364,6 +412,9 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		}
 		defer selected.Close()
 		route = &selected
+	}
+	if j.site.Kind == agentrouter.Kind {
+		return w.processAgent(ctx, j, *route)
 	}
 	if j.site.Kind == sub2api.Kind {
 		return w.processSub2API(ctx, j, *route)
@@ -477,6 +528,9 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 		return r, nil
 	}
 	defer route.Close()
+	if s.Kind == agentrouter.Kind {
+		return w.testAgent(ctx, s, a, route)
+	}
 	if s.Kind == anyrouter.Kind {
 		return w.testAnyRouter(ctx, s, a, route)
 	}

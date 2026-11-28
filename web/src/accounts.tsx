@@ -76,9 +76,11 @@ function BalanceValue({ row, reading }: { row: AccountRow; reading?: BalanceRead
   if (balance_usd != null) {
     const source = reading.value.rate_source
     return <><span className="numeric">{formatUSD(balance_usd)}</span>
+      {reading.value.stale && <small>上次余额 · {reading.value.balance_at && clock(reading.value.balance_at, row.site.timezone, 'full')} · {label(reason)}</small>}
       {source && <small>{source === 'site' ? '站点公布比例' : '默认比例 · 500,000 quota/USD'}</small>}
     </>
   }
+  if (row.site.kind === 'agentrouter') return <><span className="muted">—</span><small>{label(reason)}</small></>
   return (
     <span className="muted">
       {reason === 'scope_denied' ? '缺少 profile:read 权限' : reason ? label(reason) : '暂不可用'}
@@ -150,7 +152,7 @@ function AccountListRow({ row, reading, ui }: { row: AccountRow; reading?: Balan
           onClick={() => execute(ui, site, account)}
         >
           {working ? <LoaderCircle className="spin" /> : done ? <Check /> : <Play />}
-          {working ? '签到中…' : done ? '已签到' : '立即签到'}
+          {working ? '签到中…' : done ? '已签到' : site.kind === 'agentrouter' ? '登录并签到' : '立即签到'}
         </button>
       </td>
     </tr>

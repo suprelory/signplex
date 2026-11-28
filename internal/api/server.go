@@ -16,6 +16,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"signplex/internal/agentrouter"
 	"signplex/internal/anyrouter"
 	"signplex/internal/checkin"
 	"signplex/internal/service"
@@ -280,15 +281,36 @@ func parseRemoteUserID(raw json.RawMessage) (int64, error) {
 }
 
 type credentialsInput struct {
-	Cookie    string          `json:"cookie"`
-	Token     string          `json:"token"`
-	AuthToken string          `json:"auth_token"`
-	Refresh   string          `json:"refresh_token"`
+	Username  *string         `json:"username"`
+	Password  *string         `json:"password"`
+	Cookie    *string         `json:"cookie"`
+	Token     *string         `json:"token"`
+	AuthToken *string         `json:"auth_token"`
+	Refresh   *string         `json:"refresh_token"`
 	Expires   json.RawMessage `json:"token_expires_at"`
 }
 
 func (b credentialsInput) tokens() (service.AccountTokens, error) {
-	t := service.AccountTokens{Token: b.Token, AuthToken: b.AuthToken, Refresh: b.Refresh, Cookie: b.Cookie}
+	var t service.AccountTokens
+	if b.Username != nil || b.Password != nil {
+		if b.Cookie != nil || b.Token != nil || b.AuthToken != nil || b.Refresh != nil || b.Expires != nil {
+			return t, service.InvalidInput("用户名和密码不能与其他类型凭据混用")
+		}
+		t.Username, t.Password = b.Username, b.Password
+		return t, nil
+	}
+	if b.Token != nil {
+		t.Token = *b.Token
+	}
+	if b.Cookie != nil {
+		t.Cookie = *b.Cookie
+	}
+	if b.AuthToken != nil {
+		t.AuthToken = *b.AuthToken
+	}
+	if b.Refresh != nil {
+		t.Refresh = *b.Refresh
+	}
 	if b.Expires != nil && string(b.Expires) != "null" {
 		var n json.Number
 		if err := json.Unmarshal(b.Expires, &n); err != nil {
@@ -361,11 +383,21 @@ func (s server) accountBalance(w http.ResponseWriter, r *http.Request) {
 	result := accountBalance{Version: a.Version}
 	route, err := s.runner.ProxyRoute(ctx, a.EffectiveProxyID(site))
 	if err != nil {
+		if site.Kind == agentrouter.Kind {
+			b, e := s.runner.LastAgentBalance(ctx, a, "proxy_unavailable")
+			s.result(w, r, http.StatusOK, b, e)
+			return
+		}
 		result.Reason = "proxy_unavailable"
 		jsonResponse(w, http.StatusOK, result)
 		return
 	}
 	defer route.Close()
+	if site.Kind == agentrouter.Kind {
+		b, e := s.runner.AgentBalance(ctx, site, a, route)
+		s.result(w, r, http.StatusOK, b, e)
+		return
+	}
 	if site.Kind == anyrouter.Kind {
 		quota, usd, source, f := s.runner.AnyRouterBalance(ctx, site, a, route)
 		if f != nil {

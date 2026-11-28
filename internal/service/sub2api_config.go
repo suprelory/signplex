@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
+	"signplex/internal/agentrouter"
 	"signplex/internal/anyrouter"
 	"signplex/internal/sub2api"
 )
@@ -17,7 +18,7 @@ func (s *Site) validateKind() error {
 		return InvalidInput("此类型站点不使用 Sub2API 签到配置")
 	}
 	switch s.Kind {
-	case "new-api":
+	case "new-api", agentrouter.Kind:
 	case anyrouter.Kind:
 		if s.AnyRouter == nil {
 			s.AnyRouter = &anyrouter.Config{}
@@ -69,6 +70,7 @@ func (s *Site) saveRules(ctx context.Context, tx *sql.Tx) error {
 
 // AccountTokens is a complete manual credential replacement. Only encrypted values are stored.
 type AccountTokens struct {
+	Username, Password                *string
 	Token, AuthToken, Refresh, Cookie string
 	ExpiresAt                         *int64
 }

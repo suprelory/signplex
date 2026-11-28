@@ -50,7 +50,7 @@ func (w Runner) testAnyRouter(ctx context.Context, site service.Site, a service.
 	return r, nil
 }
 
-func (w Runner) anyRouterUSD(ctx context.Context, base string, route outbound.Route, n *big.Int) (string, string) {
+func (w Runner) routerUSD(ctx context.Context, base string, route outbound.Route, n *big.Int, defaultSource string) (string, string) {
 	client := w.Client
 	if client == nil {
 		client = newapi.New(nil, w.UserAgent)
@@ -58,7 +58,7 @@ func (w Runner) anyRouterUSD(ctx context.Context, base string, route outbound.Ro
 	if usd, ok := client.Via(route).ConvertQuota(ctx, base, n); ok {
 		return usd, "site"
 	}
-	return new(big.Rat).SetFrac(n, big.NewInt(500000)).FloatString(6), "anyrouter_default"
+	return new(big.Rat).SetFrac(n, big.NewInt(500000)).FloatString(6), defaultSource
 }
 
 func (w Runner) AnyRouterBalance(ctx context.Context, s service.Site, a service.Account, route outbound.Route) (*int64, string, string, *outbound.Failure) {
@@ -74,7 +74,7 @@ func (w Runner) AnyRouterBalance(ctx context.Context, s service.Site, a service.
 	if p.Quota == nil {
 		return nil, "", "", &outbound.Failure{Code: "invalid_response", HTTP: p.HTTP}
 	}
-	usd, source := w.anyRouterUSD(ctx, s.BaseURL, route, big.NewInt(*p.Quota))
+	usd, source := w.routerUSD(ctx, s.BaseURL, route, big.NewInt(*p.Quota), "anyrouter_default")
 	return p.Quota, usd, source, nil
 }
 
@@ -254,7 +254,7 @@ func (w Runner) estimateReward(ctx context.Context, run *Run, j claim, route out
 	if delta.Sign() <= 0 {
 		return
 	}
-	usd, _ := w.anyRouterUSD(ctx, j.site.BaseURL, route, delta)
+	usd, _ := w.routerUSD(ctx, j.site.BaseURL, route, delta, "anyrouter_default")
 	err := w.Write(ctx, func(tx *sql.Tx) error {
 		if err := j.cookie.Fence(ctx, tx); err != nil {
 			return err

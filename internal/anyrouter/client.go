@@ -14,6 +14,7 @@ import (
 
 	"signplex/internal/checkinrule"
 	"signplex/internal/outbound"
+	"signplex/internal/routersession"
 )
 
 type Client struct {
@@ -21,16 +22,16 @@ type Client struct {
 	http    *http.Client
 	ua      func(context.Context) (string, error)
 	proxied bool
-	state   State
+	state   routersession.State
 	now     func() time.Time
 	// Renew the operation lease before each request. Save any rotation on receipt of
 	// headers, even when the body is truncated or the server rejects the request.
 	renew   func(context.Context) *outbound.Failure
-	save    func(context.Context, State) *outbound.Failure
+	save    func(context.Context, routersession.State) *outbound.Failure
 	secrets map[string]bool
 }
 
-func New(base string, route outbound.Route, state State, ua func(context.Context) (string, error), now func() time.Time, renew func(context.Context) *outbound.Failure, save func(context.Context, State) *outbound.Failure) *Client {
+func New(base string, route outbound.Route, state routersession.State, ua func(context.Context) (string, error), now func() time.Time, renew func(context.Context) *outbound.Failure, save func(context.Context, routersession.State) *outbound.Failure) *Client {
 	u, _ := url.Parse(base) // normalized by the site service
 	var rt http.RoundTripper
 	if route.Transport != nil {
@@ -63,7 +64,7 @@ func (c *Client) safeReward(data any, path string, value *string) *string {
 func (c *Client) request(ctx context.Context, method, path string, id int64, body []byte) (checkinrule.Response, *outbound.Failure) {
 	var r checkinrule.Response
 	req, err := http.NewRequestWithContext(ctx, method, c.base.String()+path, bytes.NewReader(body))
-	if err != nil || !inScope(c.base, req.URL) {
+	if err != nil || !routersession.InScope(c.base, req.URL) {
 		return r, &outbound.Failure{Code: "invalid_url"}
 	}
 	if f := c.renew(ctx); f != nil {
@@ -84,11 +85,7 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if id > 0 {
-		for _, key := range []string{"New-API-User", "Veloera-User", "voapi-user", "User-id", "Rix-Api-User", "neo-api-user"} {
-			req.Header.Set(key, strconv.FormatInt(id, 10))
-		}
-	}
+	routersession.SetUserID(req, id)
 	resp, f := outbound.Send(c.http, c.ua, c.proxied, req)
 	if f != nil {
 		r.HTTP = f.HTTP
@@ -260,7 +257,7 @@ func (c *Client) Profile(ctx context.Context, expected int64) (Profile, *outboun
 	r, f := c.request(ctx, http.MethodGet, ProfilePath, id, nil)
 	if id == 0 && f != nil && f.Code == "remote_user_id_required" {
 		u, _ := url.Parse(c.base.String() + ProfilePath)
-		id = candidateID(c.state.Cookies(c.base, u, c.now()))
+		id = routersession.CandidateID(c.state.Cookies(c.base, u, c.now()))
 		if id > 0 {
 			r, f = c.request(ctx, http.MethodGet, ProfilePath, id, nil)
 		}
