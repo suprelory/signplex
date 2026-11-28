@@ -182,11 +182,10 @@ func TestAgentRouterMultiAccountSessionsAndReadOnlyPrecheck(t *testing.T) {
 			t.Fatal(run)
 		}
 	}
-	for _, account := range []service.Account{a, b} {
-		bal, err := f.AgentBalance(t.Context(), f.site, account, outbound.Route{})
-		if err != nil || bal.USD == nil || *bal.USD != "0.750000" || bal.RateSource != "site" {
-			t.Fatal(bal, err)
-		}
+	balances, err := service.BalanceSnapshots(t.Context(), f.DB)
+	bal := balances[b.ID]
+	if err != nil || len(balances) != 1 || bal.USD == nil || *bal.USD != "0.750000" || bal.RateSource != "site" {
+		t.Fatal("only the newly confirmed login should update its balance", balances, err)
 	}
 	dayTwo.Store(true)
 	f.clock.Add(86400)

@@ -53,6 +53,15 @@ var proxyLocationsMigration string
 //go:embed migrations/013_anyrouter_credentials.sql
 var anyrouterCredentialsMigration string
 
+//go:embed migrations/014_account_balances.sql
+var accountBalancesMigration string
+
+//go:embed migrations/015_checkin_balances.sql
+var checkinBalancesMigration string
+
+//go:embed migrations/016_newapi_checkin.sql
+var newAPICheckinMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -192,7 +201,22 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, anyrouterCredentialsMigration); err != nil {
 			return nil, err
 		}
+		fallthrough
 	case 13:
+		if _, err = tx.ExecContext(ctx, accountBalancesMigration); err != nil {
+			return nil, err
+		}
+		fallthrough
+	case 14:
+		if _, err = tx.ExecContext(ctx, checkinBalancesMigration); err != nil {
+			return nil, err
+		}
+		fallthrough
+	case 15:
+		if _, err = tx.ExecContext(ctx, newAPICheckinMigration); err != nil {
+			return nil, err
+		}
+	case 16:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

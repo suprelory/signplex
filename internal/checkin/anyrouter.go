@@ -51,34 +51,6 @@ func (w Runner) testAnyRouter(ctx context.Context, site service.Site, a service.
 	return r, nil
 }
 
-func (w Runner) routerUSD(ctx context.Context, base string, route outbound.Route, n *big.Int, defaultSource string) (string, string) {
-	client := w.Client
-	if client == nil {
-		client = newapi.New(nil, w.UserAgent)
-	}
-	if usd, ok := client.Via(route).ConvertQuota(ctx, base, n); ok {
-		return usd, "site"
-	}
-	return new(big.Rat).SetFrac(n, big.NewInt(500000)).FloatString(6), defaultSource
-}
-
-func (w Runner) AnyRouterBalance(ctx context.Context, s service.Site, a service.Account, route outbound.Route) (*int64, string, string, *outbound.Failure) {
-	session, f := w.OpenAnyRouterSession(ctx, s, a, route)
-	if f != nil {
-		return nil, "", "", f
-	}
-	defer session.Close(ctx)
-	p, f := session.Profile(ctx)
-	if f != nil {
-		return nil, "", "", f
-	}
-	if p.Quota == nil {
-		return nil, "", "", &outbound.Failure{Code: "invalid_response", HTTP: p.HTTP}
-	}
-	usd, source := w.routerUSD(ctx, s.BaseURL, route, big.NewInt(*p.Quota), "anyrouter_default")
-	return p.Quota, usd, source, nil
-}
-
 // Record the preceding read or submission and open the next status attempt in one
 // transaction. An interrupted submit can then only be followed by a read from the snapshot.
 func (w Runner) beginAnyRouterStatus(ctx context.Context, j *claim, previous result) error {
@@ -137,13 +109,13 @@ func (w Runner) anyRouterStatus(ctx context.Context, j *claim, previous result, 
 	return result{}, s.HTTP, nil
 }
 
-func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Route) (Run, error) {
+func (w Runner) processAnyRouter(ctx context.Context, j claim) (Run, error) {
 	cfg := j.site.AnyRouter
 	loc, err := time.LoadLocation(j.Timezone)
 	if err != nil {
 		return Run{}, err
 	}
-	session, f := w.OpenAnyRouterSession(ctx, j.site, j.account, route)
+	session, f := w.OpenAnyRouterSession(ctx, j.site, j.account, j.route)
 	if f != nil {
 		return w.finish(ctx, j, w.readFailure(j, f))
 	}
@@ -164,7 +136,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 			return Run{}, err
 		}
 		if done.state != "" {
-			return w.finish(ctx, j, done)
+			return w.finishAnyRouter(ctx, j, done, nil, loc)
 		}
 	}
 
@@ -241,16 +213,26 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 			return Run{}, err
 		}
 	}
-	run, err := w.finish(context.WithoutCancel(ctx), j, o)
-	if err == nil && receipt.Accepted && run.NewlySigned && run.RewardValue == nil && before.Quota != nil && before.Used != nil && *before.Used >= 0 {
-		w.estimateReward(ctx, &run, j, route, before, loc)
+	return w.finishAnyRouter(context.WithoutCancel(ctx), j, o, &before, loc)
+}
+
+func (w Runner) finishAnyRouter(ctx context.Context, j claim, o result, before *anyrouter.Profile, loc *time.Location) (Run, error) {
+	run, err := w.finish(ctx, j, o)
+	if !run.justSucceeded {
+		return run, err
+	}
+	ctx, cancel := postCheckinContext(ctx)
+	defer cancel()
+	after, failure := j.anyRouterSession.Profile(ctx)
+	rate := w.saveRouterBalance(ctx, j, after.Quota, failure)
+	if failure == nil && before != nil && run.NewlySigned && run.RewardValue == nil {
+		w.estimateReward(ctx, &run, j, rate, *before, after, loc)
 	}
 	return run, err
 }
 
-func (w Runner) estimateReward(ctx context.Context, run *Run, j claim, route outbound.Route, before anyrouter.Profile, loc *time.Location) {
-	after, f := j.anyRouterSession.Profile(ctx)
-	if f != nil || after.ID != before.ID || after.Quota == nil || after.Used == nil || *after.Used < *before.Used || w.Now().In(loc).Format(time.DateOnly) != j.Day {
+func (w Runner) estimateReward(ctx context.Context, run *Run, j claim, rate newapi.QuotaRate, before, after anyrouter.Profile, loc *time.Location) {
+	if before.Quota == nil || before.Used == nil || *before.Used < 0 || after.ID != before.ID || after.Quota == nil || after.Used == nil || *after.Used < *before.Used || w.Now().In(loc).Format(time.DateOnly) != j.Day {
 		return
 	}
 	delta := new(big.Int).Sub(big.NewInt(*after.Quota), big.NewInt(*before.Quota))
@@ -259,7 +241,7 @@ func (w Runner) estimateReward(ctx context.Context, run *Run, j claim, route out
 	if delta.Sign() <= 0 {
 		return
 	}
-	usd, _ := w.routerUSD(ctx, j.site.BaseURL, route, delta, "anyrouter_default")
+	usd, _ := routerUSD(rate, delta, "anyrouter_default")
 	err := w.Write(ctx, func(tx *sql.Tx) error {
 		if err := j.anyRouterSession.Fence(ctx, tx); err != nil {
 			return err

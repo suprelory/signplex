@@ -138,9 +138,9 @@ func TestAnyRouterFallbackRotationRewardAndIsolation(t *testing.T) {
 	if err != nil || a.Version != 1 || a.VerifiedUserID != 23 {
 		t.Fatal(a, err)
 	}
-	_, usd, source, failure := f.AnyRouterBalance(ctx, f.site, a, outbound.Route{})
-	if failure != nil || usd != "0.750000" || source != "site" {
-		t.Fatal(usd, source, failure)
+	bal, err := service.CachedBalance(ctx, f.DB, a)
+	if err != nil || bal.USD == nil || *bal.USD != "0.750000" || bal.RateSource != "site" {
+		t.Fatal(bal, err)
 	}
 }
 
@@ -260,6 +260,7 @@ func TestAnyRouterRestartsAfterPost(t *testing.T) {
 		for _, query := range []bool{false, true} {
 			t.Run(fmt.Sprint(tc.name, "-", query), func(t *testing.T) {
 				var posts, gets atomic.Int32
+				var credited atomic.Bool
 				cfg := &anyrouter.Config{}
 				if query {
 					cfg.StatusPath = "/old-state"
@@ -274,9 +275,16 @@ func TestAnyRouterRestartsAfterPost(t *testing.T) {
 					gets.Add(1)
 					switch strings.TrimPrefix(r.URL.Path, "/prefix") {
 					case anyrouter.ProfilePath:
-						fmt.Fprint(w, `{"success":true,"data":{"id":8}}`)
+						quota := 0
+						if credited.Load() {
+							quota = 500000
+						}
+						fmt.Fprintf(w, `{"success":true,"data":{"id":8,"quota":%d}}`, quota)
 					case "/old-state":
+						credited.Store(true)
 						fmt.Fprint(w, `{"success":true,"checked":true}`)
+					case "/api/status":
+						fmt.Fprint(w, `{"success":true,"data":{"quota_per_unit":500000}}`)
 					default:
 						t.Errorf("used edited path %s", r.URL.Path)
 					}
@@ -344,6 +352,10 @@ func TestAnyRouterRestartsAfterPost(t *testing.T) {
 				}
 				if !query && gets.Load() != 1 {
 					t.Fatal("receipt-only recovery issued a GET")
+				}
+				balance, err := service.CachedBalance(ctx, reopened.DB, a)
+				if err != nil || (query && (balance.USD == nil || *balance.USD != "1.000000")) || (!query && balance.USD != nil) {
+					t.Fatal("recovery should read the credited balance only after confirmation", balance, err)
 				}
 				runOne(t, w, a)
 				if posts.Load() != 1 {
@@ -472,6 +484,7 @@ func TestAnyRouterEstimateAfterDurableResult(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var signed atomic.Bool
+			var profileReads atomic.Int32
 			var f *fixture
 			f = routerFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				switch strings.TrimPrefix(r.URL.Path, "/prefix") {
@@ -479,6 +492,7 @@ func TestAnyRouterEstimateAfterDurableResult(t *testing.T) {
 					signed.Store(true)
 					fmt.Fprint(w, `{"success":true}`)
 				case anyrouter.ProfilePath:
+					profileReads.Add(1)
 					data := `"quota":100000,"used_quota":100000`
 					if signed.Load() {
 						var state string
@@ -501,6 +515,9 @@ func TestAnyRouterEstimateAfterDurableResult(t *testing.T) {
 			r := runOne(t, f.Runner, a)
 			if r.State != "signed" || tc.want == "" && r.RewardValue != nil || tc.want != "" && (r.RewardValue == nil || *r.RewardValue != tc.want || r.RewardSource != "balance_estimate_usd") {
 				t.Fatal(r)
+			}
+			if profileReads.Load() != 2 {
+				t.Fatal("balance and reward did not share the post-check-in profile", profileReads.Load())
 			}
 			raw, _ := json.Marshal(r)
 			if strings.Contains(string(raw), "private") {

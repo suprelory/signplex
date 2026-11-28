@@ -321,6 +321,7 @@ export function RunDetail({
                         {clock(a.started_at, run.timezone, true)} · 凭据 v{a.credential_version}
                         {a.http_status ? ' · HTTP ' + a.http_status : ''}
                       </small>
+                      {a.detail && <small>{a.detail}</small>}
                     </div>
                     <span>{a.finished_at ? resultLabel(a.result_code, a.challenge) : '进行中'}</span>
                   </li>

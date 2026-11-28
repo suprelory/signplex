@@ -99,13 +99,12 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [manualRefresh, setManualRefresh] = useState(0)
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const request = useRef(0)
   const notify = (text: string, error = false) => setNotice({ text, error })
-  const refresh = useCallback(async (manual = false) => {
+  const refresh = useCallback(async () => {
     const seq = ++request.current
     setLoading(true)
     try {
@@ -114,7 +113,6 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
         setData(next)
         setError('')
         setRevision((n) => n + 1)
-        if (manual) setManualRefresh((n) => n + 1)
       }
     } catch (err) {
       if (seq === request.current) setError(message(err))
@@ -251,7 +249,7 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
               aria-label="刷新数据"
               title={data ? '上次更新 ' + clock(data.as_of) : '刷新数据'}
               disabled={loading}
-              onClick={() => void refresh(true)}
+              onClick={() => void refresh()}
             >
               <RefreshCw size={16} className={loading ? 'spin' : ''} />
             </button>
@@ -286,7 +284,7 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
           ) : route === '/sites' ? (
             <Sites sites={data.sites} ui={ui} />
           ) : route === '/accounts' ? (
-            <Accounts sites={data.sites} {...{ manualRefresh, ui }} />
+            <Accounts sites={data.sites} balances={data.balances} ui={ui} />
           ) : site ? (
             <SiteDetail {...{ site, ui }} />
           ) : route === '/runs' ? (

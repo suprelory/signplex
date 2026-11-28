@@ -16,7 +16,6 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
-	"signplex/internal/agentrouter"
 	"signplex/internal/anyrouter"
 	"signplex/internal/checkin"
 	"signplex/internal/service"
@@ -400,78 +399,9 @@ func (s server) accountScope(next http.Handler) http.Handler {
 	})
 }
 
-type accountBalance struct {
-	RateSource string  `json:"rate_source,omitempty"`
-	Quota      *int64  `json:"quota,string"`
-	USD        *string `json:"balance_usd"`
-	Reason     string  `json:"reason,omitempty"`
-	Version    int     `json:"credential_version"`
-}
-
 func (s server) accountBalance(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	a := ctx.Value(scopedAccountKey{}).(service.Account)
-	site, err := service.SiteByID(ctx, s.runner.DB, a.SiteID)
-	if err != nil {
-		s.result(w, r, http.StatusOK, nil, err)
-		return
-	}
-	result := accountBalance{Version: a.Version}
-	route, err := s.runner.ProxyRoute(ctx, a.EffectiveProxyID(site))
-	if err != nil {
-		if site.Kind == agentrouter.Kind {
-			b, e := s.runner.LastAgentBalance(ctx, a, "proxy_unavailable")
-			s.result(w, r, http.StatusOK, b, e)
-			return
-		}
-		result.Reason = "proxy_unavailable"
-		jsonResponse(w, http.StatusOK, result)
-		return
-	}
-	defer route.Close()
-	if site.Kind == agentrouter.Kind {
-		b, e := s.runner.AgentBalance(ctx, site, a, route)
-		s.result(w, r, http.StatusOK, b, e)
-		return
-	}
-	if site.Kind == anyrouter.Kind {
-		quota, usd, source, f := s.runner.AnyRouterBalance(ctx, site, a, route)
-		if f != nil {
-			result.Reason = f.Code
-		} else {
-			result.Quota, result.USD, result.RateSource = quota, &usd, source
-		}
-		jsonResponse(w, http.StatusOK, result)
-		return
-	}
-	if site.Kind == sub2api.Kind {
-		usd, f := s.runner.Panel(site, a, route).Balance(ctx)
-		if f != nil {
-			result.Reason = f.Code
-		} else {
-			result.USD = &usd
-		}
-		jsonResponse(w, http.StatusOK, result)
-		return
-	}
-	credentials, err := s.runner.Credential(a)
-	if err != nil {
-		s.result(w, r, http.StatusOK, nil, err)
-		return
-	}
-	client := s.runner.Client.Via(route)
-	quota, failure := client.Balance(ctx, site.BaseURL, credentials)
-	if failure != nil {
-		result.Reason = failure.Code
-	} else {
-		result.Quota = &quota
-		if usd, ok := client.BalanceUSD(ctx, site.BaseURL, quota); ok {
-			result.USD = &usd
-		} else {
-			result.Reason = "quota_rate_unavailable"
-		}
-	}
-	jsonResponse(w, http.StatusOK, result)
+	b, err := service.CachedBalance(r.Context(), s.runner.DB, r.Context().Value(scopedAccountKey{}).(service.Account))
+	s.result(w, r, http.StatusOK, b, err)
 }
 
 func (s server) editAccount(w http.ResponseWriter, r *http.Request) {

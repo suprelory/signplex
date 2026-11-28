@@ -66,6 +66,7 @@ export interface Sub2APIConfig {
   empty_json?: boolean
 }
 export interface AccountTest {
+  detail?: string
   endpoint?: string
   challenge?: string
   session_valid?: boolean
@@ -88,6 +89,7 @@ export interface DayActivity {
   completed: number
 }
 export interface Overview {
+  balances: Record<string, AccountBalance>
   proxies: ProxyConfig[]
   as_of: number
   sites: SiteView[]
@@ -118,6 +120,7 @@ export interface ProxyTestResult {
   duration_ms: number
 }
 export interface Attempt {
+  detail?: string
   challenge?: string
   endpoint?: string
   step: string

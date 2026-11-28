@@ -146,7 +146,7 @@ CREATE INDEX attempts_by_run ON attempts(run_id, id);
 
 ## 4. New API HTTP 契约
 
-本节接口以 New API 提交 `50a9767024d11560558c1958ba6491e2c138eabd` 为准，官方源码见 <https://github.com/QuantumNous/new-api>。
+官方月度接口以 New API 提交 `50a9767024d11560558c1958ba6491e2c138eabd` 为准。适配器同时支持部分二开站点使用的当日签到协议。[New API 官方源码](https://github.com/QuantumNous/new-api)
 
 账号凭据使用控制台 PAT，通过 `Authorization: Bearer <PAT>` 传递。查询签到记录需要 `wallet:read`，提交签到需要 `wallet:write`，查看账号余额另需 `profile:read`。创建或测试账号只执行只读请求，写权限以实际提交时的站点鉴权结果为准。[认证实现][auth] · [路由权限][scopes]
 
@@ -155,10 +155,13 @@ CREATE INDEX attempts_by_run ON attempts(run_id, id);
 | 顺序 | 调用 | 解析与决策 |
 | --- | --- | --- |
 | 1 | `GET /api/status`，不带账号凭据 | 验证 `success` 并读取 `data.checkin_enabled`、`data.turnstile_check`。同一站点在一次批次内共享这两个公开开关。签到关闭记为 `needs_action / feature_disabled` |
-| 2 | `GET /api/user/checkin?month=YYYY-MM`，带当前账号 PAT | 月份取目标日所在月。读取 `data.stats.checked_in_today` 和 `data.stats.records[]`。按 `checkin_date` 查找目标日记录，有记录即完成。未签且开启 Turnstile 时记为 `needs_action / interaction_required` |
-| 3 | `POST /api/user/checkin`，带同一账号 PAT，无请求体 | 在仍为目标日、查询明确未签且无需交互时发送。校验 `success=true`、`data.checkin_date` 及整数 `data.quota_awarded`，按原始 quota 单位入库 |
+| 2 | `GET /api/user/checkin?month=YYYY-MM`，带当前账号凭据 | 月份取目标日所在月。官方结构按 `data.stats.records[].checkin_date` 匹配目标日，并读取 `data.stats.checked_in_today`。二开结构读取布尔值 `data.checked_in`。两种结构并存时校验当日状态一致 |
+| 3 | 可选的 `GET /api/user/checkin` | 当日月度请求返回业务成功，但缺少两种已知状态字段时尝试一次。已识别字段残缺、类型错误、状态冲突、非 JSON、鉴权及限流错误直接结束本次查询 |
+| 4 | `POST /api/user/checkin`，带同一账号凭据，无请求体 | 当天明确未签且无需交互时发送。带有效 `data.checkin_date` 和整数 `data.quota_awarded` 的成功回执按目标日结算。只有 `data.quota` 的成功回执先持久化，再通过 GET 核实。使用当日协议时允许省略奖励 |
 
-站点自身使用服务器当地日期定义“今天”，远端唯一键是 `(user_id, checkin_date)`。SignPlex 需要显式配置站点时区，调度机时区仅影响日志展示。若查询显示今天已签而目标日记录缺失，或回执日期与目标日不同，保存实际日期和 `date_mismatch` 原因，转入核对。已过去日期只查询对应月份的记录。[站点开关][flags] · [签到路由][routes] · [响应结构][controller] · [日期和记录][model]
+当日协议要求查询开始和结束都处于任务目标日，以任务保存的站点时区为准。无日期的提交回执也需满足这一条件，才能把奖励归到该日。跨日只按月查询并采信带目标日期的记录。官方结构声称已签却缺少目标日记录，或提交回执日期与目标日不同，都会记录日期异常并转入核对。[站点开关][flags] · [签到路由][routes] · [响应结构][controller] · [日期和记录][model]
+
+无日期回执的受理标记与可选整数奖励在同一事务保存。核实成功前，执行记录和批次统计只显示已确认的奖励。重启后继续只读核对。初查已签与明确重复签到记为 `already_signed`，有效成功回执经核实记为 `signed`，回执丢失后查到已签记为 `confirmed`。状态 GET 中的 `data.quota` 不用于计算奖励或账号余额。执行详情及测试连接仅使用固定接口路径、HTTP 状态、预定义字段名和 JSON 类型描述异常。
 
 HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型，再检查业务字段，布尔字段缺失不能按 `false` 处理。识别重复签到优先使用精确的 `message_key = "Already checked in today"`，兼容同值的 `message`，再对照目标日记录。余额差额、页面文本片段、重定向到登录页均不足以确认签到。奖励值 0 是有效值，未知奖励保存为 NULL。[错误响应][errors] · [交互验证][turnstile]
 
@@ -183,8 +186,8 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 状态 | 含义及下一步 |
 | --- | --- |
 | `pending`、`checking` | 等待执行或正在读取。只读步骤的临时故障可延后重试 |
-| `submitting`、`verifying` | 已持久化提交意图或正在核对结果。进入核对后只读目标月份的记录 |
-| `signed` | 收到本次提交成功回执，远端日期与目标日一致，保存回执 quota |
+| `submitting`、`verifying` | 已持久化提交意图或正在核对结果。进入核对后只读目标日状态 |
+| `signed` | 本次成功回执含匹配的业务日期，或无日期成功回执已由目标日签到状态核实。保存可用的奖励 |
 | `already_signed` | 提交前已查到目标日记录，或站点明确回复重复签到并经记录核实。若记录含奖励，按站点比例展示当日美元金额 |
 | `confirmed` | 提交结果一度不确定，后来读到目标日记录。该日已完成，无法判断由哪次操作领取 |
 | `needs_action` | 凭据失效、权限不足、功能关闭、交互验证或账号停用。修复后可在同一天手动恢复。恢复先执行只读检查 |
@@ -238,7 +241,8 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 获取站点图标 | `GET /api/v1/sites/{siteID}/icon`，返回缓存的图像，暂无图标时返回 204。后端使用全局 User-Agent 匿名读取站点图标 |
 | 创建、列出、编辑站内账号 | `POST/GET /api/v1/sites/{siteID}/accounts`、`PATCH /api/v1/sites/{siteID}/accounts/{accountID}`。可选字段 `remote_user_id` 接受正整数或十进制数字字符串，响应以字符串返回已设置的 ID。PATCH 省略该字段保留原值，传 `null` 可清空 |
 | 轮换 PAT、测试账号连接 | 在账号资源下使用 `PUT .../credential`、`POST .../test` |
-| 查询账号余额 | `GET /api/v1/sites/{siteID}/accounts/{accountID}/balance`，使用具备 `profile:read` 的账号 PAT 从 `GET /api/user/self` 读取 `quota`，匿名从站点的 `GET /api/status` 读取 `quota_per_unit`。返回凭据版本、原始额度 `quota` 和换算后的美元金额 `balance_usd`，两种金额均为十进制字符串。无法换算时保留已读取的原始额度，`balance_usd` 为 null 并附原因 |
+| 查询账号余额 | `GET /api/v1/sites/{siteID}/accounts/{accountID}/balance` 返回当前凭据的本地快照。New API 签到成功后用具备 `profile:read` 的账号 PAT 从 `GET /api/user/self` 读取 `quota`，按站点公布的 `quota_per_unit` 换算美元。原始额度 `quota` 和美元金额 `balance_usd` 均为十进制字符串。首次读取前两者均为 null |
+| 总览余额快照 | `GET /api/v1/overview` 的 `balances` 按账号 ID 返回同一批本地快照。`balance_at` 是最近一次成功读取美元余额的 Unix 秒。手动、批量、定时任务首次落库为 `signed` 或提交后核实为 `confirmed` 时更新。签前发现已签、重复执行、签到失败和待核实均保留原余额。签后余额读取失败时返回 `reason`，有上次可信金额时返回原金额、时间和 `stale: true` |
 | 触发站点或账号签到 | `POST /api/v1/sites/{siteID}/runs`、`POST /api/v1/sites/{siteID}/accounts/{accountID}/runs` |
 | 历史、单次尝试、结果核对 | `GET /api/v1/runs?site_id=...&account_id=...&day=...`、`GET /api/v1/runs/{runID}`、`POST /api/v1/runs/{runID}/verify` |
 

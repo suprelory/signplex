@@ -1,84 +1,28 @@
-import { useContext, useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Check, LoaderCircle, Pencil, Play, UsersRound } from 'lucide-react'
-import { accountPath, api, clock, completed, effectiveProxyID, formatUSD, label, planLabel, sitePath } from './api'
+import { accountPath, clock, completed, formatUSD, label, planLabel, sitePath } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
 import { execute } from './sites'
-import { Empty, PageHead, ProxiesContext, SiteIcon, StateTag, TextLink } from './ui'
+import { Empty, PageHead, SiteIcon, StateTag, TextLink } from './ui'
 import type { Controls } from './ui'
 
 interface AccountRow {
   site: SiteView
   account: Account
   state?: string
-  balanceKey: string
 }
 
-interface BalanceReading {
-  key: string
-  value: AccountBalance
-  fetchedAt: number
-  manualRefresh: number
-}
-
-function useBalances(rows: AccountRow[], manualRefresh: number) {
-  const [readings, setReadings] = useState<Record<string, BalanceReading>>({})
-  const pending = useEffectEvent(() => {
-    const cutoff = Date.now() - 5 * 60_000
-    function lastRead(row: AccountRow) {
-      const entry = readings[row.account.account_id]
-      return entry?.key === row.balanceKey ? entry.fetchedAt : 0
-    }
-    return rows
-      .filter((row) => (
-        lastRead(row) < cutoff || readings[row.account.account_id]?.manualRefresh !== manualRefresh
-      ))
-      .sort((a, b) => lastRead(a) - lastRead(b))
-  })
-
-  useEffect(() => {
-    const controller = new AbortController()
-    const jobs = pending()
-    const queue = jobs.values()
-    async function load() {
-      for (const { site, account, balanceKey } of queue) {
-        if (controller.signal.aborted) return
-        let value: AccountBalance
-        try {
-          const path = accountPath(site, account) + '/balance'
-          value = await api<AccountBalance>(path, 'GET', undefined, controller.signal)
-        } catch {
-          value = { credential_version: account.credential_version, quota: null, balance_usd: null }
-        }
-        if (controller.signal.aborted) return
-        const entry = { key: balanceKey, value, fetchedAt: Date.now(), manualRefresh }
-        setReadings((previous) => ({ ...previous, [account.account_id]: entry }))
-      }
-    }
-    for (let i = 0; i < Math.min(4, jobs.length); i++) void load()
-    return () => controller.abort()
-  }, [rows, manualRefresh])
-  return readings
-}
-
-function BalanceValue({ row, reading }: { row: AccountRow; reading?: BalanceReading }) {
-  if (reading?.key !== row.balanceKey) return <span className="muted">读取中…</span>
-  const { balance_usd, reason, credential_version } = reading.value
-  if (credential_version !== row.account.credential_version) {
-    return <span className="muted">凭据已更新</span>
-  }
+function BalanceValue({ row, reading }: { row: AccountRow; reading?: AccountBalance }) {
+  if (!reading) return <span className="muted">待签到成功后更新</span>
+  const { balance_usd, reason, rate_source: source } = reading
+  const error = row.site.kind === 'new-api' && reason === 'scope_denied' ? '缺少 profile:read 权限' : label(reason)
   if (balance_usd != null) {
-    const source = reading.value.rate_source
     return <><span className="numeric">{formatUSD(balance_usd)}</span>
-      {reading.value.stale && <small>上次余额 · {reading.value.balance_at && clock(reading.value.balance_at, row.site.timezone, 'full')} · {label(reason)}</small>}
+      {reading.balance_at != null && <small>{reading.stale ? '上次余额' : '读取于'} · {clock(reading.balance_at, row.site.timezone, 'full')}{reading.stale && reason && ' · ' + error}</small>}
       {source && <small>{source === 'site' ? '站点公布比例' : '默认比例 · 500,000 quota/USD'}</small>}
     </>
   }
-  if (row.site.kind === 'agentrouter') return <><span className="muted">—</span><small>{label(reason)}</small></>
-  return (
-    <span className="muted">
-      {reason === 'scope_denied' ? '缺少 profile:read 权限' : reason ? label(reason) : '暂不可用'}
-    </span>
-  )
+  return <span className="muted">{reason ? error : '暂不可用'}</span>
 }
 
 function RunTime({ at, zone, empty }: { at: number | null; zone: string; empty: string }) {
@@ -90,7 +34,7 @@ function RunTime({ at, zone, empty }: { at: number | null; zone: string; empty: 
   )
 }
 
-function AccountListRow({ row, reading, ui }: { row: AccountRow; reading?: BalanceReading; ui: Controls }) {
+function AccountListRow({ row, reading, ui }: { row: AccountRow; reading?: AccountBalance; ui: Controls }) {
   const { site, account, state } = row
   const plan = planLabel(account.cron_override || site.default_cron, site.random_delay_minutes)
   const planSource = account.cron_override ? '账号自定义' : '继承站点'
@@ -152,22 +96,18 @@ function AccountListRow({ row, reading, ui }: { row: AccountRow; reading?: Balan
   )
 }
 
-export function Accounts({ sites, manualRefresh, ui }: {
+export function Accounts({ sites, balances, ui }: {
   sites: SiteView[]
-  manualRefresh: number
+  balances: Record<string, AccountBalance>
   ui: Controls
 }) {
-  const proxies = useContext(ProxiesContext)
   const rows = useMemo(() => {
     const accounts = sites.flatMap((site) => site.accounts.map((account) => {
       const state = site.today[account.account_id]
-      const proxy = proxies.find(p => p.proxy_id === effectiveProxyID(site, account))
-      const balanceKey = [account.credential_version, account.last_run_at, state, proxy?.proxy_id, proxy?.revision].join('/')
-      return { site, account, state, balanceKey }
+      return { site, account, state }
     }))
     return accounts.sort((a, b) => a.account.name.localeCompare(b.account.name, 'zh-CN'))
-  }, [sites, proxies])
-  const readings = useBalances(rows, manualRefresh)
+  }, [sites])
   return (
     <>
       <PageHead title="账号总览" sub={`共 ${rows.length} 个账号 · 今日状态和运行时间按各站点时区显示`} />
@@ -192,7 +132,7 @@ export function Accounts({ sites, manualRefresh, ui }: {
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <AccountListRow key={row.account.account_id} row={row} reading={readings[row.account.account_id]} ui={ui} />
+                  <AccountListRow key={row.account.account_id} row={row} reading={balances[row.account.account_id]} ui={ui} />
                 ))}
               </tbody>
             </table>

@@ -36,7 +36,7 @@ func (f *fixture) panelAccount(t *testing.T, name string, tokens service.Account
 }
 
 func TestForkBatchChecksBeforeSubmittingAndKeepsRewards(t *testing.T) {
-	var posts, reads atomic.Int32
+	var posts, reads, balances atomic.Int32
 	c := sub2api.Config{StatusPath: "/ext/state?on={date}", SubmitPath: "/ext/claim", EmptyJSON: true,
 		StatusRule: sub2api.StatusRule{Field: "data.checked"}, RewardField: "data.credits", StatusRewardField: "data.bonus"}
 	f := forkFixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +70,12 @@ func TestForkBatchChecksBeforeSubmittingAndKeepsRewards(t *testing.T) {
 			}
 			posts.Add(1)
 			io.WriteString(w, `{"code":0,"data":{"credits":0}}`)
+		case "GET /prefix/api/v1/auth/me":
+			if auth != "Bearer first" || posts.Load() != 1 {
+				t.Error("profile was read for an account without a new success")
+			}
+			balances.Add(1)
+			io.WriteString(w, `{"code":0,"data":{"id":1,"balance":-1.25}}`)
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(404)
@@ -104,8 +110,12 @@ func TestForkBatchChecksBeforeSubmittingAndKeepsRewards(t *testing.T) {
 			}
 		}
 	}
-	if again := runOne(t, f.Runner, first); again.NewlySigned || posts.Load() != 1 || reads.Load() != 5 {
+	if again := runOne(t, f.Runner, first); again.NewlySigned || posts.Load() != 1 || reads.Load() != 5 || balances.Load() != 1 {
 		t.Fatal(again)
+	}
+	b, err := service.CachedBalance(t.Context(), f.DB, first)
+	if err != nil || b.USD == nil || *b.USD != "-1.25" || b.Quota != nil {
+		t.Fatal(b, err)
 	}
 }
 
@@ -159,6 +169,11 @@ func TestForkVerificationSnapshotSurvivesRestartAndRuleEdit(t *testing.T) {
 		case "POST /prefix/post":
 			posts.Add(1)
 			io.WriteString(w, `{"code":0,"data":{"reward":"12 points"}}`)
+		case "GET /prefix/api/v1/auth/me":
+			if !visible.Load() {
+				t.Error("balance requested before confirmation")
+			}
+			io.WriteString(w, `{"code":0,"data":{"id":1,"balance":3}}`)
 		default:
 			t.Error("original verification rules were lost")
 			w.WriteHeader(404)

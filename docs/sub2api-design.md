@@ -79,7 +79,7 @@
 | SQLite v9 | v8 的 `sites.kind` 有只允许 `new-api` 的列约束。因所有既存行均为该类型，可在同一事务内删除该列，按 `TEXT NOT NULL DEFAULT 'new-api' CHECK(kind IN ('new-api','sub2api'))` 重加。增加以站点 ID 为主键的 `sub2api_checkin_configs`，保存两条路径、响应规则、提交体模式和修订号。在提交边界保存该任务的只读查询配置快照，确保之后编辑站点也能按原规则核对 |
 | 账号会话 | 复用账号现有的访问令牌密文和站内指纹，增加以账号 ID 为主键的 `sub2api_sessions`，保存可空的刷新令牌密文、毫秒到期时间、会话版本、刷新租约、下次刷新时间及脱敏结果。访问令牌和刷新令牌分别加密，关联数据区分站点、账号和凭据用途。对非空刷新令牌使用带密钥的站内唯一指纹，避免两个本地账号同时消费同一份令牌 |
 | 版本与记录 | `credential_version` 代表操作者更换凭据，自动续期递增会话表的 `revision`。后台刷新结果记录在账号会话上，签到的最近运行时间由签到尝试产生 |
-| 账号总览与图标 | 余额走官方 `GET /api/v1/auth/me` 的 `data.balance`，按上游美元余额读为十进制数，复用 `balance_usd` 字符串，`quota` 留空。余额获取失败仅影响余额列。图标走站点代理，匿名读取 `GET /api/v1/settings/public` 的 `data.site_logo`，再沿用首页图标和 favicon 回退。站点详情、账号表单和执行历史按类型显示文字，Sub2API 未提供奖励时显示“—” |
+| 账号总览与图标 | 本次签到成功后从官方 `GET /api/v1/auth/me` 读取 `data.balance`，按上游美元余额读为十进制数，复用 `balance_usd` 字符串，`quota` 留空。余额获取失败仅影响余额列。图标走站点代理，匿名读取 `GET /api/v1/settings/public` 的 `data.site_logo`，再沿用首页图标和 favicon 回退。站点详情、账号表单和执行历史按类型显示文字，Sub2API 未提供奖励时显示“—” |
 
 v9 迁移随服务启动在 SQLite 事务中执行。从 v8 升级会保留已有 New API 站点、账号密文、计划和签到记录。迁移失败时原约束与版本号同时回滚。[v0.0.2 站点表约束](https://github.com/suprelory/signplex/blob/v0.0.2/internal/store/schema.sql#L1)
 

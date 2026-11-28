@@ -79,16 +79,16 @@ func TestAgentRouterWebCredentialLifecycleAndBalances(t *testing.T) {
 	call("PATCH", acct, `{"username":"another"}`, 400, nil)
 	call("PATCH", acct, `{"remote_user_id":"9"}`, 400, nil)
 	call("PATCH", "/sites/"+site.ID, `{"kind":"anyrouter"}`, 409, nil)
-	read := func() service.AgentBalance {
+	read := func() service.AccountBalance {
 		t.Helper()
-		var b service.AgentBalance
+		var b service.AccountBalance
 		call("GET", acct+"/balance", "", 200, &b)
 		return b
 	}
 	call("GET", "/overview", "", 200, nil)
 	var preview checkin.AccountTest
 	call("POST", acct+"/test", "", 200, &preview)
-	if b := read(); b.USD != nil || b.Reason != "session_missing" || preview.Status != "session_missing" || posts.Load() != 0 {
+	if b := read(); b.USD != nil || b.Reason != "" || preview.Status != "session_missing" || posts.Load() != 0 {
 		t.Fatal(b, preview)
 	}
 	var batch checkin.Batch
@@ -124,9 +124,9 @@ func TestAgentRouterWebCredentialLifecycleAndBalances(t *testing.T) {
 		t.Fatal("session and password share encryption purpose")
 	}
 	expired.Store(true)
-	stale := read()
-	if !stale.Stale || stale.Reason != "session_expired" || stale.USD == nil || *stale.USD != *b.USD || *stale.At != *b.At {
-		t.Fatal(stale)
+	cached := read()
+	if cached.Stale || cached.Reason != "" || cached.USD == nil || *cached.USD != *b.USD || *cached.At != *b.At {
+		t.Fatal(cached)
 	}
 	call("POST", acct+"/test", "", 200, &preview)
 	if preview.Status != "session_expired" {

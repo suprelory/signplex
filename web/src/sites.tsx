@@ -142,11 +142,11 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
           disabled={!!ui.busy}
           onClick={() =>
             ui.act(path + '/test', async () => {
-              const { status, http_status, endpoint, challenge, field, value, day, session_valid, verified_user_id, has_status_query } = await api<AccountTest>(path + '/test', 'POST')
+              const { status, http_status, endpoint, detail, challenge, field, value, day, session_valid, verified_user_id, has_status_query } = await api<AccountTest>(path + '/test', 'POST')
               const matched = field && (value === undefined ? field : field + ' = ' + JSON.stringify(value))
               ui.notify(
                 [account.name, session_valid && status !== 'session_valid' && '会话有效', resultLabel(status, challenge), endpoint && 'GET ' + endpoint, verified_user_id && 'ID ' + verified_user_id,
-                  session_valid && has_status_query === false && '签到状态由提交回执确认', http_status && 'HTTP ' + http_status, matched, day].filter(Boolean).join(' · '),
+                  session_valid && has_status_query === false && '签到状态由提交回执确认', http_status && 'HTTP ' + http_status, detail, matched, day].filter(Boolean).join(' · '),
                 !['ready', 'already_signed', 'session_valid'].includes(status),
               )
             })

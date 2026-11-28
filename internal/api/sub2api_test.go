@@ -62,9 +62,9 @@ func TestSub2APIWebConfigurationAndReadOnlyCredentials(t *testing.T) {
 	if test.Status != "ready" || test.HTTP != 200 || test.Field != "data.checked" || string(test.Value) != "false" {
 		t.Fatal(test)
 	}
-	var balance accountBalance
+	var balance service.AccountBalance
 	call("GET", account+"/balance", "", 200, &balance)
-	if balance.Quota != nil || balance.USD == nil || *balance.USD != "-1.25" {
+	if balance.Quota != nil || balance.USD != nil || balance.At != nil {
 		t.Fatal(balance)
 	}
 	call("GET", "/overview", "", 200, nil)

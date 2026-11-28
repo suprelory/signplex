@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +21,9 @@ import (
 func TestProxyManagementAndAccountRouting(t *testing.T) {
 	ctx := t.Context()
 	runner := testRunner(t)
-	runner.Now = func() time.Time { return time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC) }
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC).Unix())
+	runner.Now = func() time.Time { return time.Unix(clock.Load(), 0).UTC() }
 	runner.Client = newapi.New(nil, runner.UserAgent)
 	h := New(runner, "")
 	const password = "test-proxy-password"
@@ -49,7 +52,7 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 
 	var mu sync.Mutex
 	var visits []string
-	signed := make(map[string]bool)
+	signed := make(map[string]string)
 	node := func(name string) *httptest.Server {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
@@ -88,18 +91,19 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 			case "/api/user/self":
 				fmt.Fprint(w, `{"success":true,"data":{"quota":200}}`)
 			case "/api/user/checkin":
+				day := runner.Now().Format(time.DateOnly)
 				if token != "Bearer account-one" && token != "Bearer account-two" {
 					t.Error("unexpected account credential")
 				}
 				if r.Method == "POST" {
-					signed[token] = true
+					signed[token] = day
 					if token == "Bearer account-one" {
 						http.Error(w, "lost receipt", 502)
 					} else {
-						fmt.Fprint(w, `{"success":true,"data":{"checkin_date":"2026-11-28","quota_awarded":1}}`)
+						fmt.Fprintf(w, `{"success":true,"data":{"checkin_date":%q,"quota_awarded":1}}`, day)
 					}
-				} else if signed[token] {
-					fmt.Fprint(w, `{"success":true,"data":{"stats":{"checked_in_today":true,"records":[{"checkin_date":"2026-11-28","quota_awarded":1}]}}}`)
+				} else if signed[token] == day {
+					fmt.Fprintf(w, `{"success":true,"data":{"stats":{"checked_in_today":true,"records":[{"checkin_date":%q,"quota_awarded":1}]}}}`, day)
 				} else {
 					fmt.Fprint(w, `{"success":true,"data":{"stats":{"checked_in_today":false,"records":[]}}}`)
 				}
@@ -177,18 +181,18 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 		t.Fatal(test.Status)
 	}
 	check(2, "A1")
-	var balance accountBalance
+	var balance service.AccountBalance
 	call("GET", second+"/balance", nil, 200, &balance)
-	if balance.USD == nil || *balance.USD != "2.000000" {
-		t.Fatal("missing USD balance")
+	if balance.USD != nil {
+		t.Fatal("unexpected balance before check-in")
 	}
-	check(2, "B")
+	check(0, "")
 	var batch checkin.Batch
 	call("POST", first+"/runs", nil, 200, &batch)
 	if len(batch.Accounts) != 1 || batch.Accounts[0].State != "confirmed" || batch.Accounts[0].RewardValue == nil || *batch.Accounts[0].RewardValue != "0.040000" || batch.NewRewardUSD == nil || *batch.NewRewardUSD != "0" {
 		t.Fatal("expected read-only reconciliation")
 	}
-	check(4, "A1")
+	check(5, "A1")
 	if _, err := runner.DB.Exec("UPDATE accounts SET next_due_at=? WHERE id=?", runner.Now().Unix(), two.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +200,12 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 	if err != nil || scheduled.NewlySigned != 1 || scheduled.NewRewardUSD == nil || *scheduled.NewRewardUSD != "0.01" {
 		t.Fatalf("scheduled check-in: %v %+v", err, scheduled.Summary)
 	}
-	check(3, "B")
+	check(4, "B")
+	call("GET", second+"/balance", nil, 200, &balance)
+	if balance.USD == nil || *balance.USD != "2.000000" {
+		t.Fatal("scheduled balance used the wrong node")
+	}
+	check(0, "")
 
 	// Legacy receipts use the applicable account route even when both share a base URL.
 	if _, err := runner.DB.Exec(`INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,reward_quota,created_at,updated_at)
@@ -206,6 +215,8 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 	var history struct {
 		Items []checkin.Run `json:"items"`
 	}
+	call("GET", "/runs?day=2026-11-27&account_id="+two.ID, nil, 200, &history)
+	check(1, "B")
 	call("GET", "/runs?day=2026-11-27", nil, 200, &history)
 	if len(history.Items) != 2 {
 		t.Fatalf("legacy rows %d", len(history.Items))
@@ -216,7 +227,7 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 			t.Fatalf("legacy reward on wrong route: %+v", run)
 		}
 	}
-	check(1, "A1") // B's published rate is already cached from the balance lookup.
+	check(1, "A1")
 	call("GET", "/runs?day=2026-11-27", nil, 200, &history)
 	check(0, "")
 
@@ -233,7 +244,10 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 	call("POST", second+"/test", nil, 200, nil)
 	check(2, "A1")
 	call("GET", first+"/balance", nil, 200, &balance)
-	check(2, "A1")
+	if balance.USD == nil || *balance.USD != "8.000000" {
+		t.Fatal("confirmed check-in did not save the balance")
+	}
+	check(0, "")
 	a2 := node("A2")
 	call("PUT", proxyPath, object{"name": edited.Name, "revision": edited.Revision, "url": endpoint(a2, "changed-"+password)}, 200, &edited)
 	if edited.ID != a.ID || edited.Revision != a.Revision+2 || edited.Address != a2.URL || !edited.Authenticated {
@@ -242,10 +256,18 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 	call("GET", path+"/icon", nil, 200, nil)
 	check(2, "A2")
 	call("GET", first+"/balance", nil, 200, &balance)
+	if balance.USD == nil || *balance.USD != "8.000000" {
+		t.Fatal("changing the proxy discarded the most recent balance")
+	}
+	check(0, "")
+	clock.Add(86400)
+	call("POST", first+"/runs", nil, 200, nil)
+	check(5, "A2")
+	call("GET", first+"/balance", nil, 200, &balance)
 	if balance.USD == nil || *balance.USD != "4.000000" {
 		t.Fatal("balance used a cached rate from the previous endpoint")
 	}
-	check(2, "A2")
+	check(0, "")
 	call("POST", second+"/test", nil, 200, nil)
 	check(2, "A2")
 	public := node("public")

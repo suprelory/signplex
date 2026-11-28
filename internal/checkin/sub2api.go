@@ -6,16 +6,17 @@ import (
 	"time"
 
 	"signplex/internal/outbound"
+	"signplex/internal/service"
 )
 
 // Each submission crosses the persisted submit boundary once. All subsequent work is a status GET.
-func (w Runner) processSub2API(ctx context.Context, j claim, route outbound.Route) (Run, error) {
+func (w Runner) processSub2API(ctx context.Context, j claim) (Run, error) {
 	loc, err := time.LoadLocation(j.Timezone)
 	if err != nil {
 		return Run{}, err
 	}
 	rules := *j.site.Sub2API
-	panel := w.Panel(j.site, j.account, route)
+	panel := w.Panel(j.site, j.account, j.route)
 	status, f := panel.Status(ctx, rules, j.Day, loc)
 	if f != nil {
 		return w.finish(ctx, j, w.readFailure(j, f))
@@ -29,7 +30,14 @@ func (w Runner) processSub2API(ctx context.Context, j claim, route outbound.Rout
 				state = "confirmed"
 			}
 		}
-		return w.finish(ctx, j, result{state: state, day: status.Day, http: status.HTTP, rewardValue: status.Reward})
+		run, err := w.finish(ctx, j, result{state: state, day: status.Day, http: status.HTTP, rewardValue: status.Reward})
+		if run.justSucceeded {
+			ctx, cancel := postCheckinContext(ctx)
+			defer cancel()
+			usd, failure := panel.Balance(ctx)
+			w.saveBalance(ctx, j, service.AccountBalance{USD: &usd}, failure)
+		}
+		return run, err
 	}
 	if j.verify {
 		return w.finish(ctx, j, w.readFailure(j, &outbound.Failure{Code: "no_record", HTTP: status.HTTP}))
@@ -68,5 +76,5 @@ func (w Runner) processSub2API(ctx context.Context, j claim, route outbound.Rout
 	if err != nil || run.State != "verifying" || o.next != nil {
 		return run, err
 	}
-	return w.process(ctx, j.ID, "auto", nil, &route)
+	return w.process(ctx, j.ID, "auto", nil, &j)
 }

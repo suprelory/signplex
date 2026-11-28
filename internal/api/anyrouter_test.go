@@ -67,15 +67,19 @@ func TestAnyRouterWebCredentialsAndAnonymousRate(t *testing.T) {
 	if !test.SessionValid || test.Status != "session_valid" || test.HasStatusQuery == nil || *test.HasStatusQuery || test.VerifiedUserID != 9007199254740993 {
 		t.Fatal(test)
 	}
-	var b accountBalance
+	var b service.AccountBalance
 	call("GET", one+"/balance", "", 200, &b)
-	if b.USD == nil || *b.USD != "1.500000" || b.RateSource != "anyrouter_default" || posts.Load() != 0 {
+	if b.USD != nil || posts.Load() != 0 {
 		t.Fatal(b)
 	}
 	var batch checkin.Batch
 	call("POST", one+"/runs", "", 200, &batch)
 	if batch.Completed != 1 || batch.Accounts[0].RewardValue != nil || posts.Load() != 1 {
 		t.Fatal(batch)
+	}
+	call("GET", one+"/balance", "", 200, &b)
+	if b.USD == nil || *b.USD != "1.500000" || b.RateSource != "anyrouter_default" {
+		t.Fatal(b)
 	}
 	call("GET", fmt.Sprintf("/runs/%d", batch.Accounts[0].ID), "", 200, nil)
 	call("GET", "/overview", "", 200, nil)
@@ -151,15 +155,19 @@ func TestAnyRouterAccessTokenThroughWebAPI(t *testing.T) {
 	if test.Status != "ready" || test.VerifiedUserID != 71 {
 		t.Fatal(test)
 	}
-	var balance accountBalance
+	var balance service.AccountBalance
 	call("GET", path+"/balance", "", 200, &balance)
-	if balance.USD == nil || *balance.USD != "1.500000" || posts.Load() != 0 {
-		t.Fatal("read-only access did not return the balance")
+	if balance.USD != nil || posts.Load() != 0 {
+		t.Fatal("testing the account populated its balance")
 	}
 	var batch checkin.Batch
 	call("POST", path+"/runs", "", 200, &batch)
 	if batch.NewlySigned != 1 || len(batch.Accounts) != 1 || batch.Accounts[0].RewardValue != nil {
 		t.Fatal("unexpected bearer check-in result")
+	}
+	call("GET", path+"/balance", "", 200, &balance)
+	if balance.USD == nil || *balance.USD != "1.500000" {
+		t.Fatal(balance)
 	}
 	call("POST", path+"/runs", "", 200, nil)
 	if posts.Load() != 1 {

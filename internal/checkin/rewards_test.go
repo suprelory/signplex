@@ -25,6 +25,8 @@ func TestQuotaRewardSnapshotsAndLegacyHistory(t *testing.T) {
 			receipt(w, today, 7)
 		case r.URL.Path == "/prefix/api/user/checkin":
 			status(w, false)
+		case r.URL.Path == "/prefix/api/user/self" && r.Method == "GET":
+			fmt.Fprint(w, `{"success":true,"data":{"quota":1}}`)
 		default:
 			t.Errorf("unexpected reward request %s", r.URL.Path)
 		}

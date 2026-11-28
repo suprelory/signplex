@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"signplex/internal/agentrouter"
-	"signplex/internal/outbound"
+	"signplex/internal/service"
 )
 
 func TestAgentRouterRateLimitAndLostReceiptWithPreviousSession(t *testing.T) {
@@ -95,7 +95,7 @@ func TestAgentRouterPathScopedCookieAndDeletion(t *testing.T) {
 	})
 	a := f.agentAccount(t, "member")
 	run := runOne(t, f.Runner, a)
-	b, err := f.AgentBalance(t.Context(), f.site, a, outbound.Route{})
+	b, err := service.CachedBalance(t.Context(), f.DB, a)
 	if run.State != "confirmed" || err != nil || b.USD == nil || *b.USD != "0.000000" || posts.Load() != 1 || logGets.Load() != 0 {
 		t.Fatal(run, b, err)
 	}
@@ -106,7 +106,7 @@ func TestAgentRouterPathScopedCookieAndDeletion(t *testing.T) {
 			t.Fatal(preview, err)
 		}
 	}
-	if profiles.Load() != 3 || posts.Load() != 1 {
+	if profiles.Load() != 2 || posts.Load() != 1 {
 		t.Fatal(profiles.Load(), posts.Load())
 	}
 }

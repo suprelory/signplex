@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math/big"
+	"strconv"
 	"time"
 
 	"signplex/internal/agentrouter"
@@ -23,6 +25,8 @@ type probeCache struct {
 	failure  *newapi.Failure
 }
 
+const missingTodayRecord = "data.stats.checked_in_today 为真，但 data.stats.records 缺少目标日记录"
+
 func (c *probeCache) read(ctx context.Context, client *newapi.Client, url, routeKey string) (newapi.Flags, *newapi.Failure) {
 	if !c.loaded || c.routeKey != routeKey {
 		c.flags, c.failure = client.Capabilities(ctx, url)
@@ -34,6 +38,7 @@ func (c *probeCache) read(ctx context.Context, client *newapi.Client, url, route
 
 type claim struct {
 	Run
+	route            outbound.Route
 	site             service.Site
 	account          service.Account
 	lease            string
@@ -175,6 +180,8 @@ type result struct {
 	day           string
 	challenge     string
 	accepted      bool
+	receiptQuota  *int64
+	detail        string
 	rewardValue   *string
 	rewardSource  string
 	state, reason string
@@ -202,6 +209,10 @@ func requireChange(res sql.Result, err error) error {
 	return nil
 }
 func (w Runner) finish(ctx context.Context, j claim, o result) (Run, error) {
+	success := o.state == "signed" || o.state == "confirmed"
+	if success {
+		ctx = context.WithoutCancel(ctx)
+	}
 	err := w.Write(ctx, func(tx *sql.Tx) error {
 		now := w.Now().Unix()
 		var day any
@@ -215,9 +226,9 @@ func (w Runner) finish(ctx context.Context, j claim, o result) (Run, error) {
 		}
 		x := requireChange(tx.ExecContext(ctx, `UPDATE runs SET state=?,reason=NULLIF(?,''),remote_day=COALESCE(?,remote_day),reward_quota=CASE WHEN ? THEN ? ELSE reward_quota END,next_try_at=?,retry_count=?,updated_at=?,lease_id=NULL,lease_until=NULL,
 submit_version=CASE WHEN ? THEN NULL ELSE submit_version END,duplicate_reply=CASE WHEN ?='duplicate' THEN 1 ELSE duplicate_reply END,
-submit_ack=MAX(submit_ack,?),reward_source=CASE WHEN reward_value IS NULL AND ? IS NOT NULL THEN NULLIF(?,'') ELSE reward_source END,
+submit_ack=MAX(submit_ack,?),receipt_quota=COALESCE(?,receipt_quota),reward_source=CASE WHEN reward_value IS NULL AND ? IS NOT NULL THEN NULLIF(?,'') ELSE reward_source END,
 reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>?`,
-			o.state, o.reason, day, o.record != nil, reward, o.next, o.tries, now, o.clearSubmit, o.reason, o.accepted, o.rewardValue, o.rewardSource, o.rewardValue, j.ID, j.lease, now))
+			o.state, o.reason, day, o.record != nil, reward, o.next, o.tries, now, o.clearSubmit, o.reason, o.accepted, o.receiptQuota, o.rewardValue, o.rewardSource, o.rewardValue, j.ID, j.lease, now))
 		if x != nil {
 			return x
 		}
@@ -230,13 +241,16 @@ reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>
 		if code == "" {
 			code = o.state
 		}
-		return requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=?,challenge=NULLIF(?,'') WHERE id=? AND finished_at IS NULL", now, o.http, code, o.challenge, j.attempt))
+		return requireChange(tx.ExecContext(ctx, `UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=?,challenge=NULLIF(?,''),
+endpoint=COALESCE(NULLIF(?,''),endpoint),response_detail=NULLIF(?,'') WHERE id=? AND finished_at IS NULL`, now, o.http, code, o.challenge, j.readEndpoint, o.detail, j.attempt))
 	})
 	if err != nil && !errors.Is(err, errLease) {
 		return Run{}, err
 	}
 	r, x := get(ctx, w.DB, j.ID)
 	r.NewlySigned = err == nil && o.state == "signed"
+	r.justSucceeded = success && err == nil && x == nil && r.State == o.state &&
+		r.version != nil && *r.version == j.account.Version
 	if err == nil && x == nil && w.Logger != nil {
 		w.Logger.InfoContext(ctx, "check-in step finished", "site_id", j.SiteID, "account_id", j.AccountID, "run_id", j.ID, "step", j.State, "state", r.State, "reason", r.Reason, "elapsed_ms", w.Now().Sub(j.started).Milliseconds())
 	}
@@ -244,7 +258,7 @@ reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>
 }
 
 func (w Runner) readFailure(j claim, f *newapi.Failure) result {
-	o := result{state: "failed", reason: f.Code, http: f.HTTP, challenge: f.Challenge, tries: j.retries + 1}
+	o := result{state: "failed", reason: f.Code, http: f.HTTP, challenge: f.Challenge, detail: f.Detail, tries: j.retries + 1}
 	if j.verify {
 		o.state = "unknown"
 	} else if f.NeedsAction() {
@@ -380,7 +394,7 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 		if x != nil {
 			return x
 		}
-		if x = requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=? WHERE id=? AND finished_at IS NULL AND (? IS NULL OR endpoint=?)", now.Unix(), statusHTTP, code, j.attempt, previousEndpoint, previousEndpoint)); x != nil {
+		if x = requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=?,endpoint=COALESCE(NULLIF(?,''),endpoint) WHERE id=? AND finished_at IS NULL AND (? IS NULL OR endpoint=?)", now.Unix(), statusHTTP, code, j.readEndpoint, j.attempt, previousEndpoint, previousEndpoint)); x != nil {
 			return x
 		}
 		res, x := tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at,endpoint) VALUES (?,'submit',?,?,NULLIF(?,''))", j.ID, a.Version, now.Unix(), endpoint)
@@ -388,13 +402,13 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 			return x
 		}
 		j.attempt, x = res.LastInsertId()
-		j.State, j.started = "submitting", now
+		j.State, j.started, j.readEndpoint = "submitting", now, ""
 		return x
 	})
 	return
 }
 
-func (w Runner) process(ctx context.Context, id int64, mode string, cache *probeCache, route *outbound.Route) (Run, error) {
+func (w Runner) process(ctx context.Context, id int64, mode string, cache *probeCache, previous *claim) (Run, error) {
 	j, err := w.claim(ctx, id, mode)
 	if err != nil || j.lease == "" {
 		return j.Run, err
@@ -406,22 +420,25 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		}
 		return w.finish(ctx, j, result{state: state, reason: "receipt_only"})
 	}
-	if route == nil {
-		selected, err := w.ProxyRoute(ctx, j.account.EffectiveProxyID(j.site))
+	if previous == nil {
+		j.route, err = w.ProxyRoute(ctx, j.account.EffectiveProxyID(j.site))
 		if err != nil {
 			return w.finish(ctx, j, w.readFailure(j, &newapi.Failure{Code: "proxy_unavailable"}))
 		}
-		defer selected.Close()
-		route = &selected
+		defer j.route.Close()
+	} else {
+		// Immediate verification uses the submission's route, including its write fence.
+		j.route = previous.route
+		j.account.BalanceRevision = previous.account.BalanceRevision
 	}
 	if j.site.Kind == agentrouter.Kind {
-		return w.processAgent(ctx, j, *route)
+		return w.processAgent(ctx, j)
 	}
 	if j.site.Kind == sub2api.Kind {
-		return w.processSub2API(ctx, j, *route)
+		return w.processSub2API(ctx, j)
 	}
 	if j.site.Kind == anyrouter.Kind {
-		return w.processAnyRouter(ctx, j, *route)
+		return w.processAnyRouter(ctx, j)
 	}
 	credentials, err := w.Credential(j.account)
 	if err != nil {
@@ -431,45 +448,66 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		}
 		return w.finish(ctx, j, result{state: state, reason: "credential_unreadable"})
 	}
-	client := w.Client.Via(*route)
+	client := w.Client.Via(j.route)
+	loc, err := time.LoadLocation(j.Timezone)
+	if err != nil {
+		return Run{}, err
+	}
 	var flags newapi.Flags
 	if !j.verify {
 		var f *newapi.Failure
-		flags, f = cache.read(ctx, client, j.site.BaseURL, route.Key)
+		j.readEndpoint = newapi.CapabilitiesPath
+		flags, f = cache.read(ctx, client, j.site.BaseURL, j.route.Key)
 		if f != nil {
 			return w.finish(ctx, j, w.readFailure(j, f))
 		}
 		if !flags.Enabled {
-			return w.finish(ctx, j, result{state: "needs_action", reason: "feature_disabled"})
+			return w.finish(ctx, j, result{state: "needs_action", reason: "feature_disabled", http: flags.HTTP})
 		}
 	}
-	status, f := client.Status(ctx, j.site.BaseURL, credentials, j.Day)
+	status, f := client.Status(ctx, j.site.BaseURL, credentials, j.Day, loc, w.Now)
+	j.readEndpoint = status.Endpoint
 	if f != nil {
+		if !j.verify && f.Code == "date_mismatch" {
+			return w.finish(ctx, j, result{state: "expired", reason: "past_day", http: f.HTTP, detail: f.Detail})
+		}
 		return w.finish(ctx, j, w.readFailure(j, f))
 	}
 	if status.Match != nil {
+		sameCredentials := j.version != nil && *j.version == j.account.Version
+		if j.version != nil && !status.Monthly && !sameCredentials {
+			return w.finish(ctx, j, result{state: "unknown", reason: "credential_changed", http: status.HTTP})
+		}
 		state := "already_signed"
-		if j.verify && j.version != nil && !j.duplicate {
+		if j.version != nil && !j.duplicate {
 			state = "confirmed"
+			if j.accepted && sameCredentials {
+				state = "signed"
+				if status.Match.Reward == nil {
+					status.Match.Reward = j.receiptQuota
+				}
+			}
 		}
-		// Immediate reconciliation shares the original probe. A standalone verification
-		// only needs the public rate once it has found a nonzero reward.
-		rate := cache.flags.QuotaRate
-		if (!cache.loaded || cache.routeKey != route.Key) && status.Match.Reward != nil && *status.Match.Reward != 0 {
-			rate = client.QuotaRate(ctx, j.site.BaseURL)
+		var rate *newapi.QuotaRate
+		if cache.loaded && cache.routeKey == j.route.Key {
+			rate = &cache.flags.QuotaRate
 		}
-		return w.finishQuota(ctx, j, state, status.HTTP, status.Match, rate)
+		return w.finishQuota(ctx, j, state, status.HTTP, status.Match, rate, client, credentials)
 	}
 	if j.verify {
-		return w.finish(ctx, j, w.readFailure(j, &newapi.Failure{Code: "no_record", HTTP: status.HTTP}))
+		detail := "data.checked_in 仍为 false"
+		if status.Monthly {
+			detail = "data.stats.records 缺少目标日记录"
+		}
+		return w.finish(ctx, j, w.readFailure(j, &newapi.Failure{Code: "no_record", HTTP: status.HTTP, Detail: detail}))
 	}
 	if status.Today {
-		return w.finish(ctx, j, result{state: "verifying", reason: "date_mismatch", http: status.HTTP})
+		return w.finish(ctx, j, result{state: "verifying", reason: "date_mismatch", http: status.HTTP, detail: missingTodayRecord})
 	}
 	if flags.Turnstile {
 		return w.finish(ctx, j, result{state: "needs_action", reason: "interaction_required", http: status.HTTP})
 	}
-	blocked, err := w.beginSubmit(ctx, &j, status.HTTP)
+	blocked, err := w.beginSubmitAt(ctx, &j, status.HTTP, newapi.CheckinPath)
 	if errors.Is(err, errLease) {
 		return get(ctx, w.DB, id)
 	}
@@ -477,9 +515,14 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		return Run{}, err
 	}
 	if blocked.state != "" {
+		blocked.http = status.HTTP
 		return w.finish(ctx, j, blocked)
 	}
-	record, code, f := client.Submit(ctx, j.site.BaseURL, credentials)
+	if w.Now().In(loc).Format(time.DateOnly) != j.Day {
+		return w.finish(ctx, j, result{state: "expired", reason: "past_day", clearSubmit: true})
+	}
+	record, code, f := client.Submit(ctx, j.site.BaseURL, credentials, status.Daily)
+	received := w.Now()
 	if f != nil && f.Code == "settings_unavailable" {
 		// The local settings read failed before the POST reached the transport.
 		o := w.readFailure(j, f)
@@ -488,7 +531,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	}
 	o := result{state: "verifying", http: code}
 	if f != nil {
-		o.reason = f.Code
+		o.reason, o.detail = f.Code, f.Detail
 		if f.NeedsAction() {
 			o.state = "needs_action"
 			o.clearSubmit = true
@@ -497,26 +540,61 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 			at := w.Now().Add(f.RetryAfter).Unix()
 			o.next = &at
 		}
+	} else if record.Day == "" {
+		if j.started.In(loc).Format(time.DateOnly) == j.Day && received.In(loc).Format(time.DateOnly) == j.Day {
+			o.reason, o.accepted, o.receiptQuota = "accepted", true, record.Reward
+		} else {
+			o.reason, o.detail = "date_mismatch", "回执未提供 data.checkin_date，提交跨越站点午夜"
+		}
 	} else if record.Day != j.Day {
-		o.reason, o.record = "date_mismatch", &record
+		o.reason, o.day = "date_mismatch", record.Day
+		o.detail = "data.checkin_date 与目标日期不符"
 	} else {
-		return w.finishQuota(ctx, j, "signed", code, &record, flags.QuotaRate)
+		return w.finishQuota(ctx, j, "signed", code, &record, &flags.QuotaRate, client, credentials)
 	}
-	r, err := w.finish(ctx, j, o)
-	if err != nil || o.state != "verifying" || r.State != "verifying" {
+	r, err := w.finish(context.WithoutCancel(ctx), j, o)
+	if err != nil || o.state != "verifying" || r.State != "verifying" || r.NextTry != nil || ctx.Err() != nil {
 		return r, err
 	}
-	return w.process(ctx, id, "auto", cache, route)
+	return w.process(ctx, id, "auto", cache, &j)
 }
 
-func (w Runner) finishQuota(ctx context.Context, j claim, state string, httpCode int, record *newapi.Record, rate newapi.QuotaRate) (Run, error) {
+func (w Runner) finishQuota(ctx context.Context, j claim, state string, httpCode int, record *newapi.Record, rate *newapi.QuotaRate, client *newapi.Client, credentials newapi.Credentials) (Run, error) {
+	if rate == nil && record.Reward != nil && *record.Reward != 0 {
+		rate = new(client.QuotaRate(ctx, j.site.BaseURL))
+	}
+	var reward *string
+	if rate != nil {
+		reward = rate.RewardUSD(record.Reward)
+	} else if record.Reward != nil {
+		reward = new("0")
+	}
 	r, err := w.finish(ctx, j, result{state: state, http: httpCode, record: record,
-		rewardValue: rate.RewardUSD(record.Reward), rewardSource: quotaUSD})
+		rewardValue: reward, rewardSource: quotaUSD})
 	r.rewardChecked = true
+	if r.justSucceeded {
+		ctx, cancel := postCheckinContext(ctx)
+		defer cancel()
+		quota, f := client.Balance(ctx, j.site.BaseURL, credentials)
+		var b service.AccountBalance
+		if f == nil {
+			b.Quota = &quota
+			if rate == nil {
+				rate = new(client.QuotaRate(ctx, j.site.BaseURL))
+			}
+			if usd, ok := rate.USD(big.NewInt(quota)); ok {
+				b.USD = &usd
+			} else {
+				b.Reason = "quota_rate_unavailable"
+			}
+		}
+		w.saveBalance(ctx, j, b, f)
+	}
 	return r, err
 }
 
 type AccountTest struct {
+	Detail         string          `json:"detail,omitempty"`
 	Endpoint       string          `json:"endpoint,omitempty"`
 	Challenge      string          `json:"challenge,omitempty"`
 	SessionValid   bool            `json:"session_valid,omitempty"`
@@ -574,27 +652,38 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 		return r, err
 	}
 	client := w.Client.Via(route)
+	r.Endpoint = newapi.CapabilitiesPath
 	flags, f := client.Capabilities(ctx, s.BaseURL)
 	if f != nil {
-		r.Status = f.Code
+		r.Status, r.HTTP, r.Detail = f.Code, f.HTTP, f.Detail
 		return r, nil
 	}
 	if !flags.Enabled {
-		r.Status = "feature_disabled"
+		r.Status, r.HTTP = "feature_disabled", flags.HTTP
 		return r, nil
 	}
 	loc, err := time.LoadLocation(s.Timezone)
 	if err != nil {
 		return r, err
 	}
-	state, f := client.Status(ctx, s.BaseURL, credentials, w.Now().In(loc).Format(time.DateOnly))
+	state, f := client.Status(ctx, s.BaseURL, credentials, w.Now().In(loc).Format(time.DateOnly), loc, w.Now)
+	r.Endpoint, r.HTTP = state.Endpoint, state.HTTP
+	if f != nil {
+		r.Status, r.Detail = f.Code, f.Detail
+		return r, nil
+	}
+	r.Field, r.Value = "data.checked_in", json.RawMessage(strconv.FormatBool(state.Today))
+	if state.Monthly {
+		r.Field = "data.stats.checked_in_today"
+	}
 	switch {
-	case f != nil:
-		r.Status = f.Code
 	case state.Match != nil:
 		r.Status = "already_signed"
+		if state.Monthly {
+			r.Field, r.Value, r.Day = "data.stats.records[].checkin_date", nil, state.Match.Day
+		}
 	case state.Today:
-		r.Status = "date_mismatch"
+		r.Status, r.Detail = "date_mismatch", missingTodayRecord
 	case flags.Turnstile:
 		r.Status = "interaction_required"
 	default:

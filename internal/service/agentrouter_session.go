@@ -309,31 +309,3 @@ func (s *AgentSession) Logs(ctx context.Context, day string, loc *time.Location)
 	log, f := s.client.Logs(ctx, &s.state, day, loc)
 	return log, s.readFailure(ctx, f, 0)
 }
-
-type AgentBalance struct {
-	Quota      *int64  `json:"quota,string"`
-	USD        *string `json:"balance_usd"`
-	RateSource string  `json:"rate_source,omitempty"`
-	At         *int64  `json:"balance_at,omitempty"`
-	Stale      bool    `json:"stale,omitempty"`
-	Reason     string  `json:"reason,omitempty"`
-	Version    int     `json:"credential_version"`
-}
-
-func (s *AgentSession) SaveBalance(ctx context.Context, b AgentBalance) error {
-	return s.config.Write(ctx, func(tx *sql.Tx) error {
-		return s.update(ctx, tx, "balance_quota=?,balance_usd=?,balance_rate_source=?,balance_at=?", b.Quota, b.USD, b.RateSource, b.At)
-	})
-}
-
-func (c Config) LastAgentBalance(ctx context.Context, a Account, reason string) (AgentBalance, error) {
-	b := AgentBalance{Version: a.Version, Reason: reason}
-	err := c.DB.QueryRowContext(ctx, `SELECT k.balance_quota,k.balance_usd,COALESCE(k.balance_rate_source,''),k.balance_at FROM agentrouter_sessions k
- JOIN accounts a ON a.id=k.account_id WHERE a.id=? AND a.credential_version=?`, a.ID, a.Version).Scan(&b.Quota, &b.USD, &b.RateSource, &b.At)
-	if errors.Is(err, sql.ErrNoRows) {
-		b.Reason = "credential_changed"
-		return b, nil
-	}
-	b.Stale = b.At != nil
-	return b, err
-}

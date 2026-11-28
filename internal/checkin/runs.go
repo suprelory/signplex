@@ -46,11 +46,14 @@ type Run struct {
 	version        *int
 	duplicate      bool
 	accepted       bool
+	receiptQuota   *int64 // Undated New API receipt, private until the target day is confirmed.
 	leaseUntil     *int64
 	rewardLocation rewardLocation
 	rewardChecked  bool
+	justSucceeded  bool // This invocation committed signed/confirmed for the current credentials.
 }
 type Attempt struct {
+	Detail    string `json:"detail,omitempty"`
 	Challenge string `json:"challenge,omitempty"`
 	Endpoint  string `json:"endpoint,omitempty"`
 	Step      string `json:"step"`
@@ -62,7 +65,7 @@ type Attempt struct {
 }
 
 const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.first_trigger,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.next_try_at,r.retry_count,r.submit_version,r.duplicate_reply,r.lease_until,
-s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack,
+s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack,r.receipt_quota,
 CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN COALESCE(r.reward_source,'') ELSE '' END,
 s.kind='anyrouter' AND COALESCE(json_extract(CASE WHEN r.submit_version IS NULL THEN k.config ELSE r.verify_config END,'$.status_path'),'')='',
 s.base_url,COALESCE(a.proxy_id,s.proxy_id,'')
@@ -70,7 +73,7 @@ FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
 LEFT JOIN anyrouter_checkin_configs k ON k.site_id=s.id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
-	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID)
+	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.receiptQuota, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID)
 	if err == nil && r.SiteKind == "new-api" && r.Complete() && r.Reward != nil && r.RewardValue == nil {
 		r.RewardValue, r.RewardSource = new(strconv.FormatInt(*r.Reward, 10)), "quota"
 		if *r.Reward == 0 {
@@ -146,14 +149,14 @@ func (w Runner) history(ctx context.Context, site, account, day string, id int64
 		if len(out) == 0 {
 			return nil, sql.ErrNoRows
 		}
-		rows, err = w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,'') FROM attempts WHERE run_id=? ORDER BY id", id)
+		rows, err = w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,''),COALESCE(response_detail,'') FROM attempts WHERE run_id=? ORDER BY id", id)
 		if err != nil {
 			return nil, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var a Attempt
-			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code, &a.Endpoint, &a.Challenge); err != nil {
+			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code, &a.Endpoint, &a.Challenge, &a.Detail); err != nil {
 				return nil, err
 			}
 			out[0].Attempts = append(out[0].Attempts, a)

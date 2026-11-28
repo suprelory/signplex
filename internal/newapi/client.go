@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
-	"time"
 
 	"golang.org/x/sync/singleflight"
 
@@ -84,10 +83,10 @@ func legacyAuthFailure(key string) string {
 	return ""
 }
 
-func (c *Client) request(ctx context.Context, method, url string, credentials Credentials, data any) (int, *Failure) {
+func (c *Client) requestData(ctx context.Context, method, url string, credentials Credentials) (json.RawMessage, int, *Failure) {
 	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
-		return 0, &Failure{Code: "invalid_url"}
+		return nil, 0, &Failure{Code: "invalid_url"}
 	}
 	if credentials.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+credentials.Token)
@@ -97,12 +96,12 @@ func (c *Client) request(ctx context.Context, method, url string, credentials Cr
 	}
 	resp, failure := outbound.Send(c.http, c.userAgent, c.routeKey != "", req)
 	if failure != nil {
-		return failure.HTTP, failure
+		return nil, failure.HTTP, failure
 	}
 	defer resp.Body.Close()
 	status := resp.StatusCode
-	fail := func(code string) (int, *Failure) {
-		return status, &Failure{Code: code, HTTP: status, RetryAfter: outbound.RetryAfter(resp.Header.Get("Retry-After"))}
+	fail := func(code string) (json.RawMessage, int, *Failure) {
+		return nil, status, &Failure{Code: code, HTTP: status, RetryAfter: outbound.RetryAfter(resp.Header.Get("Retry-After"))}
 	}
 	switch {
 	case status == http.StatusProxyAuthRequired && c.routeKey != "":
@@ -142,7 +141,14 @@ func (c *Client) request(ctx context.Context, method, url string, credentials Cr
 		return fail("http_error")
 	}
 	if err != nil || e.Success == nil {
-		return fail("invalid_response")
+		detail := "响应缺少布尔字段 success"
+		if err != nil {
+			detail = "响应不符合 New API 的 JSON 格式"
+			if !json.Valid(body) {
+				detail = "响应不是有效的 JSON"
+			}
+		}
+		return nil, status, &Failure{Code: "invalid_response", HTTP: status, Detail: detail}
 	}
 	if !*e.Success {
 		key := e.messageKey()
@@ -159,81 +165,45 @@ func (c *Client) request(ctx context.Context, method, url string, credentials Cr
 		}
 		return fail("business_error")
 	}
-	if err = json.Unmarshal(e.Data, data); err != nil {
-		return fail("invalid_response")
+	return e.Data, status, nil
+}
+
+func (c *Client) request(ctx context.Context, method, url string, credentials Credentials, data any) (int, *Failure) {
+	raw, status, f := c.requestData(ctx, method, url, credentials)
+	if f != nil {
+		return status, f
+	}
+	if json.Unmarshal(raw, data) != nil {
+		return status, &Failure{Code: "invalid_response", HTTP: status}
 	}
 	return status, nil
 }
 
 type Flags struct {
+	HTTP      int       `json:"-"`
 	Enabled   bool      `json:"checkin_enabled"`
 	Turnstile bool      `json:"turnstile_check"`
 	QuotaRate QuotaRate `json:"-"`
 }
 
+const CapabilitiesPath = "/api/status"
+
 func (c *Client) Capabilities(ctx context.Context, base string) (Flags, *Failure) {
-	var d struct {
-		Enabled      *bool           `json:"checkin_enabled"`
-		Turnstile    *bool           `json:"turnstile_check"`
-		QuotaPerUnit json.RawMessage `json:"quota_per_unit"`
-	}
-	status, f := c.request(ctx, "GET", base+"/api/status", Credentials{}, &d)
+	raw, status, f := c.requestData(ctx, http.MethodGet, base+CapabilitiesPath, Credentials{})
 	if f != nil {
 		return Flags{}, f
 	}
-	if d.Enabled == nil || d.Turnstile == nil {
-		return Flags{}, &Failure{Code: "invalid_response", HTTP: status}
+	var d fields
+	flags := Flags{HTTP: status}
+	if err := field(raw, "data", "对象", &d); err != nil {
+		return Flags{}, invalid(status, err)
 	}
-	return Flags{Enabled: *d.Enabled, Turnstile: *d.Turnstile, QuotaRate: parseQuotaRate(d.QuotaPerUnit)}, nil
-}
-
-type Record struct {
-	Day    string `json:"checkin_date"`
-	Reward *int64 `json:"quota_awarded"`
-}
-type Status struct {
-	Today bool
-	Match *Record
-	HTTP  int
-}
-
-func (c *Client) Status(ctx context.Context, base string, credentials Credentials, day string) (Status, *Failure) {
-	t, err := time.Parse(time.DateOnly, day)
-	if err != nil {
-		return Status{}, &Failure{Code: "invalid_date"}
+	if err := field(d["checkin_enabled"], "data.checkin_enabled", "布尔值", &flags.Enabled); err != nil {
+		return Flags{}, invalid(status, err)
 	}
-	var d struct {
-		Stats struct {
-			Today   *bool     `json:"checked_in_today"`
-			Records *[]Record `json:"records"`
-		} `json:"stats"`
+	if err := field(d["turnstile_check"], "data.turnstile_check", "布尔值", &flags.Turnstile); err != nil {
+		return Flags{}, invalid(status, err)
 	}
-	code, f := c.request(ctx, "GET", base+"/api/user/checkin?month="+t.Format("2006-01"), credentials, &d)
-	if f != nil {
-		return Status{}, f
-	}
-	if d.Stats.Today == nil || d.Stats.Records == nil {
-		return Status{}, &Failure{Code: "invalid_response", HTTP: code}
-	}
-	s := Status{Today: *d.Stats.Today, HTTP: code}
-	for _, r := range *d.Stats.Records {
-		if _, err = time.Parse(time.DateOnly, r.Day); err != nil {
-			return Status{}, &Failure{Code: "invalid_response", HTTP: code}
-		}
-		if r.Day == day {
-			s.Match = &r
-		}
-	}
-	return s, nil
-}
-func (c *Client) Submit(ctx context.Context, base string, credentials Credentials) (Record, int, *Failure) {
-	var r Record
-	code, f := c.request(ctx, "POST", base+"/api/user/checkin", credentials, &r)
-	if f != nil {
-		return r, code, f
-	}
-	if _, err := time.Parse(time.DateOnly, r.Day); err != nil || r.Reward == nil {
-		return Record{}, code, &Failure{Code: "invalid_response", HTTP: code}
-	}
-	return r, code, nil
+	flags.QuotaRate = parseQuotaRate(d["quota_per_unit"])
+	return flags, nil
 }

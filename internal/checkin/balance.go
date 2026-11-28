@@ -1,0 +1,50 @@
+package checkin
+
+import (
+	"context"
+	"math/big"
+	"time"
+
+	"signplex/internal/newapi"
+	"signplex/internal/outbound"
+	"signplex/internal/service"
+)
+
+// Closing the page after its check-in was committed should not cancel the balance read.
+func postCheckinContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+}
+
+func (w Runner) saveBalance(ctx context.Context, j claim, b service.AccountBalance, f *outbound.Failure) {
+	if f != nil {
+		b = service.AccountBalance{Reason: f.Code}
+	}
+	if err := w.SaveCheckinBalance(context.WithoutCancel(ctx), j.account, j.attempt, b); err != nil && w.Logger != nil {
+		w.Logger.WarnContext(ctx, "could not save check-in balance", "account_id", j.AccountID, "run_id", j.ID, "error", err)
+	}
+}
+
+func routerUSD(rate newapi.QuotaRate, amount *big.Int, defaultSource string) (string, string) {
+	if usd, ok := rate.USD(amount); ok {
+		return usd, "site"
+	}
+	return new(big.Rat).SetFrac(amount, big.NewInt(500000)).FloatString(6), defaultSource
+}
+
+func (w Runner) saveRouterBalance(ctx context.Context, j claim, quota *int64, f *outbound.Failure) newapi.QuotaRate {
+	var rate newapi.QuotaRate
+	var b service.AccountBalance
+	if f == nil && quota != nil {
+		client := w.Client
+		if client == nil {
+			client = newapi.New(nil, w.UserAgent)
+		}
+		rate = client.Via(j.route).QuotaRate(ctx, j.site.BaseURL)
+		usd, source := routerUSD(rate, big.NewInt(*quota), j.site.Kind+"_default")
+		b.Quota, b.USD, b.RateSource = quota, &usd, source
+	} else if f == nil {
+		b.Reason = "invalid_response"
+	}
+	w.saveBalance(ctx, j, b, f)
+	return rate
+}

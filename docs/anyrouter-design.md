@@ -8,7 +8,7 @@ Octopus Plus 的 AnyRouter 适配器在同一个 Access Token 输入框中接受
 
 | 用途 | 请求或证据 | SignPlex 处理 |
 | --- | --- | --- |
-| 校验账号 | 带本人凭据的 `GET /api/user/self`，成功资料含 `data.id`，可含 `data.quota` 和 `data.used_quota` | 验证凭据与账号归属，同一次操作可复用资料作余额快照 |
+| 校验账号 | 带本人凭据的 `GET /api/user/self`，成功资料含 `data.id`，可含 `data.quota` 和 `data.used_quota` | 验证凭据与账号归属。仅在本次签到成功后读取并保存余额，奖励估算复用同一份签后资料 |
 | Cookie 首选接口 | `POST /api/user/sign_in`，JSON 请求体 `{}` | Cookie 账号先调用此接口 |
 | Bearer 接口与 Cookie 兼容接口 | `POST /api/user/checkin`，空请求体 | Bearer 账号只向此接口提交。Cookie 账号仅在首选路由明确缺失或明确不接受 POST 时使用 |
 | 签到回执 | 布尔 `success: true`、数值 `ret: 1`、数值 `code: 0`，以及明确的“今日已签到”业务提示 | 区分本次新签、原已签到和结果未知 |

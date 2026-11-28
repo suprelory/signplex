@@ -51,7 +51,7 @@ func parseQuotaRate(raw json.RawMessage) QuotaRate {
 	return QuotaRate{perUSD: perUSD, decimals: max(6, int(math.Ceil(math.Log10(scale))))}
 }
 
-func (rate QuotaRate) usd(quota *big.Int) (string, bool) {
+func (rate QuotaRate) USD(quota *big.Int) (string, bool) {
 	if rate.perUSD == nil {
 		return "", false
 	}
@@ -66,7 +66,7 @@ func (rate QuotaRate) RewardUSD(quota *int64) *string {
 	if *quota == 0 {
 		return new("0")
 	}
-	if usd, ok := rate.usd(big.NewInt(*quota)); ok {
+	if usd, ok := rate.USD(big.NewInt(*quota)); ok {
 		return &usd
 	}
 	return nil
@@ -117,5 +117,5 @@ func (c *Client) BalanceUSD(ctx context.Context, base string, quota int64) (stri
 }
 
 func (c *Client) ConvertQuota(ctx context.Context, base string, quota *big.Int) (string, bool) {
-	return c.QuotaRate(ctx, base).usd(quota)
+	return c.QuotaRate(ctx, base).USD(quota)
 }

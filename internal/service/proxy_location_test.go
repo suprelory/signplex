@@ -67,7 +67,10 @@ func TestProxyLocationUpgradeCacheAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.DB.Exec("ALTER TABLE anyrouter_sessions DROP COLUMN auth_mode; ALTER TABLE attempts DROP COLUMN challenge; DROP TABLE proxy_locations; PRAGMA user_version=11"); err != nil {
+	if _, err := c.DB.Exec(`DROP TRIGGER balance_proxy_changed; DROP TRIGGER balance_site_proxy_changed; DROP TRIGGER balance_account_changed;
+DROP TABLE account_balances; ALTER TABLE accounts DROP COLUMN balance_revision;
+ALTER TABLE attempts DROP COLUMN response_detail; ALTER TABLE runs DROP COLUMN receipt_quota;
+ALTER TABLE anyrouter_sessions DROP COLUMN auth_mode; ALTER TABLE attempts DROP COLUMN challenge; DROP TABLE proxy_locations; PRAGMA user_version=11`); err != nil {
 		t.Fatal(err)
 	}
 	c.DB.Close()

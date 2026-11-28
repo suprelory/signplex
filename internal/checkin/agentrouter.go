@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"math/big"
 	"time"
 
 	"signplex/internal/agentrouter"
@@ -34,36 +33,6 @@ func (w Runner) testAgent(ctx context.Context, site service.Site, a service.Acco
 	}
 	r.Status, r.SessionValid, r.VerifiedUserID = "session_valid", true, p.ID
 	return r, nil
-}
-
-func (w Runner) saveAgentBalance(ctx context.Context, s *service.AgentSession, site service.Site, a service.Account, route outbound.Route, p agentrouter.Profile) (service.AgentBalance, *outbound.Failure) {
-	if p.Quota == nil {
-		return service.AgentBalance{}, &outbound.Failure{Code: "invalid_response", HTTP: p.HTTP}
-	}
-	now := w.Now().Unix()
-	usd, source := w.routerUSD(ctx, site.BaseURL, route, big.NewInt(*p.Quota), "agentrouter_default")
-	b := service.AgentBalance{Quota: p.Quota, USD: &usd, At: &now, Version: a.Version, RateSource: source}
-	if err := s.SaveBalance(ctx, b); err != nil {
-		return service.AgentBalance{}, &outbound.Failure{Code: "session_unavailable"}
-	}
-	return b, nil
-}
-
-func (w Runner) AgentBalance(ctx context.Context, site service.Site, a service.Account, route outbound.Route) (service.AgentBalance, error) {
-	s, f := w.OpenAgentSession(ctx, site, a, route)
-	if f == nil {
-		defer s.Close(ctx)
-		var p agentrouter.Profile
-		p, f = s.Profile(ctx)
-		if f == nil {
-			var b service.AgentBalance
-			b, f = w.saveAgentBalance(ctx, s, site, a, route, p)
-			if f == nil {
-				return b, nil
-			}
-		}
-	}
-	return w.LastAgentBalance(ctx, a, f.Code)
 }
 
 // Assign a real GET to the current attempt. When identity discovery precedes the logs, retain both requests.
@@ -128,6 +97,17 @@ func (w Runner) agentFinish(ctx context.Context, j claim, o result) (Run, error)
 	return r, err
 }
 
+func (w Runner) finishAgentEvidence(ctx context.Context, j claim, o result) (Run, error) {
+	run, err := w.agentFinish(ctx, j, o)
+	if run.justSucceeded {
+		ctx, cancel := postCheckinContext(ctx)
+		defer cancel()
+		profile, f := j.agent.Profile(ctx)
+		w.saveRouterBalance(ctx, j, profile.Quota, f)
+	}
+	return run, err
+}
+
 func (w Runner) agentReadError(ctx context.Context, j claim, err error) (Run, error) {
 	if errors.Is(err, errLease) {
 		return get(ctx, w.DB, j.ID)
@@ -138,12 +118,12 @@ func (w Runner) agentReadError(ctx context.Context, j claim, err error) (Run, er
 	return Run{}, err
 }
 
-func (w Runner) processAgent(ctx context.Context, j claim, route outbound.Route) (Run, error) {
+func (w Runner) processAgent(ctx context.Context, j claim) (Run, error) {
 	loc, err := time.LoadLocation(j.Timezone)
 	if err != nil {
 		return Run{}, err
 	}
-	s, f := w.OpenAgentSession(ctx, j.site, j.account, route)
+	s, f := w.OpenAgentSession(ctx, j.site, j.account, j.route)
 	if f != nil {
 		return w.finish(ctx, j, w.readFailure(j, f))
 	}
@@ -168,19 +148,19 @@ func (w Runner) processAgent(ctx context.Context, j claim, route outbound.Route)
 			if err := w.agentRead(ctx, &j, agentrouter.ProfilePath, 0); err != nil {
 				return w.agentReadError(ctx, j, err)
 			}
-			var p agentrouter.Profile
-			p, f = s.Profile(ctx)
+			var profile agentrouter.Profile
+			profile, f = s.Profile(ctx)
 			j.readCode = "session_valid"
 			if f != nil {
 				j.readCode = f.Code
 			}
-			httpCode = p.HTTP
+			httpCode = profile.HTTP
 		}
 		if f == nil && snap.UserID > 0 && s.CurrentID() != snap.UserID {
 			f = &outbound.Failure{Code: "identity_changed"}
 		}
 		if f == nil && j.version != nil && *j.version == j.account.Version && snap.PendingReceipt && s.FromLogin(snap.LoginAttempt) && snap.UserID == s.CurrentID() {
-			return w.agentFinish(ctx, j, result{state: "confirmed", reason: "login_receipt", accepted: true, day: j.Day, http: httpCode})
+			return w.finishAgentEvidence(ctx, j, result{state: "confirmed", reason: "login_receipt", accepted: true, day: j.Day, http: httpCode})
 		}
 		if f == nil {
 			f = s.ReadAccess(ctx, agentrouter.LogPath)
@@ -201,7 +181,7 @@ func (w Runner) processAgent(ctx context.Context, j claim, route outbound.Route)
 				if j.version != nil && (j.loginStarted == 0 || e.At >= j.loginStarted) {
 					state = "confirmed"
 				}
-				return w.agentFinish(ctx, j, result{state: state, reason: "checkin_log", http: e.HTTP, day: j.Day})
+				return w.finishAgentEvidence(ctx, j, result{state: state, reason: "checkin_log", http: e.HTTP, day: j.Day})
 			}
 		}
 	} else if j.verify {
@@ -228,10 +208,10 @@ func (w Runner) processAgent(ctx context.Context, j claim, route outbound.Route)
 		return w.agentFinish(ctx, j, blocked)
 	}
 	receipt, f := s.Login(ctx, creds)
-	return w.recordAgentLogin(ctx, j, route, receipt, f, loc)
+	return w.recordAgentLogin(ctx, j, receipt, f, loc)
 }
 
-func (w Runner) recordAgentLogin(ctx context.Context, j claim, route outbound.Route, r agentrouter.Receipt, f *outbound.Failure, loc *time.Location) (Run, error) {
+func (w Runner) recordAgentLogin(ctx context.Context, j claim, r agentrouter.Receipt, f *outbound.Failure, loc *time.Location) (Run, error) {
 	now := w.Now()
 	snap := j.loginSnapshot
 	if f == nil && r.ID > 0 && snap.UserID > 0 && r.ID != snap.UserID {
@@ -300,26 +280,34 @@ func (w Runner) recordAgentLogin(ctx context.Context, j claim, route outbound.Ro
 	run, err := w.agentFinish(persist, j, o)
 	// Reopen the committed revision for optional reads. No network operation precedes the receipt transaction.
 	j.agent.Close(ctx)
-	if err != nil || ctx.Err() != nil {
+	if err != nil {
 		return run, err
 	}
-	if run.State == "verifying" && run.NextTry == nil {
-		return w.process(ctx, j.ID, "auto", &probeCache{}, &route)
+	if run.State == "verifying" && run.NextTry == nil && ctx.Err() == nil {
+		return w.process(ctx, j.ID, "auto", &probeCache{}, &j)
 	}
-	if o.accepted && run.accepted && run.State == "confirmed" && hasSession {
-		return w.supplementAgent(ctx, j, route, loc, run)
+	if run.justSucceeded {
+		if !hasSession {
+			w.saveBalance(persist, j, service.AccountBalance{Reason: "session_unavailable_after_login"}, nil)
+			return run, nil
+		}
+		ctx, cancel := postCheckinContext(ctx)
+		defer cancel()
+		return w.supplementAgent(ctx, j, loc, run)
 	}
 	return run, nil
 }
 
 // Read optional details after committing the receipt. A contradictory identity is handled by Profile.
-func (w Runner) supplementAgent(ctx context.Context, j claim, route outbound.Route, loc *time.Location, run Run) (Run, error) {
-	s, f := w.OpenAgentSession(ctx, j.site, j.account, route)
+func (w Runner) supplementAgent(ctx context.Context, j claim, loc *time.Location, run Run) (Run, error) {
+	s, f := w.OpenAgentSession(ctx, j.site, j.account, j.route)
 	if f != nil {
+		w.saveBalance(ctx, j, service.AccountBalance{}, f)
 		return run, nil
 	}
 	defer s.Close(ctx)
 	if !s.HasSession() {
+		w.saveBalance(ctx, j, service.AccountBalance{Reason: s.MissingReason()}, nil)
 		return run, nil
 	}
 	var profile agentrouter.Profile
@@ -359,6 +347,7 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, route outbound.Rou
 			return get(context.WithoutCancel(ctx), w.DB, j.ID)
 		}
 		if f != nil {
+			w.saveBalance(ctx, j, service.AccountBalance{}, f)
 			return run, nil
 		}
 	}
@@ -373,14 +362,18 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, route outbound.Rou
 		}
 		return e.HTTP, "checkin_log", e.At < j.started.Unix()
 	})
-	if f != nil && (f.RetryAfter > 0 || f.Code == "rate_limit" || f.Code == "interaction_required" || f.Code == "identity_changed") {
+	if run.State == "already_signed" {
 		return run, nil
 	}
-	if profile.ID == 0 && s.HasSession() {
+	if f != nil && (f.RetryAfter > 0 || f.Code == "rate_limit" || f.Code == "interaction_required" || f.Code == "identity_changed") {
+		w.saveBalance(ctx, j, service.AccountBalance{}, f)
+		return run, nil
+	}
+	if profile.ID == 0 {
 		read(agentrouter.ProfilePath, getProfile)
+	} else {
+		f = nil // The identity read already supplied the post-login balance.
 	}
-	if profile.ID > 0 && profile.Quota != nil {
-		_, _ = w.saveAgentBalance(ctx, s, j.site, j.account, route, profile)
-	}
+	w.saveRouterBalance(ctx, j, profile.Quota, f)
 	return run, nil
 }
