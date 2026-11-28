@@ -289,7 +289,7 @@ func TestAnyRouterChallengeDiagnostics(t *testing.T) {
 				}
 			}
 			run := runOne(t, f.Runner, a)
-			if run.State != expectedState || run.Reason != "interaction_required" || posts.Load() != wantPosts {
+			if run.State != expectedState || run.Reason != "interaction_required" || run.SubmitAttempted != (wantPosts > 0) || posts.Load() != wantPosts {
 				t.Fatal(run, posts.Load())
 			}
 			history, err := f.History(ctx, "", "", "", run.ID)
@@ -319,8 +319,11 @@ func TestAnyRouterV12CookieStillWorksAfterMigration(t *testing.T) {
 		case anyrouter.ProfilePath:
 			fmt.Fprint(w, `{"success":true,"data":{"id":27}}`)
 		case anyrouter.SignInPath:
-			posts.Add(1)
-			fmt.Fprint(w, `{"success":true}`)
+			if posts.Add(1) == 1 {
+				fmt.Fprint(w, `{"success":true,"message":"签到成功"}`)
+			} else {
+				fmt.Fprint(w, `{"success":true}`)
+			}
 		default:
 			t.Errorf("unexpected request path %s", r.URL.Path)
 		}
@@ -371,7 +374,7 @@ PRAGMA user_version=12;`); err != nil {
 		t.Fatal("replayed the pre-upgrade task", r)
 	}
 	f.clock.Add(86400)
-	if r := runOne(t, w, upgraded); r.State != "signed" || posts.Load() != 2 {
+	if r := runOne(t, w, upgraded); r.State != "confirmed" || r.NewlySigned || posts.Load() != 2 {
 		t.Fatal("could not sign in the next day", r)
 	}
 }

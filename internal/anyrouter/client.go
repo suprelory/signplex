@@ -257,21 +257,18 @@ func missingRoute(resp *http.Response, fullPath, endpoint string, body []byte, d
 	return false
 }
 
-func successful(root any) bool {
-	obj, ok := root.(map[string]any)
-	if !ok {
-		return false
-	}
-	seen := false
+func successMarkers(root any) (positive, negative bool) {
+	obj, _ := root.(map[string]any)
 	for key, want := range map[string]any{"success": true, "ret": json.Number("1"), "code": json.Number("0")} {
 		if value, exists := obj[key]; exists {
-			if !checkinrule.Equal(value, want) {
-				return false
+			if checkinrule.Equal(value, want) {
+				positive = true
+			} else {
+				negative = true
 			}
-			seen = true
 		}
 	}
-	return seen
+	return positive, negative
 }
 
 type Profile struct {
@@ -317,7 +314,8 @@ func (c *Client) Profile(ctx context.Context, expected int64) (Profile, *outboun
 			}
 		}
 	}
-	if !successful(r.Data) || actual == nil || *actual <= 0 {
+	positive, negative := successMarkers(r.Data)
+	if !positive || negative || actual == nil || *actual <= 0 {
 		return p, &outbound.Failure{Code: "invalid_response", HTTP: r.HTTP}
 	}
 	if id > 0 && *actual != id {
@@ -344,20 +342,37 @@ func (c *Client) Status(ctx context.Context, id int64, cfg Config, day string, l
 	return state, f
 }
 
+type ReceiptOutcome string
+
+const (
+	Accepted       ReceiptOutcome = "accepted"
+	Duplicate      ReceiptOutcome = "duplicate"
+	CompletionOnly ReceiptOutcome = "completion_receipt"
+)
+
 type Receipt struct {
-	Accepted, Duplicate bool
-	Reward              *string
-	HTTP                int
+	Outcome ReceiptOutcome
+	Reward  *string
+	HTTP    int
 }
 
 var duplicateReply = regexp.MustCompile(`^(?:(?:you(?: have|'ve) )?already (?:been )?(?:checked|signed)[ -]in(?: (?:for )?today)?|(?:(?:您|你)?(?:今日|今天)?(?:已|已经)(?:完成)?签到(?:过)?(?:了)?)(?:[，,。 ]*(?:请勿重复签到|无法重复签到))?)[。！!. ]*$`)
 var negativeReply = regexp.MustCompile(`(?:未|没有|没)(?:进行|完成|曾)?签到|\b(?:not|never|haven't|hasn't|didn't) (?:yet |already )?(?:checked|signed)[ -]in\b`)
 
-func receiptMessage(data any) (duplicate, negative bool) {
+func receiptMessage(data any) (empty, duplicate, invalid bool) {
+	empty = true
 	for _, key := range []string{"message", "msg", "error.message"} {
-		s := textAt(data, key)
+		value, _ := checkinrule.Field(data, key)
+		if value == nil {
+			continue
+		}
+		s, ok := value.(string)
+		s = strings.ToLower(strings.TrimSpace(s))
+		if !ok || negativeReply.MatchString(s) {
+			return false, false, true
+		}
+		empty = empty && s == ""
 		duplicate = duplicate || duplicateReply.MatchString(s)
-		negative = negative || negativeReply.MatchString(s)
 	}
 	return
 }
@@ -376,16 +391,23 @@ func (c *Client) Submit(ctx context.Context, id int64, path, rewardField string)
 	}
 	r, f := c.request(ctx, http.MethodPost, path, id, body)
 	receipt := Receipt{HTTP: r.HTTP}
-	repeated, negative := receiptMessage(r.Data)
-	if (f == nil || r.HTTP == 409 && f.Code == "http_error") && repeated && !negative {
-		receipt.Duplicate = true
-	} else if f != nil {
+	empty, repeated, invalid := receiptMessage(r.Data)
+	if f != nil && !(r.HTTP == 409 && f.Code == "http_error" && repeated) {
 		return receipt, f
-	} else if !negative && successful(r.Data) {
-		receipt.Accepted = true
-	} else {
+	}
+	positive, negative := successMarkers(r.Data)
+	if invalid || positive && negative || !repeated && !positive {
 		return receipt, &outbound.Failure{Code: "submit_unconfirmed", HTTP: r.HTTP}
 	}
 	receipt.Reward = c.safeReward(r.Data, rewardField, checkinrule.Reward(r.Data, rewardField))
+	success, _ := checkinrule.Field(r.Data, "success")
+	switch {
+	case repeated:
+		receipt.Outcome = Duplicate
+	case path == SignInPath && success == true && empty && receipt.Reward == nil:
+		receipt.Outcome = CompletionOnly
+	default:
+		receipt.Outcome = Accepted
+	}
 	return receipt, nil
 }

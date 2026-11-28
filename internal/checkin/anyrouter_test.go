@@ -152,6 +152,10 @@ func TestAnyRouterSubmissionEvidence(t *testing.T) {
 		posts              int
 	}{
 		{"marked success", 200, `{"ret":1}`, "", "signed", 1},
+		{"empty success", 200, `{"success":true,"message":"  "}`, "", "confirmed", 1},
+		{"empty object", 200, `{}`, "", "unknown", 1},
+		{"malformed message", 200, `{"success":true,"message":{}}`, "", "unknown", 1},
+		{"conflicting duplicate", 200, `{"success":false,"code":0,"message":"今日已签到"}`, "", "unknown", 1},
 		{"conflict", 200, `{"success":false,"code":0}`, "", "unknown", 1},
 		{"untyped", 200, `{"code":"0"}`, "", "unknown", 1},
 		{"negative", 200, `{"success":false,"msg":"not checked in today"}`, "", "unknown", 1},
@@ -215,6 +219,7 @@ func TestAnyRouterCheckedStatusReceiptAndRecovery(t *testing.T) {
 		posts                                int
 	}{
 		{"new", `{"code":0,"bonus":0}`, "signed", "0", "receipt", false, 1},
+		{"completion only", `{"success":true}`, "confirmed", "2 积分", "status", false, 1},
 		{"receipt missing", "", "confirmed", "2 积分", "status", false, 1},
 		{"duplicate", `{"success":false,"msg":"已经签到过了","message":"Already checked in today"}`, "already_signed", "2 积分", "status", false, 1},
 		{"already", "", "already_signed", "2 积分", "status", true, 0},
@@ -476,11 +481,12 @@ func TestAnyRouterMidnightAndPostBoundary(t *testing.T) {
 }
 
 func TestAnyRouterEstimateAfterDurableResult(t *testing.T) {
-	for _, tc := range []struct{ name, after, want string }{
-		{"spending", `"quota":300000,"used_quota":450000`, "1.100000"},
-		{"counter reset", `"quota":300000,"used_quota":1`, ""},
-		{"missing usage", `"quota":300000`, ""},
-		{"nonpositive", `"quota":100000,"used_quota":100000`, ""},
+	for _, tc := range []struct{ name, after, state, want string }{
+		{"spending", `"quota":300000,"used_quota":450000`, "signed", "1.100000"},
+		{"counter reset", `"quota":300000,"used_quota":1`, "signed", ""},
+		{"missing usage", `"quota":300000`, "signed", ""},
+		{"nonpositive", `"quota":100000,"used_quota":100000`, "signed", ""},
+		{"empty success with unrelated credit", `"quota":300000,"used_quota":450000`, "confirmed", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var signed atomic.Bool
@@ -490,13 +496,17 @@ func TestAnyRouterEstimateAfterDurableResult(t *testing.T) {
 				switch strings.TrimPrefix(r.URL.Path, "/prefix") {
 				case anyrouter.SignInPath:
 					signed.Store(true)
-					fmt.Fprint(w, `{"success":true}`)
+					if tc.state == "confirmed" {
+						fmt.Fprint(w, `{"success":true,"msg":""}`)
+					} else {
+						fmt.Fprint(w, `{"success":true,"msg":"签到成功"}`)
+					}
 				case anyrouter.ProfilePath:
 					profileReads.Add(1)
 					data := `"quota":100000,"used_quota":100000`
 					if signed.Load() {
 						var state string
-						if e := f.DB.QueryRow("SELECT state FROM runs").Scan(&state); e != nil || state != "signed" {
+						if e := f.DB.QueryRow("SELECT state FROM runs").Scan(&state); e != nil || state != tc.state {
 							t.Error("reward probe before commit")
 						}
 						data = tc.after
@@ -513,7 +523,7 @@ func TestAnyRouterEstimateAfterDurableResult(t *testing.T) {
 			}, nil)
 			a := f.cookieAccount(t, "one", "session=private")
 			r := runOne(t, f.Runner, a)
-			if r.State != "signed" || tc.want == "" && r.RewardValue != nil || tc.want != "" && (r.RewardValue == nil || *r.RewardValue != tc.want || r.RewardSource != "balance_estimate_usd") {
+			if r.State != tc.state || r.NewlySigned != (tc.state == "signed") || tc.want == "" && r.RewardValue != nil || tc.want != "" && (r.RewardValue == nil || *r.RewardValue != tc.want || r.RewardSource != "balance_estimate_usd") {
 				t.Fatal(r)
 			}
 			if profileReads.Load() != 2 {

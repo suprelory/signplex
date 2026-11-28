@@ -43,9 +43,10 @@ func TestAgentRouterStrictReceiptAndNoRepeatedLogin(t *testing.T) {
 		status                    int
 	}{
 		{"receipt without ID or session", `{"success":true,"data":{"checked_in":true}}`, "confirmed", "login_receipt", 200},
-		{"login only", `{"success":true,"data":{"id":42}}`, "unknown", "submit_unconfirmed", 200},
-		{"not checked", `{"success":true,"data":{"checked_in":false}}`, "unknown", "submit_unconfirmed", 200},
-		{"string flag", `{"success":true,"data":{"checked_in":"true"}}`, "unknown", "submit_unconfirmed", 200},
+		{"login only", `{"success":true,"data":{"id":42}}`, "unknown", "checked_in_missing", 200},
+		{"not checked", `{"success":true,"data":{"checked_in":false}}`, "unknown", "checked_in_false", 200},
+		{"string flag", `{"success":true,"data":{"checked_in":"true"}}`, "unknown", "checked_in_invalid", 200},
+		{"null flag", `{"success":true,"data":{"checked_in":null}}`, "unknown", "checked_in_invalid", 200},
 		{"string success", `{"success":"true","data":{"checked_in":true}}`, "unknown", "business_error", 200},
 		{"non object", `{"success":true,"data":[]}`, "unknown", "invalid_response", 200},
 		{"explicit rejection", `{"success":false,"message":"invalid password","data":{"checked_in":true}}`, "needs_action", "password_rejected", 200},
@@ -103,7 +104,7 @@ func TestAgentRouterStrictReceiptAndNoRepeatedLogin(t *testing.T) {
 	}
 }
 
-func TestAgentRouterMultiAccountSessionsAndReadOnlyPrecheck(t *testing.T) {
+func TestAgentRouterMultiAccountSessionsAndDailyLogin(t *testing.T) {
 	const password = "  密码 🦊  "
 	var posts atomic.Int32
 	var f *fixture
@@ -194,7 +195,7 @@ func TestAgentRouterMultiAccountSessionsAndReadOnlyPrecheck(t *testing.T) {
 	dayTwo.Store(true)
 	f.clock.Add(86400)
 	batch, err = f.Execute(t.Context(), f.site.ID, "", false)
-	if err != nil || batch.Completed != 2 || posts.Load() != 2 {
+	if err != nil || batch.Completed != 2 || posts.Load() != 4 {
 		t.Fatal(batch, err)
 	}
 	for _, run := range batch.Accounts {

@@ -133,6 +133,7 @@ export interface Attempt {
 export interface Run {
   reward_source?: 'receipt' | 'status' | 'balance_estimate_usd' | 'quota_usd' | 'current_rate_usd' | 'quota'
   receipt_only?: boolean
+  submit_attempted?: boolean
   site_kind: Site['kind']
   reward_value: string | null
   run_id: number
@@ -221,6 +222,9 @@ const labels: Record<string, string> = {
   password_rejected: '站点拒绝登录，请更新账号密码',
   login_ready: '已准备登录',
   login_receipt: '登录回执确认当日已签',
+  checked_in_false: '登录成功，签到标志为 false',
+  checked_in_missing: '登录回执缺少签到标志 checked_in',
+  checked_in_invalid: '登录回执的 checked_in 类型异常',
   checkin_log: '本人签到日志已确认',
   status_mapping: '响应内容与签到规则不匹配',
   submit_unconfirmed: '提交回执待核对',
@@ -239,6 +243,7 @@ const labels: Record<string, string> = {
   session_invalid: '站点返回的 Cookie 超过容量限制',
   cookie_missing: '此接口缺少有效的账号 Cookie',
   accepted: '已收到成功回执',
+  completion_receipt: '回执确认当日已完成，本次是否新签未知',
   refreshed: '刷新成功',
   config_changed: '签到配置已修改，等待重新查询',
   signed: '签到成功',
@@ -285,7 +290,7 @@ const labels: Record<string, string> = {
   response_too_large: '站点响应过大',
 }
 export const label = (value?: string) => (value ? (labels[value] ?? value) : '—')
-const challengeKinds: Record<string, string> = {
+export const challengeKinds: Record<string, string> = {
   cloudflare: 'Cloudflare', turnstile: 'Turnstile', acw_sc__v2: 'acw_sc__v2', captcha: 'CAPTCHA',
 }
 export function resultLabel(code?: string, challenge?: string) {

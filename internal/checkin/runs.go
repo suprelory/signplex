@@ -43,6 +43,9 @@ type Run struct {
 	Attempts     []Attempt `json:"attempts,omitempty"`
 	NewlySigned  bool      `json:"newly_signed,omitempty"`
 
+	// A submission registered before a crash may already have reached the site.
+	SubmitAttempted bool `json:"submit_attempted,omitempty"`
+
 	retries        int
 	version        *int
 	duplicate      bool
@@ -77,6 +80,7 @@ LEFT JOIN anyrouter_checkin_configs k ON k.site_id=s.id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
 	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.receiptQuota, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID, &r.Challenge)
+	r.SubmitAttempted = r.version != nil
 	if err == nil && r.SiteKind == "new-api" && r.Complete() && r.Reward != nil && r.RewardValue == nil {
 		r.RewardValue, r.RewardSource = new(strconv.FormatInt(*r.Reward, 10)), "quota"
 		if *r.Reward == 0 {

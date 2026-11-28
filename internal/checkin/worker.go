@@ -51,7 +51,6 @@ type claim struct {
 	loginSnapshot    service.LoginSnapshot
 	loginStarted     int64
 	readEndpoint     string
-	readCode         string
 }
 
 func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err error) {
@@ -378,10 +377,7 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 		}
 		previousState, code := "checking", "ready"
 		if s.Kind == agentrouter.Kind {
-			code = j.readCode
-			if code == "" {
-				code = "login_ready"
-			}
+			code = "login_ready"
 		}
 		var previousVersion *int
 		var previousEndpoint *string

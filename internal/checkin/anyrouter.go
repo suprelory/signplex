@@ -179,24 +179,21 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim) (Run, error) {
 		receipt = anyrouter.Receipt{HTTP: httpCode}
 		f = &outbound.Failure{Code: "date_mismatch", HTTP: httpCode}
 	}
-	o := result{state: "verifying", http: httpCode, rewardValue: receipt.Reward, rewardSource: "receipt", accepted: receipt.Accepted}
-	switch {
-	case receipt.Duplicate:
-		o.reason = "duplicate"
-	case f != nil:
+	o := result{state: "verifying", reason: string(receipt.Outcome), http: httpCode, rewardValue: receipt.Reward, rewardSource: "receipt", accepted: receipt.Outcome == anyrouter.Accepted}
+	if f != nil {
 		o.reason, o.challenge = f.Code, f.Challenge
 		if f.RetryAfter > 0 {
 			at := w.Now().Add(f.RetryAfter).Unix()
 			o.next = &at
 		}
-	default:
-		o.reason = "accepted"
 	}
 	if cfg.StatusPath == "" {
-		switch {
-		case receipt.Accepted:
+		switch receipt.Outcome {
+		case anyrouter.Accepted:
 			o.state, o.reason, o.day = "signed", "", j.Day
-		case receipt.Duplicate:
+		case anyrouter.CompletionOnly:
+			o.state, o.day = "confirmed", j.Day
+		case anyrouter.Duplicate:
 			o.state, o.day = "already_signed", j.Day
 		default:
 			o.state, o.next = "unknown", nil
@@ -204,7 +201,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim) (Run, error) {
 	} else if f != nil && (f.NeedsAction() || f.Code == "forbidden") {
 		o.state, o.next = "unknown", nil
 	} else if o.next == nil {
-		j.verify, j.version, j.accepted, j.duplicate, j.retries = true, &j.account.Version, receipt.Accepted, receipt.Duplicate, 0
+		j.verify, j.version, j.accepted, j.duplicate, j.retries = true, &j.account.Version, o.accepted, receipt.Outcome == anyrouter.Duplicate, 0
 		o, _, err = w.anyRouterStatus(ctx, &j, o, loc)
 		if errors.Is(err, errLease) {
 			return get(ctx, w.DB, j.ID)

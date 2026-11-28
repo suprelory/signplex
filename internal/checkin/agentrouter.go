@@ -51,11 +51,7 @@ func (w Runner) agentRead(ctx context.Context, j *claim, path string, previousHT
 		if err := requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,result_code='session_valid',http_status=? WHERE id=? AND finished_at IS NULL", now, previousHTTP, j.attempt)); err != nil {
 			return err
 		}
-		step := "status"
-		if j.verify {
-			step = "verify"
-		}
-		res, err := tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at,endpoint) VALUES(?,?,?,?,?)", j.ID, step, j.account.Version, now, path)
+		res, err := tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at,endpoint) VALUES(?,'verify',?,?,?)", j.ID, j.account.Version, now, path)
 		if err != nil {
 			return err
 		}
@@ -129,78 +125,17 @@ func (w Runner) processAgent(ctx context.Context, j claim) (Run, error) {
 	}
 	defer s.Close(ctx)
 	j.agent = s
-	if !j.verify && j.account.NeedsCredentials {
-		return w.agentFinish(ctx, j, result{state: "needs_action", reason: "password_rejected"})
-	}
-	snap := j.loginSnapshot
-	if j.version != nil {
-		changed := *j.version != j.account.Version
-		if snap.Protocol != 1 || changed && snap.UserID == 0 || !changed && !bytes.Equal(snap.LoginFingerprint, s.Snapshot().LoginFingerprint) {
-			return w.agentFinish(ctx, j, result{state: "unknown", reason: "identity_unverified"})
-		}
-	}
-	var httpCode int
-	if s.HasSession() {
-		if s.CurrentID() == 0 {
-			f = s.ReadAccess(ctx, agentrouter.ProfilePath)
-		}
-		if s.CurrentID() == 0 && f == nil {
-			if err := w.agentRead(ctx, &j, agentrouter.ProfilePath, 0); err != nil {
-				return w.agentReadError(ctx, j, err)
-			}
-			var profile agentrouter.Profile
-			profile, f = s.Profile(ctx)
-			j.readCode = "session_valid"
-			if f != nil {
-				j.readCode = f.Code
-			}
-			httpCode = profile.HTTP
-		}
-		if f == nil && snap.UserID > 0 && s.CurrentID() != snap.UserID {
-			f = &outbound.Failure{Code: "identity_changed"}
-		}
-		if f == nil && j.version != nil && *j.version == j.account.Version && snap.PendingReceipt && s.FromLogin(snap.LoginAttempt) && snap.UserID == s.CurrentID() {
-			return w.finishAgentEvidence(ctx, j, result{state: "confirmed", reason: "login_receipt", accepted: true, day: j.Day, http: httpCode})
-		}
-		if f == nil {
-			f = s.ReadAccess(ctx, agentrouter.LogPath)
-		}
-		if f == nil {
-			if err := w.agentRead(ctx, &j, agentrouter.LogPath, httpCode); err != nil {
-				return w.agentReadError(ctx, j, err)
-			}
-			var e agentrouter.LogEvidence
-			e, f = s.Logs(ctx, j.Day, loc)
-			j.readCode = "no_record"
-			if f != nil {
-				j.readCode = f.Code
-			}
-			httpCode = e.HTTP
-			if f == nil && e.Found {
-				state := "already_signed"
-				if j.version != nil && (j.loginStarted == 0 || e.At >= j.loginStarted) {
-					state = "confirmed"
-				}
-				return w.finishAgentEvidence(ctx, j, result{state: state, reason: "checkin_log", http: e.HTTP, day: j.Day})
-			}
-		}
-	} else if j.verify {
-		f = &outbound.Failure{Code: s.MissingReason()}
-	}
 	if j.verify {
-		if f == nil {
-			f = &outbound.Failure{Code: "no_record", HTTP: httpCode}
-		}
-		return w.agentFinish(ctx, j, w.readFailure(j, f))
+		return w.verifyAgent(ctx, j, loc)
 	}
-	if f != nil && f.Code != "session_expired" && f.Code != "session_scope" && f.Code != "endpoint_missing" {
-		return w.agentFinish(ctx, j, w.readFailure(j, f))
+	if j.account.NeedsCredentials {
+		return w.agentFinish(ctx, j, result{state: "needs_action", reason: "password_rejected"})
 	}
 	creds, err := s.Credentials()
 	if err != nil {
 		return w.agentFinish(ctx, j, result{state: "needs_action", reason: "credential_unreadable"})
 	}
-	blocked, err := w.beginSubmitAt(ctx, &j, httpCode, agentrouter.LoginPath)
+	blocked, err := w.beginSubmitAt(ctx, &j, 0, agentrouter.LoginPath)
 	if err != nil {
 		return w.agentReadError(ctx, j, err)
 	}
@@ -209,6 +144,55 @@ func (w Runner) processAgent(ctx context.Context, j claim) (Run, error) {
 	}
 	receipt, f := s.Login(ctx, creds)
 	return w.recordAgentLogin(ctx, j, receipt, f, loc)
+}
+
+func (w Runner) verifyAgent(ctx context.Context, j claim, loc *time.Location) (Run, error) {
+	s := j.agent
+	snap := j.loginSnapshot
+	if j.version != nil {
+		changed := *j.version != j.account.Version
+		if snap.Protocol != 1 || changed && snap.UserID == 0 || !changed && !bytes.Equal(snap.LoginFingerprint, s.Snapshot().LoginFingerprint) {
+			return w.agentFinish(ctx, j, result{state: "unknown", reason: "identity_unverified"})
+		}
+	}
+	var httpCode int
+	if s.CurrentID() == 0 {
+		if f := s.ReadAccess(ctx, agentrouter.ProfilePath); f != nil {
+			return w.agentFinish(ctx, j, w.readFailure(j, f))
+		}
+		if err := w.agentRead(ctx, &j, agentrouter.ProfilePath, 0); err != nil {
+			return w.agentReadError(ctx, j, err)
+		}
+		profile, f := s.Profile(ctx)
+		if f != nil {
+			return w.agentFinish(ctx, j, w.readFailure(j, f))
+		}
+		httpCode = profile.HTTP
+	}
+	if snap.UserID > 0 && s.CurrentID() != snap.UserID {
+		return w.agentFinish(ctx, j, w.readFailure(j, &outbound.Failure{Code: "identity_changed"}))
+	}
+	if j.version != nil && *j.version == j.account.Version && snap.PendingReceipt && s.FromLogin(snap.LoginAttempt) && snap.UserID == s.CurrentID() {
+		return w.finishAgentEvidence(ctx, j, result{state: "confirmed", reason: "login_receipt", accepted: true, day: j.Day, http: httpCode})
+	}
+	if f := s.ReadAccess(ctx, agentrouter.LogPath); f != nil {
+		return w.agentFinish(ctx, j, w.readFailure(j, f))
+	}
+	if err := w.agentRead(ctx, &j, agentrouter.LogPath, httpCode); err != nil {
+		return w.agentReadError(ctx, j, err)
+	}
+	e, f := s.Logs(ctx, j.Day, loc)
+	if f == nil && !e.Found {
+		f = &outbound.Failure{Code: "no_record", HTTP: e.HTTP, Detail: e.Detail}
+	}
+	if f != nil {
+		return w.agentFinish(ctx, j, w.readFailure(j, f))
+	}
+	state := "already_signed"
+	if j.version != nil && (j.loginStarted == 0 || e.At >= j.loginStarted) {
+		state = "confirmed"
+	}
+	return w.finishAgentEvidence(ctx, j, result{state: state, reason: "checkin_log", http: e.HTTP, detail: e.Detail, day: j.Day})
 }
 
 func (w Runner) recordAgentLogin(ctx context.Context, j claim, r agentrouter.Receipt, f *outbound.Failure, loc *time.Location) (Run, error) {
@@ -233,12 +217,14 @@ func (w Runner) recordAgentLogin(ctx context.Context, j claim, r agentrouter.Rec
 			o.reason = "date_mismatch"
 		case needsID:
 			o.reason = "identity_unverified"
-			snap.PendingReceipt = r.Checked && hasSession
-		case r.Checked:
+			snap.PendingReceipt = r.Checked == agentrouter.CheckedIn && hasSession
+		case r.Checked == agentrouter.CheckedIn:
 			o.state, o.reason, o.day, o.accepted = "confirmed", "login_receipt", j.Day, true
+		default:
+			o.reason = string(r.Checked)
 		}
 	} else {
-		o.reason, o.challenge = f.Code, f.Challenge
+		o.reason, o.challenge, o.detail = f.Code, f.Challenge, f.Detail
 		switch {
 		case f.Code == "password_rejected":
 			o.state, o.clearSubmit = "needs_action", true
@@ -311,39 +297,35 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, loc *time.Location
 		return run, nil
 	}
 	var profile agentrouter.Profile
-	read := func(path string, fetch func() (int, string, bool)) {
+	read := func(path string, fetch func() result) {
 		if f = s.ReadAccess(ctx, path); f != nil {
 			return
 		}
 		start := w.Now().Unix()
-		code, reason, earlier := fetch()
-		var challenge string
+		o := fetch()
 		if f != nil {
-			challenge = f.Challenge
+			o.reason, o.challenge, o.detail = f.Code, f.Challenge, f.Detail
 		}
 		persist := context.WithoutCancel(ctx)
 		err := w.Write(persist, func(tx *sql.Tx) error {
 			if err := s.Fence(persist, tx); err != nil {
 				return err
 			}
-			if earlier {
+			if o.state == "already_signed" {
 				if err := requireChange(tx.ExecContext(persist, "UPDATE runs SET state='already_signed',reason='checkin_log' WHERE id=? AND state='confirmed' AND submit_version=?", j.ID, j.account.Version)); err != nil {
 					return err
 				}
 			}
-			_, err := tx.ExecContext(persist, "INSERT INTO attempts(run_id,step,credential_version,started_at,finished_at,endpoint,http_status,result_code,challenge) VALUES (?,'verify',?,?,?,?,NULLIF(?,0),?,NULLIF(?,''))", j.ID, j.account.Version, start, w.Now().Unix(), path, code, reason, challenge)
+			_, err := tx.ExecContext(persist, "INSERT INTO attempts(run_id,step,credential_version,started_at,finished_at,endpoint,http_status,result_code,challenge,response_detail) VALUES (?,'verify',?,?,?,?,NULLIF(?,0),?,NULLIF(?,''),NULLIF(?,''))", j.ID, j.account.Version, start, w.Now().Unix(), path, o.http, o.reason, o.challenge, o.detail)
 			return err
 		})
-		if err == nil && earlier {
+		if err == nil && o.state == "already_signed" {
 			run.State, run.Reason = "already_signed", "checkin_log"
 		}
 	}
-	getProfile := func() (int, string, bool) {
+	getProfile := func() result {
 		profile, f = s.Profile(ctx)
-		if f != nil {
-			return profile.HTTP, f.Code, false
-		}
-		return profile.HTTP, "session_valid", false
+		return result{http: profile.HTTP, reason: "session_valid"}
 	}
 	if s.CurrentID() == 0 {
 		read(agentrouter.ProfilePath, getProfile)
@@ -355,16 +337,17 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, loc *time.Location
 			return run, nil
 		}
 	}
-	read(agentrouter.LogPath, func() (int, string, bool) {
+	read(agentrouter.LogPath, func() result {
 		var e agentrouter.LogEvidence
 		e, f = s.Logs(ctx, j.Day, loc)
-		if f != nil {
-			return e.HTTP, f.Code, false
+		o := result{http: e.HTTP, detail: e.Detail, reason: "no_record"}
+		if f == nil && e.Found {
+			o.reason = "checkin_log"
+			if e.At < j.started.Unix() {
+				o.state = "already_signed"
+			}
 		}
-		if !e.Found {
-			return e.HTTP, "no_record", false
-		}
-		return e.HTTP, "checkin_log", e.At < j.started.Unix()
+		return o
 	})
 	if run.State == "already_signed" {
 		return run, nil

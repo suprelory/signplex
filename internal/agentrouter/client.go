@@ -97,10 +97,11 @@ func integer(v any) (int64, bool) {
 }
 
 type response struct {
-	sent    bool
-	http    int
-	root    map[string]any
-	cookies []*http.Cookie
+	sent                 bool
+	http                 int
+	root                 map[string]any
+	cookies              []*http.Cookie
+	canonicalLogRedirect bool
 }
 
 func interaction(root map[string]any, raw []byte, header http.Header) bool {
@@ -230,8 +231,6 @@ func (c *Client) request(ctx context.Context, path string, s *Session, expected 
 	switch {
 	case r.http == 429:
 		return fail("rate_limit")
-	case r.http >= 300 && r.http < 400:
-		return fail("redirect")
 	case r.http == 407 && c.proxied:
 		return fail("proxy_auth")
 	case outbound.TurnstilePage(raw):
@@ -242,6 +241,10 @@ func (c *Client) request(ctx context.Context, path string, s *Session, expected 
 		return fail("remote_unavailable")
 	case interaction(r.root, raw, resp.Header):
 		return fail("interaction_required")
+	case r.http >= 300 && r.http < 400:
+		_, f := fail("redirect")
+		r.canonicalLogRedirect, f.Detail = c.redirectTarget(req.URL, resp)
+		return r, f
 	case s == nil && (r.http/100 == 2 || r.http == 400 || r.http == 401 || r.http == 403 || r.http == 422) && rejectedPassword(r.root):
 		return fail("password_rejected")
 	case privateFailure != "" && (r.http/100 == 2 || r.http == 401 || r.http == 403):
@@ -262,12 +265,36 @@ func (c *Client) request(ctx context.Context, path string, s *Session, expected 
 	return r, nil
 }
 
+type CheckinFlag string
+
+const (
+	CheckedIn          CheckinFlag = "login_receipt"
+	notCheckedIn       CheckinFlag = "checked_in_false"
+	missingCheckinFlag CheckinFlag = "checked_in_missing"
+	invalidCheckinFlag CheckinFlag = "checked_in_invalid"
+)
+
+func readCheckinFlag(data map[string]any) CheckinFlag {
+	value, exists := data["checked_in"]
+	if !exists {
+		return missingCheckinFlag
+	}
+	switch value {
+	case true:
+		return CheckedIn
+	case false:
+		return notCheckedIn
+	default:
+		return invalidCheckinFlag
+	}
+}
+
 type Receipt struct {
 	Unsent       bool
 	CookieIssued bool
 	Session      Session
 	ID           int64
-	Checked      bool
+	Checked      CheckinFlag
 	HTTP         int
 }
 
@@ -285,7 +312,7 @@ func (c *Client) Login(ctx context.Context, creds Credentials) (Receipt, *outbou
 	if !ok {
 		return out, &outbound.Failure{Code: "invalid_response", HTTP: r.http}
 	}
-	out.Checked, _ = data["checked_in"].(bool)
+	out.Checked = readCheckinFlag(data)
 	if v, exists := data["id"]; exists && v != nil {
 		id, valid := integer(v)
 		if !valid || id <= 0 {
