@@ -1,7 +1,7 @@
 import { useContext, useState } from 'react'
 import type { FormEvent } from 'react'
 import { KeyRound, LoaderCircle } from 'lucide-react'
-import { accountPath, api, dailyTime, message, planLabel, sitePath } from './api'
+import { accountPath, api, dailyTime, message, planLabel, siteKindLabels, sitePath } from './api'
 import type { Account, Site, SiteView } from './api'
 import { Modal, Problem, ProxiesContext } from './ui'
 import { anyRouterConfig, CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
@@ -210,10 +210,9 @@ export function SiteEditor({
           <label className="field">
             站点类型
             <select value={kind} disabled={locked} onChange={e => setKind(e.target.value as Site['kind'])}>
-              <option value="new-api">new-api</option>
-              <option value="sub2api">Sub2API</option>
-              <option value="anyrouter">AnyRouter</option>
-              <option value="agentrouter">AgentRouter</option>
+              {Object.entries(siteKindLabels).map(([value, name]) => (
+                <option key={value} value={value}>{name}</option>
+              ))}
             </select>
           </label>
           <label className="field">

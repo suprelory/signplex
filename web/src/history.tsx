@@ -8,15 +8,21 @@ import {
   LoaderCircle,
   RotateCw,
 } from 'lucide-react'
-import { api, clock, completed, label, message, number } from './api'
+import { api, clock, completed, formatUSD, label, message } from './api'
 import type { Attempt, Batch, Page, Run, SiteView } from './api'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import type { Controls } from './ui'
 
 function reward(run: Run) {
-  if (run.reward_source === 'balance_estimate_usd') return run.reward_value + ' USD（估算）'
-  if (run.site_kind !== 'new-api') return run.reward_value ?? '—'
-  return run.reward_quota === null ? '—' : number(run.reward_quota) + ' quota'
+  const value = run.reward_value
+  if (value == null) return '—'
+  switch (run.reward_source) {
+    case 'quota_usd': return formatUSD(value)
+    case 'current_rate_usd': return formatUSD(value) + '（按当前比例）'
+    case 'balance_estimate_usd': return formatUSD(value) + '（估算）'
+    case 'quota': return BigInt(value).toLocaleString('en-US') + ' quota（美元换算比例不可用）'
+    default: return value
+  }
 }
 
 export function History({ sites, revision, ui }: { sites: SiteView[]; revision: number; ui: Controls }) {
@@ -341,10 +347,14 @@ export function RunDetail({
 }
 
 export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => void; ui: Controls }) {
+  const summary = [`完成 ${batch.completed} / ${batch.total} 个账号`]
+  if (batch.accounts.some((r) => r.site_kind === 'new-api')) {
+    summary.push(batch.new_reward_usd == null ? '本次新领奖励暂无法换算为 USD' : '本次新领 ' + formatUSD(batch.new_reward_usd))
+  }
   return (
     <Modal
       title="签到结果"
-      sub={`完成 ${batch.completed} / ${batch.total} 个账号` + (batch.accounts.some(r => r.site_kind === 'new-api') ? ` · 本次新领 ${number(batch.new_quota)} quota` : '')}
+      sub={summary.join(' · ')}
       close={close}
     >
       <div className="form-body batch-list">
@@ -353,7 +363,7 @@ export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => v
             <span>
               <strong>{r.account_name}</strong>
               <small>{r.reason ? label(r.reason) : r.target_day}</small>
-              {r.site_kind !== 'new-api' && completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · {reward(r)}</small>}
+              {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · {reward(r)}</small>}
             </span>
             <StateTag value={r.state} />
             <ChevronRight size={15} />

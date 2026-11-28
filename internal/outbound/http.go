@@ -2,7 +2,9 @@ package outbound
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -63,4 +65,41 @@ func Send(client *http.Client, userAgent func(context.Context) (string, error), 
 		return nil, &Failure{Code: "network"}
 	}
 	return resp, nil
+}
+
+// ProbeGET makes an anonymous diagnostic request and returns a sanitized failure category.
+func ProbeGET(ctx context.Context, client *http.Client, target, ua string) (*http.Response, *Failure) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, &Failure{Code: "invalid_url"}
+	}
+	req.Header.Set("User-Agent", ua)
+	resp, err := client.Do(req)
+	if err == nil {
+		if resp.StatusCode != http.StatusProxyAuthRequired {
+			return resp, nil
+		}
+		resp.Body.Close()
+		return nil, &Failure{Code: "proxy_auth", HTTP: http.StatusProxyAuthRequired}
+	}
+	if errors.Is(err, ErrAuth) {
+		return nil, &Failure{Code: "proxy_auth", HTTP: http.StatusProxyAuthRequired}
+	}
+	if e, ok := errors.AsType[net.Error](err); ok && e.Timeout() {
+		return nil, &Failure{Code: "timeout"}
+	}
+	var cert *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	var alert tls.AlertError
+	if errors.As(err, &cert) || errors.As(err, &record) || errors.As(err, &alert) {
+		return nil, &Failure{Code: "tls_error"}
+	}
+	// x/net's SOCKS dialer exposes these two authentication errors without a typed code.
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		switch cause.Error() {
+		case "username/password authentication failed", "no acceptable authentication methods":
+			return nil, &Failure{Code: "proxy_auth"}
+		}
+	}
+	return nil, &Failure{Code: "proxy_unavailable"}
 }

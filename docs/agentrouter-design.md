@@ -86,7 +86,7 @@
 
 ## 6. SQLite v11 与代码改动
 
-迁移在一个事务内扩充 `sites.kind` 的 CHECK 约束。先逐行复制现有类型，再替换列。修改后的库同时支持 new-api、Sub2API、AnyRouter 和 AgentRouter。迁移使用以下 DDL。
+迁移在一个事务内扩充 `sites.kind` 的 CHECK 约束。先逐行复制现有类型，再替换列。修改后的库同时支持 New API、Sub2API、AnyRouter 和 AgentRouter。迁移使用以下 DDL。
 
 ```sql
 ALTER TABLE sites ADD COLUMN kind_v11 TEXT NOT NULL DEFAULT 'new-api'

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { Check, LoaderCircle, Pencil, Play, UsersRound } from 'lucide-react'
-import { accountPath, api, clock, completed, label, planLabel, sitePath } from './api'
+import { accountPath, api, clock, completed, effectiveProxyID, formatUSD, label, planLabel, sitePath } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
 import { execute } from './sites'
 import { Empty, PageHead, ProxiesContext, SiteIcon, StateTag, TextLink } from './ui'
@@ -58,13 +58,6 @@ function useBalances(rows: AccountRow[], manualRefresh: number) {
     return () => controller.abort()
   }, [rows, manualRefresh])
   return readings
-}
-
-function formatUSD(amount: string) {
-  const negative = amount.startsWith('-')
-  const [whole, fraction = ''] = (negative ? amount.slice(1) : amount).split('.')
-  const decimals = fraction.replace(/0+$/, '').padEnd(2, '0')
-  return (negative ? '-$' : '$') + BigInt(whole).toLocaleString('en-US') + '.' + decimals
 }
 
 function BalanceValue({ row, reading }: { row: AccountRow; reading?: BalanceReading }) {
@@ -168,7 +161,7 @@ export function Accounts({ sites, manualRefresh, ui }: {
   const rows = useMemo(() => {
     const accounts = sites.flatMap((site) => site.accounts.map((account) => {
       const state = site.today[account.account_id]
-      const proxy = proxies.find(p => p.proxy_id === (account.proxy_id || site.proxy_id))
+      const proxy = proxies.find(p => p.proxy_id === effectiveProxyID(site, account))
       const balanceKey = [account.credential_version, account.last_run_at, state, proxy?.proxy_id, proxy?.revision].join('/')
       return { site, account, state, balanceKey }
     }))

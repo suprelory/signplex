@@ -13,11 +13,12 @@ import (
 )
 
 type Proxy struct {
-	ID            string `json:"proxy_id"`
-	Name          string `json:"name"`
-	Revision      int    `json:"revision"`
-	Address       string `json:"address"`
-	Authenticated bool   `json:"authenticated"`
+	ID            string         `json:"proxy_id"`
+	Name          string         `json:"name"`
+	Revision      int            `json:"revision"`
+	Address       string         `json:"address"`
+	Authenticated bool           `json:"authenticated"`
+	Location      *ProxyLocation `json:"location"`
 }
 
 type ProxyInput struct {
@@ -32,16 +33,37 @@ var (
 	ErrProxyName    = errors.New("代理名称已存在")
 )
 
+const proxySelect = `SELECT p.id,p.name,p.revision,p.address,p.authenticated,l.proxy_id IS NOT NULL,
+	COALESCE(l.exit_ip,''),COALESCE(l.country_code,''),COALESCE(l.region,''),COALESCE(l.city,''),COALESCE(l.source,''),
+	COALESCE(l.observed_at,0),COALESCE(l.attempted_at,0),COALESCE(l.refresh_at,0),COALESCE(l.error_code,'')
+	FROM proxies p LEFT JOIN proxy_locations l ON l.proxy_id=p.id AND l.revision=p.revision`
+
+func scanProxy(row scanner) (Proxy, error) {
+	var p Proxy
+	var l ProxyLocation
+	var located bool
+	err := row.Scan(&p.ID, &p.Name, &p.Revision, &p.Address, &p.Authenticated, &located,
+		&l.ExitIP, &l.CountryCode, &l.Region, &l.City, &l.Source, &l.ObservedAt, &l.AttemptedAt, &l.RefreshAt, &l.ErrorCode)
+	if located {
+		p.Location = &l
+	}
+	return p, err
+}
+
+func proxyByID(ctx context.Context, q store.Queryer, id string) (Proxy, error) {
+	return scanProxy(q.QueryRowContext(ctx, proxySelect+" WHERE p.id=?", id))
+}
+
 func Proxies(ctx context.Context, q store.Queryer) ([]Proxy, error) {
-	rows, err := q.QueryContext(ctx, "SELECT id,name,revision,address,authenticated FROM proxies ORDER BY name,id")
+	rows, err := q.QueryContext(ctx, proxySelect+" ORDER BY p.name,p.id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	proxies := []Proxy{}
 	for rows.Next() {
-		var p Proxy
-		if err := rows.Scan(&p.ID, &p.Name, &p.Revision, &p.Address, &p.Authenticated); err != nil {
+		p, err := scanProxy(rows)
+		if err != nil {
 			return nil, err
 		}
 		proxies = append(proxies, p)
@@ -93,11 +115,21 @@ func (c Config) SaveProxy(ctx context.Context, id string, input ProxyInput) (Pro
 		}
 		p.Revision++
 		if input.URL == nil {
-			return tx.QueryRowContext(ctx, "UPDATE proxies SET name=?,revision=? WHERE id=? RETURNING address,authenticated",
-				p.Name, p.Revision, id).Scan(&p.Address, &p.Authenticated)
+			if _, err := tx.ExecContext(ctx, "UPDATE proxies SET name=?,revision=? WHERE id=?", p.Name, p.Revision, id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE proxy_locations SET revision=?,probe_id='' WHERE proxy_id=?", p.Revision, id); err != nil {
+				return err
+			}
+			var err error
+			p, err = proxyByID(ctx, tx, id)
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE proxies SET name=?,revision=?,address=?,authenticated=?,endpoint_box=? WHERE id=?",
 			p.Name, p.Revision, p.Address, p.Authenticated, box, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM proxy_locations WHERE proxy_id=?", id); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE site_icons SET refresh_at=0 WHERE site_id IN (SELECT id FROM sites WHERE proxy_id=?)", id)
@@ -131,10 +163,17 @@ func (c Config) ProxyRoute(ctx context.Context, id string) (outbound.Route, erro
 	if id == "" {
 		return outbound.Route{}, nil
 	}
+	return c.savedProxyRoute(ctx, id, 0)
+}
+
+func (c Config) savedProxyRoute(ctx context.Context, id string, expectedRevision int) (outbound.Route, error) {
 	var revision int
 	var box []byte
 	if err := c.DB.QueryRowContext(ctx, "SELECT revision,endpoint_box FROM proxies WHERE id=?", id).Scan(&revision, &box); err != nil {
 		return outbound.Route{}, err
+	}
+	if expectedRevision != 0 && revision != expectedRevision {
+		return outbound.Route{}, ErrProxyChanged
 	}
 	raw, err := c.Vault.ProxyURL(id, box)
 	if err != nil {

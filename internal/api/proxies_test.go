@@ -77,6 +77,9 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 					fmt.Fprint(w, sampleIconForProxy)
 				} else {
 					rate := 100
+					if name == "A1" {
+						rate = 25
+					}
 					if name == "A2" {
 						rate = 50
 					}
@@ -182,7 +185,7 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 	check(2, "B")
 	var batch checkin.Batch
 	call("POST", first+"/runs", nil, 200, &batch)
-	if len(batch.Accounts) != 1 || batch.Accounts[0].State != "confirmed" {
+	if len(batch.Accounts) != 1 || batch.Accounts[0].State != "confirmed" || batch.Accounts[0].RewardValue == nil || *batch.Accounts[0].RewardValue != "0.040000" || batch.NewRewardUSD == nil || *batch.NewRewardUSD != "0" {
 		t.Fatal("expected read-only reconciliation")
 	}
 	check(4, "A1")
@@ -190,10 +193,32 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	scheduled, err := runner.Execute(ctx, "", "", true)
-	if err != nil || scheduled.NewlySigned != 1 {
+	if err != nil || scheduled.NewlySigned != 1 || scheduled.NewRewardUSD == nil || *scheduled.NewRewardUSD != "0.01" {
 		t.Fatalf("scheduled check-in: %v %+v", err, scheduled.Summary)
 	}
 	check(3, "B")
+
+	// Legacy receipts use the applicable account route even when both share a base URL.
+	if _, err := runner.DB.Exec(`INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,reward_quota,created_at,updated_at)
+		SELECT id,'2026-11-27','UTC','scheduled','signed',1,0,0 FROM accounts WHERE site_id=?`, site.ID); err != nil {
+		t.Fatal(err)
+	}
+	var history struct {
+		Items []checkin.Run `json:"items"`
+	}
+	call("GET", "/runs?day=2026-11-27", nil, 200, &history)
+	if len(history.Items) != 2 {
+		t.Fatalf("legacy rows %d", len(history.Items))
+	}
+	want := map[string]string{one.ID: "0.040000", two.ID: "0.010000"}
+	for _, run := range history.Items {
+		if run.RewardSource != "current_rate_usd" || run.RewardValue == nil || *run.RewardValue != want[run.AccountID] {
+			t.Fatalf("legacy reward on wrong route: %+v", run)
+		}
+	}
+	check(1, "A1") // B's published rate is already cached from the balance lookup.
+	call("GET", "/runs?day=2026-11-27", nil, 200, &history)
+	check(0, "")
 
 	proxyPath := "/proxies/" + a.ID
 	rename := object{"name": "A edited", "revision": a.Revision}

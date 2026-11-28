@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, message } from './api'
+import type { SiteView } from './api'
 import { PageHead, Problem } from './ui'
 import type { Controls } from './ui'
 import { ProxiesPanel } from './proxies'
 
 type Settings = { user_agent: string }
 
-export function GlobalSettings({ revision, ui }: { revision: number; ui: Controls }) {
+export function GlobalSettings({ revision, sites, asOf, refresh, ui }: {
+  revision: number; sites: SiteView[]; asOf: number; refresh: () => Promise<void>; ui: Controls
+}) {
   const [current, setCurrent] = useState<string | null>(null)
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -68,7 +71,7 @@ export function GlobalSettings({ revision, ui }: { revision: number; ui: Control
           </button>
         </div>
       </form>
-      <ProxiesPanel ui={ui} />
+      <ProxiesPanel sites={sites} asOf={asOf} refresh={refresh} ui={ui} />
     </>
   )
 }

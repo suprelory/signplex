@@ -30,8 +30,15 @@ export interface AccountBalance {
   balance_usd: string | null
   reason?: string
 }
+export const siteKindLabels = {
+  'new-api': 'New API',
+  sub2api: 'Sub2API',
+  anyrouter: 'AnyRouter',
+  agentrouter: 'AgentRouter',
+} as const
+
 export interface Site {
-  kind: 'new-api' | 'sub2api' | 'anyrouter' | 'agentrouter'
+  kind: keyof typeof siteKindLabels
   sub2api?: Sub2APIConfig
   anyrouter?: AnyRouterConfig
   site_id: string
@@ -89,6 +96,23 @@ export interface ProxyConfig {
   revision: number
   address: string
   authenticated: boolean
+  location: ProxyLocation | null
+}
+export interface ProxyLocation {
+  exit_ip?: string
+  country_code?: string
+  region?: string
+  city?: string
+  source?: string
+  observed_at?: number
+  attempted_at: number
+  refresh_at: number
+  error_code?: string
+}
+export interface ProxyTestResult {
+  outcome: string
+  http_status?: number
+  duration_ms: number
 }
 export interface Attempt {
   endpoint?: string
@@ -100,7 +124,7 @@ export interface Attempt {
   result_code?: string
 }
 export interface Run {
-  reward_source?: 'receipt' | 'status' | 'balance_estimate_usd'
+  reward_source?: 'receipt' | 'status' | 'balance_estimate_usd' | 'quota_usd' | 'current_rate_usd' | 'quota'
   receipt_only?: boolean
   site_kind: Site['kind']
   reward_value: string | null
@@ -123,6 +147,7 @@ export interface Batch {
   completed: number
   newly_signed: number
   new_quota: number
+  new_reward_usd: string | null
   accounts: Run[]
 }
 export interface Session {
@@ -132,6 +157,10 @@ export interface Session {
 export interface Page {
   items: Run[]
   has_more: boolean
+}
+
+export class APIError extends Error {
+  constructor(readonly status: number, text: string) { super(text) }
 }
 
 export async function api<T>(
@@ -151,11 +180,12 @@ export async function api<T>(
   const result = await response.json().catch(() => ({}))
   if (!response.ok) {
     if (response.status === 401 && path !== '/session') window.dispatchEvent(new Event('signplex:login'))
-    throw new Error(result.error || `请求失败（HTTP ${response.status}）`)
+    throw new APIError(response.status, result.error || `请求失败（HTTP ${response.status}）`)
   }
   return result as T
 }
 export const sitePath = (site: Site) => '/sites/' + encodeURIComponent(site.site_id)
+export const effectiveProxyID = (site: Site, account: Account) => account.proxy_id || site.proxy_id
 export const accountPath = (site: Site, account: Account) =>
   sitePath(site) + '/accounts/' + encodeURIComponent(account.account_id)
 export const completed = (state?: string) =>
@@ -217,6 +247,10 @@ const labels: Record<string, string> = {
   auth_invalid: '凭据无效',
   proxy_unavailable: '通过代理连接站点失败',
   proxy_auth: '代理认证失败',
+  timeout: '连接超时',
+  tls_error: 'TLS 握手或证书校验失败',
+  geo_unavailable: '定位服务暂不可用',
+  invalid_url: '请求地址无效',
   remote_user_id_required: '请在账号设置中填写站点用户 ID',
   remote_user_id_invalid: '请核对站点用户 ID 是否与账号凭据匹配',
   scope_denied: '权限不足',
@@ -244,6 +278,13 @@ const labels: Record<string, string> = {
 export const label = (value?: string) => (value ? (labels[value] ?? value) : '—')
 export const message = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
 export const number = (value: number) => value.toLocaleString('zh-CN')
+export function formatUSD(amount: string) {
+  const negative = amount.startsWith('-')
+  const [whole, fraction = ''] = (negative ? amount.slice(1) : amount).split('.')
+  const decimals = fraction.replace(/0+$/, '').padEnd(2, '0')
+  return (negative ? '-$' : '$') + BigInt(whole).toLocaleString('en-US') + '.' + decimals
+}
+
 export function clock(at: number, zone?: string, withDate: boolean | 'full' = false) {
   const options: Intl.DateTimeFormatOptions = {
     timeZone: zone,

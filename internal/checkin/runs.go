@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -39,11 +41,14 @@ type Run struct {
 	NextTry      *int64    `json:"next_try_at"`
 	Attempts     []Attempt `json:"attempts,omitempty"`
 	NewlySigned  bool      `json:"newly_signed,omitempty"`
-	retries      int
-	version      *int
-	duplicate    bool
-	accepted     bool
-	leaseUntil   *int64
+
+	retries        int
+	version        *int
+	duplicate      bool
+	accepted       bool
+	leaseUntil     *int64
+	rewardLocation rewardLocation
+	rewardChecked  bool
 }
 type Attempt struct {
 	Endpoint string `json:"endpoint,omitempty"`
@@ -58,12 +63,19 @@ type Attempt struct {
 const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.first_trigger,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.next_try_at,r.retry_count,r.submit_version,r.duplicate_reply,r.lease_until,
 s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack,
 CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN COALESCE(r.reward_source,'') ELSE '' END,
-s.kind='anyrouter' AND COALESCE(json_extract(CASE WHEN r.submit_version IS NULL THEN k.config ELSE r.verify_config END,'$.status_path'),'')=''
+s.kind='anyrouter' AND COALESCE(json_extract(CASE WHEN r.submit_version IS NULL THEN k.config ELSE r.verify_config END,'$.status_path'),'')='',
+s.base_url,COALESCE(a.proxy_id,s.proxy_id,'')
 FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
 LEFT JOIN anyrouter_checkin_configs k ON k.site_id=s.id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
-	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.RewardSource, &r.ReceiptOnly)
+	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID)
+	if err == nil && r.SiteKind == "new-api" && r.Complete() && r.Reward != nil && r.RewardValue == nil {
+		r.RewardValue, r.RewardSource = new(strconv.FormatInt(*r.Reward, 10)), "quota"
+		if *r.Reward == 0 {
+			r.RewardSource = quotaUSD
+		}
+	}
 	return
 }
 func get(ctx context.Context, q store.Queryer, id int64) (Run, error) {
@@ -147,7 +159,61 @@ func (w Runner) history(ctx context.Context, site, account, day string, id int64
 		}
 		err = rows.Err()
 	}
+	if err == nil {
+		w.priceHistoricalRewards(ctx, out)
+	}
 	return out, err
+}
+
+const quotaUSD = "quota_usd"
+
+type rewardLocation struct {
+	baseURL, proxyID string
+}
+
+// Records without a USD snapshot can only be priced at the current public rate.
+// Keep that distinction in the response and leave the stored receipt intact.
+func (w Runner) priceHistoricalRewards(ctx context.Context, runs []Run) {
+	groups := make(map[rewardLocation][]*Run)
+	for i := range runs {
+		r := &runs[i]
+		if r.RewardSource == "quota" && !r.rewardChecked {
+			groups[r.rewardLocation] = append(groups[r.rewardLocation], r)
+		}
+	}
+	if len(groups) == 0 {
+		return
+	}
+	// Unreachable sites should not hold up the whole history page.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	client := w.Client
+	if client == nil {
+		client = newapi.New(nil, w.UserAgent)
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for location, group := range groups {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
+			route, err := w.ProxyRoute(ctx, location.proxyID)
+			if err != nil {
+				return
+			}
+			defer route.Close()
+			rate := client.Via(route).QuotaRate(ctx, location.baseURL)
+			for _, r := range group {
+				if usd := rate.RewardUSD(r.Reward); usd != nil {
+					r.RewardValue, r.RewardSource = usd, "current_rate_usd"
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 type item struct {
@@ -283,10 +349,11 @@ WHERE a.enabled AND s.enabled AND r.state IN ('pending','checking','submitting',
 }
 
 type Summary struct {
-	Total       int   `json:"total"`
-	Completed   int   `json:"completed"`
-	NewlySigned int   `json:"newly_signed"`
-	NewQuota    int64 `json:"new_quota"`
+	Total        int     `json:"total"`
+	Completed    int     `json:"completed"`
+	NewlySigned  int     `json:"newly_signed"`
+	NewQuota     int64   `json:"new_quota"`
+	NewRewardUSD *string `json:"new_reward_usd"`
 }
 type Batch struct {
 	Summary
@@ -295,16 +362,36 @@ type Batch struct {
 }
 
 func (s *Summary) add(r Run) {
+	if s.Total == 0 {
+		s.NewRewardUSD = new("0")
+	}
 	s.Total++
 	if r.Complete() {
 		s.Completed++
 	}
-	if r.NewlySigned {
-		s.NewlySigned++
-		if r.Reward != nil {
-			s.NewQuota += *r.Reward
-		}
+	if !r.NewlySigned {
+		return
 	}
+	s.NewlySigned++
+	if r.Reward != nil {
+		s.NewQuota += *r.Reward
+	}
+	if r.SiteKind != "new-api" || s.NewRewardUSD == nil {
+		return
+	}
+	if r.RewardSource != quotaUSD || r.RewardValue == nil {
+		s.NewRewardUSD = nil
+		return
+	}
+	amount, ok := new(big.Rat).SetString(*r.RewardValue)
+	if !ok {
+		s.NewRewardUSD = nil
+		return
+	}
+	total, _ := new(big.Rat).SetString(*s.NewRewardUSD)
+	total.Add(total, amount)
+	places, _ := total.FloatPrec()
+	s.NewRewardUSD = new(total.FloatString(places))
 }
 func summarize(runs []Run) Batch {
 	b := Batch{Sites: map[string]Summary{}, Accounts: runs}
@@ -364,8 +451,17 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 	}
 	wg.Wait()
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if !scheduled {
+		w.priceHistoricalRewards(ctx, out)
+	}
 	return summarize(out), err
 }
 func (w Runner) Verify(ctx context.Context, id int64) (Run, error) {
-	return w.process(ctx, id, "verify", &probeCache{}, nil)
+	r, err := w.process(ctx, id, "verify", &probeCache{}, nil)
+	if err != nil {
+		return r, err
+	}
+	runs := []Run{r}
+	w.priceHistoricalRewards(ctx, runs)
+	return runs[0], nil
 }

@@ -292,7 +292,7 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
           ) : route === '/runs' ? (
             <History sites={data.sites} {...{ revision, ui }} />
           ) : route === '/settings' ? (
-            <GlobalSettings revision={revision} ui={ui} />
+            <GlobalSettings revision={revision} sites={data.sites} asOf={data.as_of} refresh={refresh} ui={ui} />
           ) : (
             <section className="panel">
               <Empty title={siteId ? '站点不存在' : '页面不存在'}>

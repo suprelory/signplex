@@ -93,7 +93,7 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 				t.Error("credential leaked to public endpoint")
 			}
 			probes.Add(1)
-			flags(w, true, false)
+			w.Write([]byte(`{"success":true,"data":{"checkin_enabled":true,"turnstile_check":false,"quota_per_unit":2.5}}`))
 		case "/prefix/api/user/checkin":
 			wantID := ""
 			if auth == "Bearer work" {
@@ -130,7 +130,7 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 	}
 	b := f.account(t, "personal", "expired")
 	first, err := f.Execute(t.Context(), f.site.ID, "", false)
-	if err != nil || first.Completed != 1 || first.Total != 2 || first.NewQuota != 12 || posts.Load() != 1 || probes.Load() != 1 {
+	if err != nil || first.Completed != 1 || first.Total != 2 || first.NewQuota != 12 || first.NewRewardUSD == nil || *first.NewRewardUSD != "4.8" || posts.Load() != 1 || probes.Load() != 1 {
 		t.Fatalf("first batch %+v %v", first, err)
 	}
 	for _, r := range first.Accounts {
@@ -138,8 +138,8 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 			t.Fatalf("bad rejection %+v", r)
 		}
 	}
-	second := runOne(t, f.Runner, a)
-	if second.NewlySigned || second.State != "signed" {
+	second, err := f.Execute(t.Context(), "", a.ID, false)
+	if err != nil || second.NewlySigned != 0 || second.Accounts[0].State != "signed" || second.NewRewardUSD == nil || *second.NewRewardUSD != "0" || probes.Load() != 1 {
 		t.Fatalf("recount %+v", second)
 	}
 	if err = f.Rotate(t.Context(), b.ID, "replacement"); err != nil {
@@ -400,6 +400,10 @@ func TestIndependentConnectionsClaimOneDailyRun(t *testing.T) {
 func TestRestartReconcilesOriginalMonthAndCredentialVersion(t *testing.T) {
 	var gotMonth atomic.Value
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/prefix/api/status" && r.Header.Get("Authorization") == "" && r.Header.Get("New-Api-User") == "" {
+			w.Write([]byte(`{"success":true,"data":{"quota_per_unit":500000}}`))
+			return
+		}
 		if r.Method != "GET" || r.URL.Path != "/prefix/api/user/checkin" {
 			t.Error("recovery issued an unexpected request")
 			http.Error(w, "unexpected", 400)
@@ -437,7 +441,7 @@ func TestRestartReconcilesOriginalMonthAndCredentialVersion(t *testing.T) {
 		t.Fatalf("recovery %+v %v", b, err)
 	}
 	r, err := w.Verify(t.Context(), j.ID)
-	if err != nil || r.State != "confirmed" || gotMonth.Load() != "2026-11" {
+	if err != nil || r.State != "confirmed" || r.RewardValue == nil || *r.RewardValue != "0.000018" || gotMonth.Load() != "2026-11" {
 		t.Fatalf("verify %+v %v", r, err)
 	}
 	h, err := w.History(t.Context(), "", "", "", j.ID)

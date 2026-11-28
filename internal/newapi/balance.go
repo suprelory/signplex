@@ -24,48 +24,92 @@ func (c *Client) Balance(ctx context.Context, base string, credentials Credentia
 	return *profile.Quota, nil
 }
 
-type quotaRate struct {
-	routeKey  string
-	perUSD    *big.Rat
-	decimals  int
-	expiresAt time.Time
+type QuotaRate struct {
+	perUSD   *big.Rat
+	decimals int
 }
 
-func (c *Client) quotaRate(ctx context.Context, base string) (quotaRate, error) {
-	if cached, ok := c.quotaRates.Load(base); ok {
-		if rate := cached.(quotaRate); rate.routeKey == c.routeKey && time.Now().Before(rate.expiresAt) {
-			return rate, nil
-		}
+func parseQuotaRate(raw json.RawMessage) QuotaRate {
+	var n json.Number
+	if json.Unmarshal(raw, &n) != nil {
+		return QuotaRate{}
 	}
-	var status struct {
-		QuotaPerUnit json.Number `json:"quota_per_unit"`
-	}
-	code, failure := c.request(ctx, http.MethodGet, base+"/api/status", Credentials{}, &status)
-	if failure != nil {
-		return quotaRate{}, failure
-	}
-	scale, err := status.QuotaPerUnit.Float64()
+	scale, err := n.Float64()
 	if err != nil || scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
-		return quotaRate{}, &Failure{Code: "quota_rate_unavailable", HTTP: code}
+		return QuotaRate{}
 	}
 	// Divide by the published decimal. Keep conversion bounded for unusually long JSON numbers.
-	decimal := status.QuotaPerUnit.String()
+	decimal := n.String()
 	if len(decimal) > 1024 {
 		decimal = strconv.FormatFloat(scale, 'g', -1, 64)
 	}
 	perUSD, ok := new(big.Rat).SetString(decimal)
 	if !ok || perUSD.Sign() <= 0 {
-		return quotaRate{}, &Failure{Code: "quota_rate_unavailable", HTTP: code}
+		return QuotaRate{}
 	}
 	// Keep at least one quota visible even on sites with sub-microdollar units.
-	rate := quotaRate{
-		routeKey:  c.routeKey,
-		perUSD:    perUSD,
-		decimals:  max(6, int(math.Ceil(math.Log10(scale)))),
-		expiresAt: time.Now().Add(time.Minute),
+	return QuotaRate{perUSD: perUSD, decimals: max(6, int(math.Ceil(math.Log10(scale))))}
+}
+
+func (rate QuotaRate) usd(quota *big.Int) (string, bool) {
+	if rate.perUSD == nil {
+		return "", false
 	}
-	c.quotaRates.Store(base, rate)
-	return rate, nil
+	usd := new(big.Rat).SetInt(quota)
+	return usd.Quo(usd, rate.perUSD).FloatString(rate.decimals), true
+}
+
+func (rate QuotaRate) RewardUSD(quota *int64) *string {
+	if quota == nil {
+		return nil
+	}
+	if *quota == 0 {
+		return new("0")
+	}
+	if usd, ok := rate.usd(big.NewInt(*quota)); ok {
+		return &usd
+	}
+	return nil
+}
+
+type cachedQuotaRate struct {
+	QuotaRate
+	expiresAt time.Time
+}
+
+func (c *Client) QuotaRate(ctx context.Context, base string) QuotaRate {
+	key := c.routeKey + "\x00" + base
+	lookup := c.rateLoads.DoChan(key, func() (any, error) {
+		if cached, ok := c.quotaRates.Load(key); ok {
+			if rate := cached.(cachedQuotaRate); time.Now().Before(rate.expiresAt) {
+				return rate.QuotaRate, nil
+			}
+		}
+		// Several accounts share the public rate, even if one request is canceled.
+		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.http.Timeout)
+		defer cancel()
+		var status struct {
+			QuotaPerUnit json.RawMessage `json:"quota_per_unit"`
+		}
+		_, failure := c.request(shared, http.MethodGet, base+"/api/status", Credentials{}, &status)
+		if failure != nil {
+			return QuotaRate{}, failure
+		}
+		rate := parseQuotaRate(status.QuotaPerUnit)
+		if rate.perUSD != nil {
+			c.quotaRates.Store(key, cachedQuotaRate{rate, time.Now().Add(time.Minute)})
+		}
+		return rate, nil
+	})
+	select {
+	case <-ctx.Done():
+		return QuotaRate{}
+	case res := <-lookup:
+		if res.Err != nil {
+			return QuotaRate{}
+		}
+		return res.Val.(QuotaRate)
+	}
 }
 
 func (c *Client) BalanceUSD(ctx context.Context, base string, quota int64) (string, bool) {
@@ -73,21 +117,5 @@ func (c *Client) BalanceUSD(ctx context.Context, base string, quota int64) (stri
 }
 
 func (c *Client) ConvertQuota(ctx context.Context, base string, quota *big.Int) (string, bool) {
-	lookup := c.rateLoads.DoChan(c.routeKey+"\x00"+base, func() (any, error) {
-		// Several accounts share the public rate, even if one request is canceled.
-		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.http.Timeout)
-		defer cancel()
-		return c.quotaRate(shared, base)
-	})
-	select {
-	case <-ctx.Done():
-		return "", false
-	case res := <-lookup:
-		if res.Err != nil {
-			return "", false
-		}
-		rate := res.Val.(quotaRate)
-		usd := new(big.Rat).SetInt(quota)
-		return usd.Quo(usd, rate.perUSD).FloatString(rate.decimals), true
-	}
+	return c.QuotaRate(ctx, base).usd(quota)
 }

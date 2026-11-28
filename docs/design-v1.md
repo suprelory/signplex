@@ -2,11 +2,11 @@
 
 ## 1. 交付范围与使用方式
 
-SignPlex 是个人或小团队自托管的签到工具。初版适配具备下文 HTTP 接口的 new-api 实例，使用站点签发的控制台访问令牌执行每日签到，支持带权限范围的个人访问令牌（PAT）和旧版 access_token。一次安装可以管理多个站点，每个站点可以绑定多个账号。
+SignPlex 是个人或小团队自托管的签到工具。初版适配具备下文 HTTP 接口的 New API 实例，使用站点签发的控制台访问令牌执行每日签到，支持带权限范围的个人访问令牌（PAT）和旧版 access_token。一次安装可以管理多个站点，每个站点可以绑定多个账号。
 
 操作时先建站点，填写服务地址、站点时区和默认计划。随后在该站点下添加账号，每个账号单独填写 PAT、设置启停状态，也可以覆盖默认计划。操作员可以运行到期任务、立即执行一个账号、执行某个站点的全部启用账号，以及查看每个账号的当日结果和历史尝试。
 
-例如，“主站”下有“工作”和“个人”两个账号。一次站点运行可以返回“工作已领取 1200 quota，个人令牌过期”。更新“个人”的 PAT 后可单独重跑该账号。“工作”的凭据、领取记录和下次执行时间保持独立。站点结果由账号结果汇总，允许部分完成。
+例如，“主站”下有“工作”和“个人”两个账号。一次站点运行可以返回“工作已领取 $0.24，个人令牌过期”。更新“个人”的 PAT 后可单独重跑该账号。“工作”的凭据、领取记录和下次执行时间保持独立。站点结果由账号结果汇总，允许部分完成。
 
 Web 管理面板是首版的操作入口，与调度器一起常驻于同一 Go 进程。无人值守签到通过 HTTP 完成。实例要求浏览器登录或交互验证时，任务记录原因并结束本次自动执行。
 
@@ -14,7 +14,7 @@ Web 管理面板是首版的操作入口，与调度器一起常驻于同一 Go 
 
 | 领域 | 初版选择 | 用法 |
 | --- | --- | --- |
-| Go 与 HTTP | Go 1.26.x，`net/http`、`context`、`encoding/json` | 复用连接池，按请求注入当前账号的 PAT，用有类型的结构体解析 new-api 响应 |
+| Go 与 HTTP | Go 1.26.x，`net/http`、`context`、`encoding/json` | 复用连接池，按请求注入当前账号的 PAT，用有类型的结构体解析 New API 响应 |
 | 数据 | `database/sql`、`modernc.org/sqlite` | 单实例 SQLite，WAL、外键、短事务、带版本号的 SQL 迁移 |
 | 调度 | `github.com/robfig/cron/v3` | 解析五字段 cron，按 IANA 时区计算到期时间，执行状态保存在数据库 |
 | 管理面板 | chi v5、React 19、TypeScript、Vite、pnpm | chi 提供管理 API。前端在构建阶段产出静态文件，经 `go:embed` 随 Go 程序发布 |
@@ -30,7 +30,7 @@ flowchart LR
     Service --> DB[("SQLite")]
     Service --> Runner["账号任务执行器"]
     Runner --> DB
-    Runner --> Adapter["new-api HTTP 客户端"]
+    Runner --> Adapter["New API HTTP 客户端"]
     Adapter --> Remote["配置的站点"]
 ```
 
@@ -144,9 +144,9 @@ CREATE INDEX attempts_by_run ON attempts(run_id, id);
 
 站点停用会暂停其全部账号。账号停用只影响该账号。日常移除使用停用，以便继续查询历史。轮换令牌或更改站点用户 ID 时递增凭据版本。提交前重新检查站点和账号仍启用、版本仍一致。正在途中的请求以核对后的远端结果结算。
 
-## 4. new-api HTTP 契约
+## 4. New API HTTP 契约
 
-本节接口以 new-api 提交 `50a9767024d11560558c1958ba6491e2c138eabd` 为准，官方源码见 <https://github.com/QuantumNous/new-api>。
+本节接口以 New API 提交 `50a9767024d11560558c1958ba6491e2c138eabd` 为准，官方源码见 <https://github.com/QuantumNous/new-api>。
 
 账号凭据使用控制台 PAT，通过 `Authorization: Bearer <PAT>` 传递。查询签到记录需要 `wallet:read`，提交签到需要 `wallet:write`，查看账号余额另需 `profile:read`。创建或测试账号只执行只读请求，写权限以实际提交时的站点鉴权结果为准。[认证实现][auth] · [路由权限][scopes]
 
@@ -185,7 +185,7 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | `pending`、`checking` | 等待执行或正在读取。只读步骤的临时故障可延后重试 |
 | `submitting`、`verifying` | 已持久化提交意图或正在核对结果。进入核对后只读目标月份的记录 |
 | `signed` | 收到本次提交成功回执，远端日期与目标日一致，保存回执 quota |
-| `already_signed` | 提交前已查到目标日记录，或站点明确回复重复签到并经记录核实。若记录含奖励可展示其原始额度 |
+| `already_signed` | 提交前已查到目标日记录，或站点明确回复重复签到并经记录核实。若记录含奖励，按站点比例展示当日美元金额 |
 | `confirmed` | 提交结果一度不确定，后来读到目标日记录。该日已完成，无法判断由哪次操作领取 |
 | `needs_action` | 凭据失效、权限不足、功能关闭、交互验证或账号停用。修复后可在同一天手动恢复。恢复先执行只读检查 |
 | `failed` | 提交前出现确定的协议错误或读操作重试耗尽。修复后允许同日重新检查 |
@@ -233,6 +233,7 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 获取工作区总览 | `GET /api/v1/overview`，含站点、站内账号、当天状态、七日统计及代理列表 `proxies` |
 | 读取、保存全局设置 | `GET/PUT /api/v1/settings`，字段为 `user_agent`，返回当前生效值 |
 | 管理代理配置 | `GET/POST /api/v1/proxies`、`PUT/DELETE /api/v1/proxies/{proxyID}`。创建时提交 `name` 和一个完整的 `url`。编辑时提交名称，省略 `url` 保留原地址及凭据，可附上 `revision` 防止覆盖并发修改。版本冲突、重名或删除仍在使用的代理返回 409 |
+| 测试代理、刷新出口位置 | `POST /api/v1/proxies/test` 支持草稿地址或已保存节点，可指定 HTTP/HTTPS 测试目标。`POST /api/v1/proxies/{proxyID}/location/refresh` 按修订版本更新位置快照 |
 | 创建、列出、编辑、停启站点 | `POST /api/v1/sites`、`GET /api/v1/sites`、`PATCH /api/v1/sites/{siteID}` |
 | 获取站点图标 | `GET /api/v1/sites/{siteID}/icon`，返回缓存的图像，暂无图标时返回 204。后端使用全局 User-Agent 匿名读取站点图标 |
 | 创建、列出、编辑站内账号 | `POST/GET /api/v1/sites/{siteID}/accounts`、`PATCH /api/v1/sites/{siteID}/accounts/{accountID}`。可选字段 `remote_user_id` 接受正整数或十进制数字字符串，响应以字符串返回已设置的 ID。PATCH 省略该字段保留原值，传 `null` 可清空 |
@@ -243,13 +244,15 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 
 所有嵌套账号操作都按 `site_id + account_id` 查找，归属不符返回 404。首次创建站点或账号返回 201。手动触发同步返回 200、逐账号任务 ID、当前状态及本次新增奖励。已存在的当日任务复用原 ID。配置冲突返回 409，参数无效返回 400。业务错误写入对应账号的任务。历史列表按 `offset` 分页，每页最多 30 条，返回 `has_more`。
 
+New API 保留原始 `reward_quota`。已确认记录的 `reward_value` 为十进制字符串，`reward_source` 为 `quota_usd` 时表示确认时的美元金额，`current_rate_usd` 表示按当前比例换算的金额，`quota` 表示缺少可靠比例时的原始额度。批量结果的 `new_reward_usd` 汇总本次新签的 New API 美元奖励，任一笔新领奖励无法换算时返回 `null`。
+
 站点列表显示启用账号数及当日完成数。分母采用站点下当前启用的账号数，分子也限定在这些账号内。站点详情按账号列出计划、上次结果、下一次执行时间与操作入口。任务详情展示按时间排序的尝试。管理 API 可返回站点用户 ID 与凭据版本。访问令牌仅在录入和轮换时写入。
 
 ## 7. 凭据、部署与运维
 
 站点与账号创建、编辑接口均接受 `proxy_id`。PATCH 省略该字段保留当前选择，传空字符串或 null 可清除引用。站点未选代理时沿用默认网络，账号未选代理时继承站点。查询、提交及紧接着的只读核对固定使用同一节点。独立发起的操作读取最新配置，连接失败按代理错误处理。能力探测和余额换算缓存按代理 ID 和修订版本区分。站点图标使用站点配置，外域图标通过选定节点连接已校验的公网 IP。
 
-完整代理 URL 使用主密钥加密，并与代理配置 ID 绑定。API 仅返回 `proxy_id`、`name`、`revision`、脱敏的 `address` 和 `authenticated`。SQLite 外键约束维护站点和账号对代理的引用。
+完整代理 URL 使用主密钥加密，并与代理配置 ID 绑定。API 返回 `proxy_id`、`name`、`revision`、脱敏的 `address`、`authenticated` 及可空的出口位置 `location`。SQLite 外键约束维护站点和账号对代理的引用。代理配置页面按账号实际生效的节点展示引用来源。[代理配置设计](proxy-management-design.md)
 
 从数据库版本 7 升级时，同一事务内将每个旧节点转为一条配置并重新加密。每个池按节点写入顺序取第一条，沿用池 ID、名称和显式引用。其余节点的名称从 `原名 (2)` 起顺延并跳过重名。原先继承的账号继续继承，原先使用默认网络的站点继续使用默认网络。
 

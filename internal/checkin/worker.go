@@ -451,7 +451,13 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		if j.verify && j.version != nil && !j.duplicate {
 			state = "confirmed"
 		}
-		return w.finish(ctx, j, result{state: state, http: status.HTTP, record: status.Match})
+		// Immediate reconciliation shares the original probe. A standalone verification
+		// only needs the public rate once it has found a nonzero reward.
+		rate := cache.flags.QuotaRate
+		if (!cache.loaded || cache.routeKey != route.Key) && status.Match.Reward != nil && *status.Match.Reward != 0 {
+			rate = client.QuotaRate(ctx, j.site.BaseURL)
+		}
+		return w.finishQuota(ctx, j, state, status.HTTP, status.Match, rate)
 	}
 	if j.verify {
 		return w.finish(ctx, j, w.readFailure(j, &newapi.Failure{Code: "no_record", HTTP: status.HTTP}))
@@ -479,9 +485,9 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		o.clearSubmit = true
 		return w.finish(ctx, j, o)
 	}
-	o := result{state: "signed", http: code, record: &record}
+	o := result{state: "verifying", http: code}
 	if f != nil {
-		o = result{state: "verifying", reason: f.Code, http: code}
+		o.reason = f.Code
 		if f.NeedsAction() {
 			o.state = "needs_action"
 			o.clearSubmit = true
@@ -491,13 +497,22 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 			o.next = &at
 		}
 	} else if record.Day != j.Day {
-		o.state, o.reason = "verifying", "date_mismatch"
+		o.reason, o.record = "date_mismatch", &record
+	} else {
+		return w.finishQuota(ctx, j, "signed", code, &record, flags.QuotaRate)
 	}
 	r, err := w.finish(ctx, j, o)
 	if err != nil || o.state != "verifying" || r.State != "verifying" {
 		return r, err
 	}
 	return w.process(ctx, id, "auto", cache, route)
+}
+
+func (w Runner) finishQuota(ctx context.Context, j claim, state string, httpCode int, record *newapi.Record, rate newapi.QuotaRate) (Run, error) {
+	r, err := w.finish(ctx, j, result{state: state, http: httpCode, record: record,
+		rewardValue: rate.RewardUSD(record.Reward), rewardSource: quotaUSD})
+	r.rewardChecked = true
+	return r, err
 }
 
 type AccountTest struct {

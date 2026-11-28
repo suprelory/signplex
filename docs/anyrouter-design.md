@@ -78,7 +78,7 @@ SignPlex SQLite v10 新增站点类型 `anyrouter`，每个账号唯一必填的
 - **账号余额。** 从 `/api/user/self` 读取 `data.quota` 作为剩余额度。`used_quota` 是累计用量。换算优先采用匿名 `/api/status` 提供的有效 `data.quota_per_unit`，否则使用参考实现的 AnyRouter 兼容值 **500,000 quota/USD**，在余额提示中标明比例来源。用整数或有理数计算并返回现有 `balance_usd` 字符串。例如 750,000 quota 按兼容比例显示为 $1.50。余额字段缺失只影响余额展示，身份已核实的账号仍可签到。[参考余额常量](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/internal/sitesync/balance.go#L19) · [参考余额计算](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/internal/sitesync/balance.go#L193)
 - **直接奖励。** 优先读取配置的提交奖励字段，其次使用已核实目标日期的状态奖励字段。保留数值精度、短文本及显式的 `0`。既无直接奖励也无可信估算时显示「—」。已经签到时查到的历史奖励可展示为当日奖励，本次新领保持为空。独立来源与单位的奖励按账号展示。
 - **余额估算。** 参考项目会在缺少直接奖励时利用前后余额补算。初版建议仅在同一次操作明确新签、两次新鲜快照属于同一已核实账号且使用同一比例、累计用量完整且未回退时启用。计算 `(签到后 quota − 签到前 quota + 签到后 used_quota − 签到前 used_quota) / quota_per_unit`。正值标为「估算 · USD」，充值等并发入账仍可能影响估值。零差值、负差值、缺少快照、重启补查或重复签到时保留空值。先落库签到结果，再补写缺失奖励，奖励查询失败不改变结果。[参考奖励补算](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/internal/sitesync/checkin_balance.go#L105)
-- **统一展示。** 账号总览沿用状态、美元余额、上下次运行时间及行内签到。站点详情显示会话状态。执行记录和批量结果读取 `reward_value`，估算值有来源标记，new-api 的 quota 汇总维持其原单位。图标经站点代理匿名读取公开 Logo，再沿用首页图标和 favicon 回退。
+- **统一展示。** 账号总览沿用状态、美元余额、上下次运行时间及行内签到。站点详情显示会话状态。执行记录和批量结果读取 `reward_value`，美元估算值标注「估算」，New API 的新领奖励按站点比例换算为美元后汇总。图标经站点代理匿名读取公开 Logo，再沿用首页图标和 favicon 回退。
 
 ## 6. 代码与 SQLite v10
 
@@ -89,7 +89,7 @@ SignPlex SQLite v10 新增站点类型 `anyrouter`，每个账号唯一必填的
 | 站点与会话 | 新增 `anyrouter_checkin_configs` 存可选规则及修订号；新增 `anyrouter_sessions` 存已核实用户 ID、会话修订号、租约、凭据状态及最近 Cookie 更新时间。账号现有 `token_box` 保存该类型专用的加密 Cookie 状态，作为唯一有效凭据副本。`remote_user_id` 保留操作者提供的 ID，与服务核实的 ID 分开 |
 | 运行与 Web | 复用 `runs.verify_config`、`submit_version`、`submit_ack`、`duplicate_reply`、`reward_value`。在 `runs` 增加可空奖励来源，在 `attempts` 增加可空端点标识，用来区别资料、主路由、兼容路由及状态查询。站点与账号编辑器、连接测试反馈、执行记录及批量结果均按类型展示 |
 
-**迁移注意点。** v9 已有 new-api 和 Sub2API 两种真实数据。扩充 `sites.kind` 的 CHECK 约束时需逐行复制旧值。建议在同一事务内执行以下步骤，再建立新表和可空字段，最后推进 `user_version`。
+**迁移注意点。** v9 已有 New API 和 Sub2API 两种真实数据。扩充 `sites.kind` 的 CHECK 约束时需逐行复制旧值。建议在同一事务内执行以下步骤，再建立新表和可空字段，最后推进 `user_version`。
 
 ```sql
 ALTER TABLE sites ADD COLUMN kind_v10 TEXT NOT NULL DEFAULT 'new-api'
@@ -106,6 +106,6 @@ ALTER TABLE sites RENAME COLUMN kind_v10 TO kind;
 1. **迁移与录入。** 覆盖新库、v9 双类型数据升级和失败回滚。模拟单 Cookie、多项 Cookie、值中含等号、无效输入、过期和手工换证；验证 API、日志、历史和页面均不会回显新旧 Cookie。
 2. **会话与隔离。** 一个站点建两个账号，分别走继承代理和自定义代理。覆盖同源轮换、窄路径、Secure、删除后重启；并发执行余额、测试和签到，同时手工换证，断言账号身份、Cookie 和版本均不串用。
 3. **签到闭环。** 用模拟站点记录请求顺序、方法、请求体和次数。覆盖单次成功、已有签到、可确定的主路由缺失、双路由缺失、错误 ID、失效 Cookie、429、验证页、字段冲突、远端入账后断连、主路由与兼容路由各自的崩溃窗口、跨日和编辑规则。没有可核对状态时应保留未知，已配置状态时只能通过 GET 恢复。
-4. **展示与回归。** 验证账号余额、直接奖励为零、文本奖励、缺失奖励、并发消费估算、已签不重计、图标匿名获取，以及签到计划和随机时间。运行现有 new-api/Sub2API 回归、Go 竞态测试、前端构建和浏览器端双账号流程。
+4. **展示与回归。** 验证账号余额、直接奖励为零、文本奖励、缺失奖励、并发消费估算、已签不重计、图标匿名获取，以及签到计划和随机时间。运行现有 New API/Sub2API 回归、Go 竞态测试、前端构建和浏览器端双账号流程。
 
 以上功能已接入管理 API、Web 面板与调度器。自动化测试使用模拟站点，覆盖 SQLite v9 混合数据升级、手工换证与会话轮换并发、提交中断恢复及跨日核对。Chrome 端到端验证覆盖同站两个账号的独立代理、签到、余额与奖励展示。真实部署可先用「测试连接」核实 Cookie 和用户 ID，再用一次手动签到核对该站点的回执与奖励字段。

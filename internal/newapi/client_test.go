@@ -50,10 +50,11 @@ func TestBalanceUSDRateValidationAndExpiry(t *testing.T) {
 	if usd, ok := client.BalanceUSD(t.Context(), srv.URL, -1); !ok || usd != "-0.00000008" {
 		t.Fatalf("one negative quota converted to %q", usd)
 	}
-	previous, _ := client.quotaRates.Load(srv.URL)
-	expired := previous.(quotaRate)
+	key := "\x00" + srv.URL
+	previous, _ := client.quotaRates.Load(key)
+	expired := previous.(cachedQuotaRate)
 	expired.expiresAt = time.Time{}
-	client.quotaRates.Store(srv.URL, expired)
+	client.quotaRates.Store(key, expired)
 	rate.Store("2.5")
 	if usd, ok := client.BalanceUSD(t.Context(), srv.URL, 10); !ok || usd != "4.000000" {
 		t.Fatalf("updated rate converted ten quota to %q", usd)

@@ -22,7 +22,7 @@ type Client struct {
 }
 
 type rateCache struct {
-	quotaRates sync.Map // base URL (including deployment path) -> quotaRate
+	quotaRates sync.Map // route revision and base URL (including deployment path) -> cachedQuotaRate
 	rateLoads  singleflight.Group
 }
 
@@ -66,7 +66,7 @@ func (e envelope) messageKey() string {
 	return e.Message
 }
 
-// Old new-api releases return localized authentication errors without a code.
+// Old New API releases return localized authentication errors without a code.
 func legacyAuthFailure(key string) string {
 	switch key {
 	case "auth.user_id_not_provided", "Unauthorized, New-Api-User header not provided",
@@ -166,14 +166,16 @@ func (c *Client) request(ctx context.Context, method, url string, credentials Cr
 }
 
 type Flags struct {
-	Enabled   bool `json:"checkin_enabled"`
-	Turnstile bool `json:"turnstile_check"`
+	Enabled   bool      `json:"checkin_enabled"`
+	Turnstile bool      `json:"turnstile_check"`
+	QuotaRate QuotaRate `json:"-"`
 }
 
 func (c *Client) Capabilities(ctx context.Context, base string) (Flags, *Failure) {
 	var d struct {
-		Enabled   *bool `json:"checkin_enabled"`
-		Turnstile *bool `json:"turnstile_check"`
+		Enabled      *bool           `json:"checkin_enabled"`
+		Turnstile    *bool           `json:"turnstile_check"`
+		QuotaPerUnit json.RawMessage `json:"quota_per_unit"`
 	}
 	status, f := c.request(ctx, "GET", base+"/api/status", Credentials{}, &d)
 	if f != nil {
@@ -182,7 +184,7 @@ func (c *Client) Capabilities(ctx context.Context, base string) (Flags, *Failure
 	if d.Enabled == nil || d.Turnstile == nil {
 		return Flags{}, &Failure{Code: "invalid_response", HTTP: status}
 	}
-	return Flags{*d.Enabled, *d.Turnstile}, nil
+	return Flags{Enabled: *d.Enabled, Turnstile: *d.Turnstile, QuotaRate: parseQuotaRate(d.QuotaPerUnit)}, nil
 }
 
 type Record struct {

@@ -37,6 +37,9 @@ func TestForwardAndConnectProxies(t *testing.T) {
 		if r.Header.Get("Proxy-Authorization") != "" {
 			t.Error("proxy credentials reached origin")
 		}
+		if r.UserAgent() != "Diagnostic-Test" {
+			t.Error("diagnostic User-Agent missing from origin request")
+		}
 		fmt.Fprint(w, "origin")
 	}))
 	defer origin.Close()
@@ -100,9 +103,9 @@ func TestForwardAndConnectProxies(t *testing.T) {
 			get := func(tr *http.Transport, url, want string) {
 				t.Helper()
 				h := http.Client{Transport: tr, Timeout: 3 * time.Second}
-				resp, err := h.Get(url)
-				if err != nil {
-					t.Fatal(err)
+				resp, failure := ProbeGET(t.Context(), &h, url, "Diagnostic-Test")
+				if failure != nil {
+					t.Fatal(failure)
 				}
 				defer resp.Body.Close()
 				got, err := io.ReadAll(resp.Body)
@@ -144,9 +147,9 @@ func TestSOCKSDNSAndAuthentication(t *testing.T) {
 			}
 			defer route.Close()
 			client := http.Client{Transport: route.Transport, Timeout: 4 * time.Second}
-			resp, err := client.Get("http://" + host + "/api/status")
-			if err != nil {
-				t.Fatal(err)
+			resp, failure := ProbeGET(t.Context(), &client, "http://"+host+"/api/status", "Diagnostic-Test")
+			if failure != nil {
+				t.Fatal(failure)
 			}
 			resp.Body.Close()
 			if err := <-finished; err != nil || resp.StatusCode != 204 {
@@ -213,7 +216,7 @@ func serveSOCKSRequest(ln net.Listener, host string) error {
 	}
 	conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 80})
 	req, err := http.ReadRequest(r)
-	if err != nil || req.Host != host || req.URL.Path != "/api/status" {
+	if err != nil || req.Host != host || req.URL.Path != "/api/status" || req.UserAgent() != "Diagnostic-Test" {
 		return fmt.Errorf("incorrect HTTP request inside SOCKS tunnel")
 	}
 	_, err = io.WriteString(conn, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")

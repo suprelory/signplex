@@ -46,6 +46,8 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 			r.Get("/overview", s.overview)
 			r.Get("/proxies", s.proxies)
 			r.Post("/proxies", s.saveProxy)
+			r.Post("/proxies/test", s.testProxy)
+			r.Post("/proxies/{proxy}/location/refresh", s.proxyLocationHandler())
 			r.Put("/proxies/{proxy}", s.saveProxy)
 			r.Delete("/proxies/{proxy}", s.deleteProxy)
 			r.Get("/settings", s.settings)
@@ -180,6 +182,30 @@ func (s server) deleteProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s server) testProxy(w http.ResponseWriter, r *http.Request) {
+	var input service.ProxyTestInput
+	if !decode(w, r, &input) {
+		return
+	}
+	v, err := s.runner.TestProxy(r.Context(), input)
+	s.result(w, r, http.StatusOK, v, err)
+}
+
+func (s server) proxyLocationHandler() http.HandlerFunc {
+	locator := service.NewProxyLocator(s.runner.Config)
+	return func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Revision int  `json:"revision"`
+			Force    bool `json:"force"`
+		}
+		if !decode(w, r, &b) {
+			return
+		}
+		v, err := locator.Refresh(r.Context(), chi.URLParam(r, "proxy"), b.Revision, b.Force)
+		s.result(w, r, http.StatusOK, v, err)
+	}
 }
 
 type settings struct {

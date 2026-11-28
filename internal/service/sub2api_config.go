@@ -81,7 +81,7 @@ func (i AccountTokens) access(kind string) (string, error) {
 	}
 	if kind != sub2api.Kind {
 		if i.AuthToken != "" || i.Refresh != "" || i.ExpiresAt != nil {
-			return "", InvalidInput("此站点使用 new-api 访问令牌")
+			return "", InvalidInput("此站点使用 New API 访问令牌")
 		}
 		return i.Token, tokenOK(i.Token)
 	}

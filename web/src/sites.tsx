@@ -11,7 +11,7 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react'
-import { accountPath, api, clock, eligible, label, planLabel, sitePath } from './api'
+import { accountPath, api, clock, eligible, label, planLabel, siteKindLabels, sitePath } from './api'
 import type { Account, AccountTest, Batch, SiteView } from './api'
 import { SiteTable } from './dashboard'
 import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag, useProxy } from './ui'
@@ -208,7 +208,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         <div><span>代理配置</span><strong>{proxy?.name ?? '默认网络'}</strong></div>
         <div>
           <span>站点类型</span>
-          <strong>{{ 'new-api': 'new-api', sub2api: 'Sub2API', anyrouter: 'AnyRouter', agentrouter: 'AgentRouter' }[site.kind]}</strong>
+          <strong>{siteKindLabels[site.kind]}</strong>
         </div>
         <div>
           <span>站点时区</span>
