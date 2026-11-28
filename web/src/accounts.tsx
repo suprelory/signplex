@@ -73,7 +73,12 @@ function BalanceValue({ row, reading }: { row: AccountRow; reading?: BalanceRead
   if (credential_version !== row.account.credential_version) {
     return <span className="muted">凭据已更新</span>
   }
-  if (balance_usd != null) return <span className="numeric">{formatUSD(balance_usd)}</span>
+  if (balance_usd != null) {
+    const source = reading.value.rate_source
+    return <><span className="numeric">{formatUSD(balance_usd)}</span>
+      {source && <small>{source === 'site' ? '站点公布比例' : '默认比例 · 500,000 quota/USD'}</small>}
+    </>
+  }
   return (
     <span className="muted">
       {reason === 'scope_denied' ? '缺少 profile:read 权限' : reason ? label(reason) : '暂不可用'}

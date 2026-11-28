@@ -4,7 +4,7 @@ import { KeyRound, LoaderCircle } from 'lucide-react'
 import { accountPath, api, dailyTime, message, planLabel, sitePath } from './api'
 import type { Account, Site, SiteView } from './api'
 import { Modal, Problem, ProxiesContext } from './ui'
-import { CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
+import { anyRouterConfig, CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
 
 type Saved = (text: string, newSite?: string) => void
 
@@ -178,6 +178,7 @@ export function SiteEditor({
     void form.submit(e, async () => {
       const data = {
         kind,
+        ...(kind === 'anyrouter' && (rulesChanged || !site?.anyrouter) ? { anyrouter: anyRouterConfig(fields) } : {}),
         ...(kind === 'sub2api' && (rulesChanged || !site?.sub2api) ? { sub2api: checkinConfig(fields) } : {}),
         name: fields.get('name'),
         timezone: fields.get('zone'),
@@ -211,6 +212,7 @@ export function SiteEditor({
             <select value={kind} disabled={locked} onChange={e => setKind(e.target.value as Site['kind'])}>
               <option value="new-api">new-api</option>
               <option value="sub2api">Sub2API</option>
+              <option value="anyrouter">AnyRouter</option>
             </select>
           </label>
           <label className="field">
@@ -237,6 +239,7 @@ export function SiteEditor({
             </label>
           )}
           {kind === 'sub2api' && <CheckinFields config={site?.sub2api} changed={() => setRulesChanged(true)} />}
+          {kind === 'anyrouter' && <CheckinFields anyrouter config={site?.anyrouter} changed={() => setRulesChanged(true)} />}
           <label className="field">
             站点时区
             <input name="zone" required list="zones" defaultValue={site?.timezone ?? 'Asia/Shanghai'} />
@@ -313,6 +316,7 @@ export function AccountEditor({
   const form = useSave(close)
   const [cron, setCron] = useState(account?.cron_override ?? '')
   const panel = site.kind === 'sub2api'
+  const cookie = site.kind === 'anyrouter'
   function submit(e: FormEvent<HTMLFormElement>) {
     const fields = new FormData(e.currentTarget)
     void form.submit(e, async () => {
@@ -320,7 +324,7 @@ export function AccountEditor({
         auth_token: fields.get('auth_token'),
         refresh_token: fields.get('refresh_token') || undefined,
         token_expires_at: fields.get('token_expires_at') || undefined,
-      } : { token: fields.get('token') }
+      } : cookie ? { cookie: fields.get('cookie') } : { token: fields.get('token') }
       if (rotate && account) {
         await api(accountPath(site, account) + '/credential', 'PUT', credentials)
         saved('账号凭据已更新')
@@ -359,7 +363,12 @@ export function AccountEditor({
               />
             </label>
           )}
-          {(!account || rotate) && (panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
+          {(!account || rotate) && (cookie ? (
+            <label className="field">账号 Cookie
+              <input name="cookie" type="password" required maxLength={16384} autoComplete="new-password" spellCheck={false} placeholder="session=…" />
+              <small>粘贴本人账号的 Cookie 请求头值。多项之间用分号分隔。</small>
+            </label>
+          ) : panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
           {!rotate && <ProxySelect value={account?.proxy_id} site={site} />}
           {!rotate && !panel && (
             <label className="field">
@@ -372,12 +381,12 @@ export function AccountEditor({
                 defaultValue={account?.remote_user_id}
                 title="请输入正整数"
               />
-              <small>旧版站点提示缺少 New-Api-User 时，填写此账号在该站点的数字用户 ID。</small>
+              <small>{cookie ? '首次连接会自动核实。站点要求用户 ID 时，填写本人账号的数字 ID。' : '旧版站点提示缺少 New-Api-User 时，填写此账号在该站点的数字用户 ID。'}</small>
             </label>
           )}
           {rotate ? (
             <p className="hint">
-              请使用同一远端账号的访问令牌。保存后凭据版本将从 v{account?.credential_version} 更新为 v
+              请使用同一远端账号的{cookie ? ' Cookie' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
               {(account?.credential_version ?? 0) + 1}。
             </p>
           ) : (

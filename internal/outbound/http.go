@@ -17,7 +17,7 @@ type Failure struct {
 func (f *Failure) Error() string { return f.Code }
 func (f *Failure) Temporary() bool {
 	switch f.Code {
-	case "network", "proxy_unavailable", "remote_unavailable", "rate_limit", "settings_unavailable", "session_busy":
+	case "network", "proxy_unavailable", "remote_unavailable", "rate_limit", "settings_unavailable", "session_busy", "session_unavailable":
 		return true
 	}
 	return false
@@ -25,7 +25,7 @@ func (f *Failure) Temporary() bool {
 func (f *Failure) NeedsAction() bool {
 	switch f.Code {
 	case "auth_invalid", "remote_user_id_required", "remote_user_id_invalid", "scope_denied", "proxy_auth", "feature_disabled", "interaction_required",
-		"refresh_invalid", "session_binding", "identity_changed", "credential_changed", "status_mapping", "endpoint_missing", "session_revoked":
+		"refresh_invalid", "session_binding", "identity_changed", "credential_changed", "status_mapping", "endpoint_missing", "session_revoked", "session_invalid", "cookie_missing":
 		return true
 	}
 	return false

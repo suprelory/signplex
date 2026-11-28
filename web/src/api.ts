@@ -1,4 +1,7 @@
 export interface Account {
+  verified_user_id?: string
+  cookie_updated_at?: number
+  cookie_status?: string
   has_refresh_token?: boolean
   needs_credentials?: boolean
   token_expires_at?: number
@@ -16,14 +19,16 @@ export interface Account {
   last_run_at: number | null
 }
 export interface AccountBalance {
+  rate_source?: 'site' | 'anyrouter_default'
   credential_version: number
   quota: string | null
   balance_usd: string | null
   reason?: string
 }
 export interface Site {
-  kind: 'new-api' | 'sub2api'
+  kind: 'new-api' | 'sub2api' | 'anyrouter'
   sub2api?: Sub2APIConfig
+  anyrouter?: AnyRouterConfig
   site_id: string
   proxy_id: string
   name: string
@@ -48,6 +53,9 @@ export interface Sub2APIConfig {
   empty_json?: boolean
 }
 export interface AccountTest {
+  session_valid?: boolean
+  has_status_query?: boolean
+  verified_user_id?: string
   status: string
   http_status?: number
   field?: string
@@ -58,6 +66,8 @@ export interface SiteView extends Site {
   accounts: Account[]
   today: Record<string, string>
 }
+export type AnyRouterConfig = Partial<Pick<Sub2APIConfig,
+  'reward_field' | 'status_path' | 'status_rule' | 'status_success' | 'date_field' | 'status_reward_field'>>
 export interface DayActivity {
   total: number
   completed: number
@@ -76,6 +86,7 @@ export interface ProxyConfig {
   authenticated: boolean
 }
 export interface Attempt {
+  endpoint?: string
   step: string
   credential_version: number
   started_at: number
@@ -84,6 +95,8 @@ export interface Attempt {
   result_code?: string
 }
 export interface Run {
+  reward_source?: 'receipt' | 'status' | 'balance_estimate_usd'
+  receipt_only?: boolean
   site_kind: Site['kind']
   reward_value: string | null
   run_id: number
@@ -164,7 +177,15 @@ const labels: Record<string, string> = {
   session_revoked: '会话已撤销或远端账号已停用',
   identity_changed: '会话属于其他账号，请更换凭据',
   credential_unreadable: '凭据无法解密',
-  session_busy: '会话刷新进行中',
+  session_busy: '账号会话正在使用',
+  session_valid: '会话有效',
+  unverified: '待验证',
+  receipt_only: '该站点仅提供签到回执',
+  checkin_unavailable: '签到接口不可用',
+  session_unavailable: '暂时无法保存或读取账号会话',
+  session_invalid: '站点返回的 Cookie 超过容量限制',
+  cookie_missing: '此接口缺少有效的账号 Cookie',
+  accepted: '已收到成功回执',
   refreshed: '刷新成功',
   config_changed: '签到配置已修改，等待重新查询',
   signed: '签到成功',
@@ -183,7 +204,7 @@ const labels: Record<string, string> = {
   proxy_unavailable: '通过代理连接站点失败',
   proxy_auth: '代理认证失败',
   remote_user_id_required: '请在账号设置中填写站点用户 ID',
-  remote_user_id_invalid: '请核对站点用户 ID 是否与访问令牌匹配',
+  remote_user_id_invalid: '请核对站点用户 ID 是否与账号凭据匹配',
   scope_denied: '权限不足',
   quota_rate_unavailable: '美元换算比例不可用',
   feature_disabled: '站点未开启签到',

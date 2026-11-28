@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"signplex/internal/anyrouter"
 	"signplex/internal/newapi"
 	"signplex/internal/outbound"
 	"signplex/internal/secret"
@@ -39,6 +40,7 @@ type claim struct {
 	restore string
 	verify  bool
 	started time.Time
+	cookie  *service.CookieSession
 }
 
 func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err error) {
@@ -72,16 +74,20 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		}
 		past := now.In(loc).Format(time.DateOnly) != j.Day
 		j.verify = mode == "verify" || j.State == "submitting" || j.State == "verifying" || j.State == "unknown" || j.State == "expired" || j.version != nil
-		if j.site.Kind == sub2api.Kind && j.version != nil {
+		if (j.site.Kind == sub2api.Kind || j.site.Kind == anyrouter.Kind) && j.version != nil {
 			var snapshot []byte
 			if x = tx.QueryRowContext(ctx, "SELECT verify_config FROM runs WHERE id=?", id).Scan(&snapshot); x != nil {
 				return x
 			}
-			var cfg sub2api.Config
-			if x = json.Unmarshal(snapshot, &cfg); x != nil {
+			var config any = &j.site.Sub2API
+			if j.site.Kind == anyrouter.Kind {
+				config = &j.site.AnyRouter
+			}
+			// Decode into a fresh object so fields omitted by the snapshot stay absent.
+			j.site.Sub2API, j.site.AnyRouter = nil, nil
+			if x = json.Unmarshal(snapshot, config); x != nil {
 				return x
 			}
-			j.site.Sub2API = &cfg
 		}
 		if _, x = tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,result_code='interrupted' WHERE run_id=? AND finished_at IS NULL", now.Unix(), id); x != nil {
 			return x
@@ -135,7 +141,11 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		}
 		j.State = state
 		j.started = now
-		res, x = tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at) VALUES (?,?,?,?)", id, step, j.account.Version, now.Unix())
+		endpoint := ""
+		if j.site.Kind == anyrouter.Kind && !(j.verify && j.site.AnyRouter.StatusPath == "") {
+			endpoint = anyrouter.ProfilePath
+		}
+		res, x = tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at,endpoint) VALUES (?,?,?,?,NULLIF(?,''))", id, step, j.account.Version, now.Unix(), endpoint)
 		if x != nil {
 			return x
 		}
@@ -149,6 +159,7 @@ type result struct {
 	day           string
 	accepted      bool
 	rewardValue   *string
+	rewardSource  string
 	state, reason string
 	http          int
 	record        *newapi.Record
@@ -186,8 +197,9 @@ func (w Runner) finish(ctx context.Context, j claim, o result) (Run, error) {
 		}
 		x := requireChange(tx.ExecContext(ctx, `UPDATE runs SET state=?,reason=NULLIF(?,''),remote_day=COALESCE(?,remote_day),reward_quota=CASE WHEN ? THEN ? ELSE reward_quota END,next_try_at=?,retry_count=?,updated_at=?,lease_id=NULL,lease_until=NULL,
 submit_version=CASE WHEN ? THEN NULL ELSE submit_version END,duplicate_reply=CASE WHEN ?='duplicate' THEN 1 ELSE duplicate_reply END,
-submit_ack=MAX(submit_ack,?),reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>?`,
-			o.state, o.reason, day, o.record != nil, reward, o.next, o.tries, now, o.clearSubmit, o.reason, o.accepted, o.rewardValue, j.ID, j.lease, now))
+submit_ack=MAX(submit_ack,?),reward_source=CASE WHEN reward_value IS NULL AND ? IS NOT NULL THEN NULLIF(?,'') ELSE reward_source END,
+reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>?`,
+			o.state, o.reason, day, o.record != nil, reward, o.next, o.tries, now, o.clearSubmit, o.reason, o.accepted, o.rewardValue, o.rewardSource, o.rewardValue, j.ID, j.lease, now))
 		if x != nil {
 			return x
 		}
@@ -240,6 +252,10 @@ func (w Runner) readFailure(j claim, f *newapi.Failure) result {
 
 // The commit of this transaction is the boundary after which recovery only reads the remote record.
 func (w Runner) beginSubmit(ctx context.Context, j *claim, statusHTTP int) (blocked result, err error) {
+	return w.beginSubmitAt(ctx, j, statusHTTP, "")
+}
+
+func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, endpoint string) (blocked result, err error) {
 	err = w.Write(ctx, func(tx *sql.Tx) error {
 		now := w.Now()
 		a, x := service.AccountByID(ctx, tx, j.AccountID)
@@ -271,30 +287,54 @@ func (w Runner) beginSubmit(ctx context.Context, j *claim, statusHTTP int) (bloc
 			return nil
 		}
 		var verifyConfig *string
-		if s.Kind == sub2api.Kind {
+		if s.Kind == sub2api.Kind || s.Kind == anyrouter.Kind {
 			if a.NeedsCredentials {
-				blocked = result{state: "needs_action", reason: a.RefreshResult}
+				reason := a.RefreshResult
+				if s.Kind == anyrouter.Kind {
+					reason = a.CookieStatus
+				}
+				blocked = result{state: "needs_action", reason: reason}
 				return nil
 			}
 			if s.ConfigRevision != j.site.ConfigRevision {
 				blocked = result{state: "pending", reason: "config_changed"}
 				return nil
 			}
-			raw, err := json.Marshal(j.site.Sub2API)
+			var cfg any = j.site.Sub2API
+			if s.Kind == anyrouter.Kind {
+				cfg = j.site.AnyRouter
+				if err := j.cookie.Fence(ctx, tx); err != nil {
+					var failure *outbound.Failure
+					if !errors.As(err, &failure) {
+						return err
+					}
+					blocked = result{state: "needs_action", reason: failure.Code}
+					return nil
+				}
+			}
+			raw, err := json.Marshal(cfg)
 			if err != nil {
 				return err
 			}
 			value := string(raw)
 			verifyConfig = &value
 		}
-		x = requireChange(tx.ExecContext(ctx, "UPDATE runs SET state='submitting',submit_version=?,verify_config=?,retry_count=0,lease_until=?,updated_at=? WHERE id=? AND state='checking' AND lease_id=? AND lease_until>?", a.Version, verifyConfig, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, j.lease, now.Unix()))
+		previousState, code := "checking", "ready"
+		var previousVersion *int
+		var previousEndpoint *string
+		if endpoint == anyrouter.FallbackPath {
+			path := anyrouter.PrimaryPath
+			previousState, code, previousVersion, previousEndpoint = "submitting", "endpoint_missing", &a.Version, &path
+		}
+		x = requireChange(tx.ExecContext(ctx, `UPDATE runs SET state='submitting',submit_version=?,verify_config=?,retry_count=0,lease_until=?,updated_at=?
+ WHERE id=? AND state=? AND submit_version IS ? AND lease_id=? AND lease_until>?`, a.Version, verifyConfig, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, previousState, previousVersion, j.lease, now.Unix()))
 		if x != nil {
 			return x
 		}
-		if x = requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=?,result_code='ready' WHERE id=? AND finished_at IS NULL", now.Unix(), statusHTTP, j.attempt)); x != nil {
+		if x = requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=?,result_code=? WHERE id=? AND finished_at IS NULL AND (? IS NULL OR endpoint=?)", now.Unix(), statusHTTP, code, j.attempt, previousEndpoint, previousEndpoint)); x != nil {
 			return x
 		}
-		res, x := tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at) VALUES (?,'submit',?,?)", j.ID, a.Version, now.Unix())
+		res, x := tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at,endpoint) VALUES (?,'submit',?,?,NULLIF(?,''))", j.ID, a.Version, now.Unix(), endpoint)
 		if x != nil {
 			return x
 		}
@@ -310,6 +350,13 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	if err != nil || j.lease == "" {
 		return j.Run, err
 	}
+	if j.verify && j.ReceiptOnly {
+		state := j.restore
+		if state == "" {
+			state = "unknown"
+		}
+		return w.finish(ctx, j, result{state: state, reason: "receipt_only"})
+	}
 	if route == nil {
 		selected, err := w.ProxyRoute(ctx, j.account.EffectiveProxyID(j.site))
 		if err != nil {
@@ -320,6 +367,9 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	}
 	if j.site.Kind == sub2api.Kind {
 		return w.processSub2API(ctx, j, *route)
+	}
+	if j.site.Kind == anyrouter.Kind {
+		return w.processAnyRouter(ctx, j, *route)
 	}
 	credentials, err := w.Credential(j.account)
 	if err != nil {
@@ -400,12 +450,15 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 }
 
 type AccountTest struct {
-	HTTP      int             `json:"http_status,omitempty"`
-	Field     string          `json:"field,omitempty"`
-	Value     json.RawMessage `json:"value,omitempty"`
-	Day       string          `json:"day,omitempty"`
-	AccountID string          `json:"account_id"`
-	Status    string          `json:"status"`
+	SessionValid   bool            `json:"session_valid,omitempty"`
+	VerifiedUserID int64           `json:"verified_user_id,string,omitempty"`
+	HasStatusQuery *bool           `json:"has_status_query,omitempty"`
+	HTTP           int             `json:"http_status,omitempty"`
+	Field          string          `json:"field,omitempty"`
+	Value          json.RawMessage `json:"value,omitempty"`
+	Day            string          `json:"day,omitempty"`
+	AccountID      string          `json:"account_id"`
+	Status         string          `json:"status"`
 }
 
 func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error) {
@@ -424,6 +477,9 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 		return r, nil
 	}
 	defer route.Close()
+	if s.Kind == anyrouter.Kind {
+		return w.testAnyRouter(ctx, s, a, route)
+	}
 	if s.Kind == sub2api.Kind {
 		loc, err := time.LoadLocation(s.Timezone)
 		if err != nil {

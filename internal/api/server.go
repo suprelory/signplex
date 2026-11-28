@@ -16,6 +16,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"signplex/internal/anyrouter"
 	"signplex/internal/checkin"
 	"signplex/internal/service"
 	"signplex/internal/sub2api"
@@ -211,41 +212,43 @@ func (s server) sites(w http.ResponseWriter, r *http.Request) {
 
 func (s server) createSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Kind               string          `json:"kind"`
-		Sub2API            *sub2api.Config `json:"sub2api"`
-		Name               string          `json:"name"`
-		URL                string          `json:"base_url"`
-		Zone               string          `json:"timezone"`
-		Cron               string          `json:"default_cron"`
-		RandomDelayMinutes int             `json:"random_delay_minutes"`
-		ProxyID            string          `json:"proxy_id"`
-		AllowHTTP          bool            `json:"allow_http"`
+		Kind               string            `json:"kind"`
+		AnyRouter          *anyrouter.Config `json:"anyrouter"`
+		Sub2API            *sub2api.Config   `json:"sub2api"`
+		Name               string            `json:"name"`
+		URL                string            `json:"base_url"`
+		Zone               string            `json:"timezone"`
+		Cron               string            `json:"default_cron"`
+		RandomDelayMinutes int               `json:"random_delay_minutes"`
+		ProxyID            string            `json:"proxy_id"`
+		AllowHTTP          bool              `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	v, e := s.runner.CreateSite(r.Context(), service.Site{Kind: b.Kind, Sub2API: b.Sub2API, Name: b.Name, BaseURL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes, ProxyID: b.ProxyID}, b.AllowHTTP)
+	v, e := s.runner.CreateSite(r.Context(), service.Site{Kind: b.Kind, Sub2API: b.Sub2API, AnyRouter: b.AnyRouter, Name: b.Name, BaseURL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes, ProxyID: b.ProxyID}, b.AllowHTTP)
 	s.result(w, r, 201, v, e)
 }
 
 func (s server) editSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Kind               *string         `json:"kind"`
-		Sub2API            *sub2api.Config `json:"sub2api"`
-		Name               *string         `json:"name"`
-		URL                *string         `json:"base_url"`
-		Zone               *string         `json:"timezone"`
-		Cron               *string         `json:"default_cron"`
-		RandomDelayMinutes *int            `json:"random_delay_minutes"`
-		ProxyID            proxyReference  `json:"proxy_id"`
-		Enabled            *bool           `json:"enabled"`
-		AllowHTTP          bool            `json:"allow_http"`
+		Kind               *string           `json:"kind"`
+		AnyRouter          *anyrouter.Config `json:"anyrouter"`
+		Sub2API            *sub2api.Config   `json:"sub2api"`
+		Name               *string           `json:"name"`
+		URL                *string           `json:"base_url"`
+		Zone               *string           `json:"timezone"`
+		Cron               *string           `json:"default_cron"`
+		RandomDelayMinutes *int              `json:"random_delay_minutes"`
+		ProxyID            proxyReference    `json:"proxy_id"`
+		Enabled            *bool             `json:"enabled"`
+		AllowHTTP          bool              `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	v, e := s.runner.EditSite(r.Context(), siteID(r), service.SiteEdit{
-		Kind: b.Kind, Sub2API: b.Sub2API,
+		Kind: b.Kind, Sub2API: b.Sub2API, AnyRouter: b.AnyRouter,
 		Name: b.Name, URL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes,
 		Enabled: b.Enabled, AllowHTTP: b.AllowHTTP, ProxyID: b.ProxyID.value,
 	})
@@ -277,6 +280,7 @@ func parseRemoteUserID(raw json.RawMessage) (int64, error) {
 }
 
 type credentialsInput struct {
+	Cookie    string          `json:"cookie"`
 	Token     string          `json:"token"`
 	AuthToken string          `json:"auth_token"`
 	Refresh   string          `json:"refresh_token"`
@@ -284,7 +288,7 @@ type credentialsInput struct {
 }
 
 func (b credentialsInput) tokens() (service.AccountTokens, error) {
-	t := service.AccountTokens{Token: b.Token, AuthToken: b.AuthToken, Refresh: b.Refresh}
+	t := service.AccountTokens{Token: b.Token, AuthToken: b.AuthToken, Refresh: b.Refresh, Cookie: b.Cookie}
 	if b.Expires != nil && string(b.Expires) != "null" {
 		var n json.Number
 		if err := json.Unmarshal(b.Expires, &n); err != nil {
@@ -339,10 +343,11 @@ func (s server) accountScope(next http.Handler) http.Handler {
 }
 
 type accountBalance struct {
-	Quota   *int64  `json:"quota,string"`
-	USD     *string `json:"balance_usd"`
-	Reason  string  `json:"reason,omitempty"`
-	Version int     `json:"credential_version"`
+	RateSource string  `json:"rate_source,omitempty"`
+	Quota      *int64  `json:"quota,string"`
+	USD        *string `json:"balance_usd"`
+	Reason     string  `json:"reason,omitempty"`
+	Version    int     `json:"credential_version"`
 }
 
 func (s server) accountBalance(w http.ResponseWriter, r *http.Request) {
@@ -361,6 +366,16 @@ func (s server) accountBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer route.Close()
+	if site.Kind == anyrouter.Kind {
+		quota, usd, source, f := s.runner.AnyRouterBalance(ctx, site, a, route)
+		if f != nil {
+			result.Reason = f.Code
+		} else {
+			result.Quota, result.USD, result.RateSource = quota, &usd, source
+		}
+		jsonResponse(w, http.StatusOK, result)
+		return
+	}
 	if site.Kind == sub2api.Kind {
 		usd, f := s.runner.Panel(site, a, route).Balance(ctx)
 		if f != nil {

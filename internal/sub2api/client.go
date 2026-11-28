@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"signplex/internal/checkinrule"
 	"signplex/internal/outbound"
 )
 
@@ -25,11 +26,6 @@ func New(base string, route outbound.Route, ua func(context.Context) (string, er
 		transport = route.Transport
 	}
 	return &Client{base: base, http: outbound.NewHTTPClient(transport), ua: ua, proxied: route.Key != ""}
-}
-
-type Response struct {
-	Data any
-	HTTP int
 }
 
 func (c *Client) Request(ctx context.Context, method, path, token string, body []byte) (Response, *outbound.Failure) {
@@ -61,14 +57,14 @@ func (c *Client) Request(ctx context.Context, method, path, token string, body [
 		return fail("response_too_large")
 	}
 	if len(bytes.TrimSpace(raw)) > 0 {
-		r.Data, err = decode(raw)
+		r.Data, err = checkinrule.Decode(raw)
 	}
 	switch {
 	case strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge"):
 		return fail("interaction_required")
 	case r.HTTP == 401 || r.HTTP == 403:
 		for _, key := range []string{"reason", "code"} {
-			v, _ := field(r.Data, key)
+			v, _ := checkinrule.Field(r.Data, key)
 			switch v {
 			case "SESSION_BINDING_MISMATCH":
 				return fail("session_binding")
@@ -113,7 +109,7 @@ func (c *Client) Refresh(ctx context.Context, token string) (Tokens, *outbound.F
 	if f != nil {
 		return Tokens{}, f
 	}
-	data, _ := field(r.Data, "data")
+	data, _ := checkinrule.Field(r.Data, "data")
 	b, _ := json.Marshal(data)
 	var t Tokens
 	if r.HTTP != 200 || !success(r) || json.Unmarshal(b, &t) != nil || !strings.EqualFold(t.Type, "Bearer") || !validToken(t.Access) || !validToken(t.Refresh) || t.ExpiresIn <= 0 || t.ExpiresIn > 253402300799-time.Now().Unix() {
@@ -124,51 +120,9 @@ func (c *Client) Refresh(ctx context.Context, token string) (Tokens, *outbound.F
 func validToken(s string) bool {
 	return s != "" && strings.IndexFunc(s, func(r rune) bool { return r <= 32 || r >= 127 }) < 0
 }
-func success(r Response) bool { v, _ := field(r.Data, "code"); return equal(v, json.Number("0")) }
-
-type Status struct {
-	Signed bool
-	Field  string
-	Value  json.RawMessage
-	Day    string
-	Reward *string
-	HTTP   int
-}
-
-func (c Config) Status(r Response, day, startDay, endDay string) (Status, *outbound.Failure) {
-	s := Status{HTTP: r.HTTP, Field: c.StatusRule.Field}
-	fail := func(code string) (Status, *outbound.Failure) { return s, &outbound.Failure{Code: code, HTTP: r.HTTP} }
-	if c.StatusSuccess != nil && c.StatusSuccess.Field != "" && !matches(r.Data, c.StatusSuccess) {
-		s.Field = c.StatusSuccess.Field
-		return fail("status_mapping")
-	}
-	if c.DateField != "" {
-		d, _ := field(r.Data, c.DateField)
-		if d != day {
-			s.Field = c.DateField
-			return fail("date_mismatch")
-		}
-		s.Day = day
-	} else {
-		if startDay != day || endDay != day {
-			return fail("date_mismatch")
-		}
-		s.Day = day
-	}
-	v, _ := field(r.Data, c.StatusRule.Field)
-	yes, _ := scalar(c.StatusRule.Signed)
-	no, _ := scalar(c.StatusRule.Unsigned)
-	switch {
-	case equal(v, yes):
-		s.Signed = true
-		s.Value = c.StatusRule.Signed
-		s.Reward = reward(r.Data, c.StatusRewardField)
-	case equal(v, no):
-		s.Value = c.StatusRule.Unsigned
-	default:
-		return fail("status_mapping")
-	}
-	return s, nil
+func success(r Response) bool {
+	v, _ := checkinrule.Field(r.Data, "code")
+	return checkinrule.Equal(v, json.Number("0"))
 }
 
 type Receipt struct {
@@ -177,11 +131,11 @@ type Receipt struct {
 }
 
 func (c Config) Receipt(r Response, f *outbound.Failure) Receipt {
-	if (f == nil || r.HTTP == 409) && matches(r.Data, c.Duplicate) {
-		return Receipt{Duplicate: true, Reward: reward(r.Data, c.RewardField)}
+	if (f == nil || r.HTTP == 409) && checkinrule.Matches(r.Data, c.Duplicate) {
+		return Receipt{Duplicate: true, Reward: checkinrule.Reward(r.Data, c.RewardField)}
 	}
-	if f == nil && (c.SubmitSuccess == nil || c.SubmitSuccess.Field == "" || matches(r.Data, c.SubmitSuccess)) {
-		return Receipt{Accepted: c.SubmitSuccess != nil && c.SubmitSuccess.Field != "", Reward: reward(r.Data, c.RewardField)}
+	if f == nil && (c.SubmitSuccess == nil || c.SubmitSuccess.Field == "" || checkinrule.Matches(r.Data, c.SubmitSuccess)) {
+		return Receipt{Accepted: c.SubmitSuccess != nil && c.SubmitSuccess.Field != "", Reward: checkinrule.Reward(r.Data, c.RewardField)}
 	}
 	return Receipt{}
 }
@@ -189,7 +143,7 @@ func UserID(r Response) (int64, bool) {
 	if !success(r) {
 		return 0, false
 	}
-	id, _ := field(r.Data, "data.id")
+	id, _ := checkinrule.Field(r.Data, "data.id")
 	n, valid := id.(json.Number)
 	if !valid {
 		return 0, false
@@ -201,6 +155,6 @@ func Balance(r Response) (string, bool) {
 	if !success(r) {
 		return "", false
 	}
-	b, _ := field(r.Data, "data.balance")
-	return decimal(b)
+	b, _ := checkinrule.Field(r.Data, "data.balance")
+	return checkinrule.Decimal(b)
 }

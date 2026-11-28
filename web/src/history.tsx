@@ -14,7 +14,8 @@ import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import type { Controls } from './ui'
 
 function reward(run: Run) {
-  if (run.site_kind === 'sub2api') return run.reward_value ?? '—'
+  if (run.reward_source === 'balance_estimate_usd') return run.reward_value + ' USD（估算）'
+  if (run.site_kind !== 'new-api') return run.reward_value ?? '—'
   return run.reward_quota === null ? '—' : number(run.reward_quota) + ' quota'
 }
 
@@ -282,6 +283,7 @@ export function RunDetail({
                 </div>
               )}
             </dl>
+            {run.receipt_only && <p className="hint">该站点仅提供签到回执。回执未能确认时，请在原站点查看当天记录。</p>}
             <h3 className="attempt-heading">
               <ListTree size={17} />
               请求尝试
@@ -295,11 +297,12 @@ export function RunDetail({
                     <div className="attempt-dot" />
                     <div>
                       <strong>
-                        {{ status: '查询签到状态', submit: '提交签到', verify: '核对远端记录' }[
+                        {a.endpoint === '/api/user/self' ? '核实账号会话' : a.result_code === 'receipt_only' ? '检查核对方式' : { status: '查询签到状态', submit: '提交签到', verify: '核对远端记录' }[
                           a.step
                         ] ?? a.step}
                       </strong>
                       <small>
+                        {a.endpoint && <>{a.step === 'submit' ? 'POST ' : 'GET '}{a.endpoint} · </>}
                         {clock(a.started_at, run.timezone, true)} · 凭据 v{a.credential_version}
                         {a.http_status ? ' · HTTP ' + a.http_status : ''}
                       </small>
@@ -318,7 +321,7 @@ export function RunDetail({
         <button className="secondary" onClick={close}>
           关闭
         </button>
-        {run && !completed(run.state) && (
+        {run && !run.receipt_only && !completed(run.state) && (
           <button className="primary" disabled={busy} onClick={verify}>
             {busy ? <LoaderCircle className="spin" /> : <RotateCw />}只读核对
           </button>
@@ -341,7 +344,7 @@ export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => v
             <span>
               <strong>{r.account_name}</strong>
               <small>{r.reason ? label(r.reason) : r.target_day}</small>
-              {r.site_kind === 'sub2api' && completed(r.state) && <small>签到奖励 · {reward(r)}</small>}
+              {r.site_kind !== 'new-api' && completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · {reward(r)}</small>}
             </span>
             <StateTag value={r.state} />
             <ChevronRight size={15} />

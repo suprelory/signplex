@@ -1,13 +1,13 @@
 # SignPlex
 
-SignPlex 是自托管的 HTTP 签到面板，支持 new-api 和提供签到接口的 Sub2API 二开站点。一个站点可以管理多个账号，每个账号分别保存凭据、签到计划和执行记录。关闭管理页面后，Go 服务仍会按计划运行。[new-api 官方源码](https://github.com/QuantumNous/new-api) · [Sub2API 官方源码](https://github.com/Wei-Shaw/sub2api)
+SignPlex 是自托管的 HTTP 签到面板，支持 new-api、提供签到接口的 Sub2API 二开站点和使用 Cookie 的 AnyRouter 类站点。一个站点可以管理多个账号，每个账号分别保存凭据、签到计划和执行记录。关闭管理页面后，Go 服务仍会按计划运行。[new-api 官方源码](https://github.com/QuantumNous/new-api) · [Sub2API 官方源码](https://github.com/Wei-Shaw/sub2api)
 
 ## 开始使用
 
 解压对应平台的发布包，运行 `signplex`（Windows 为 `signplex.exe`），在浏览器打开 http://127.0.0.1:8080。首次启动会创建数据库和主密钥。[下载发行包](https://github.com/suprelory/SignPlex/releases)
 
 1. 在「签到总览」选择「添加站点」，选择类型并填写地址、站点时区和默认签到时间。日常计划可以直接选择时间，也可以填写五字段 Cron。「随机延迟窗口（分钟）」默认为 0。
-2. 进入站点详情，选择「添加账号」，填写名称和账号凭据。new-api 使用控制台访问令牌，新版 PAT 需要 `wallet:read` 和 `wallet:write`，查看余额另需 `profile:read`。使用旧版 `access_token` 的站点如要求 `New-Api-User`，请同时填写「站点用户 ID」。Sub2API 的站点规则和凭据填写方式见下文。
+2. 进入站点详情，选择「添加账号」，填写名称和账号凭据。new-api 使用控制台访问令牌，新版 PAT 需要 `wallet:read` 和 `wallet:write`，查看余额另需 `profile:read`。使用旧版 `access_token` 的站点如要求 `New-Api-User`，请同时填写「站点用户 ID」。Sub2API 填写 `auth_token`，AnyRouter 填写本人账号的 Cookie。
 3. 使用「测试连接」检查账号，或选择「立即签到」。站点级「站点签到」会运行该站点的全部启用账号，并列出逐账号结果。
 4. 在「账号总览」点击「下次运行时间」下方的计划，可切换为继承站点、每天定时或自定义 Cron。要调整站点默认计划，点击站点名称进入详情，选择「编辑站点」。
 5. 在「执行记录」按站点、账号、业务日期筛选。展开任务可以查看请求尝试、奖励以及异常原因，对未确认的结果进行只读核对。
@@ -42,6 +42,16 @@ new-api 的美元余额按站点公布的比例换算，即 `quota ÷ quota_per_
 
 在账号卡片点「测试连接」可预览 HTTP 状态、匹配字段、结果和业务日期。执行签到时，只有查到明确未签才会提交一次，然后再查状态。提交回执丢失或应用重启后，服务只读核对结果。[Sub2API 接入设计](docs/sub2api-design.md)
 
+### AnyRouter 类站点
+
+添加站点时选择「AnyRouter」。在「添加账号」中粘贴该账号的单行 Cookie，例如 `session=…; preference=…`。选择「测试连接」后，面板会读取账号资料，显示已核实的用户 ID。站点要求提供本人 ID 时，可在账号设置中补填。站点签发的新 Cookie 会按账号加密保存。看到「需更新 Cookie」时，通过「更换凭据」录入同一账号的新会话。
+
+默认通过 `POST /api/user/sign_in` 签到。只有主接口明确缺失或明确拒绝 POST，服务才会尝试 `/api/user/checkin`。回执无法确认时，任务显示「待确认」，再次点击签到或重启服务都不会重复提交。
+
+如果站点提供每日状态 GET，在「编辑站点」开启「启用签到状态查询」，填写路径和点分状态字段，例如 `data.checked`。服务会在提交前查询、提交后核对。查询参数支持 `{date}`，跨日核对可填写返回业务日期的字段。默认从提交回执的 `data.reward` 读取奖励，也可改用站点自己的数字或文本字段。
+
+账号余额优先按站点公布的比例换算，缺少比例时按 500,000 quota/USD，并在账号总览注明来源。本次成功签到没有返回奖励时，若同一次操作取得完整的前后余额与累计用量，执行记录会标注美元估算值。同期充值等入账也可能计入估算。[AnyRouter 接入设计](docs/anyrouter-design.md) · [协议参考源码](https://github.com/suprelory/octopus-plus)
+
 ### 代理配置
 
 在「全局设置 → 代理配置」点击「添加代理」，为一个节点填写名称和地址。支持 `http://`、`https://`、`socks5://` 和 `socks5h://`。例如，带认证的地址可写为 `socks5h://user:password@proxy.example.com:1080`。保存后，页面仅显示去除凭据的地址和认证状态。编辑时地址留空可保留原地址及凭据。
@@ -62,7 +72,7 @@ SOCKS5 由 SignPlex 解析目标站点域名，SOCKS5H 将域名交给代理解�
 | `SIGNPLEX_KEY_FILE` | 主密钥位置 | 数据目录中的 `master.key` |
 | `SIGNPLEX_LOG_LEVEL` | 结构化日志级别 | `WARN` |
 
-远程部署时设置管理令牌并通过 HTTPS 反向代理访问面板，代理保留原始 Host。登录后浏览器使用 HttpOnly 会话 Cookie。站点的访问令牌和刷新令牌均使用 AES-GCM 加密保存在本机 SQLite，管理接口仅返回凭据状态。自托管目标使用 `http://` 时，在站点表单中显式允许明文传输。
+远程部署时设置管理令牌并通过 HTTPS 反向代理访问面板，代理保留原始 Host。登录后浏览器使用 HttpOnly 会话 Cookie。远端站点的访问令牌、刷新令牌和账号 Cookie 均使用 AES-GCM 加密保存在本机 SQLite，管理接口仅返回凭据状态。自托管目标使用 `http://` 时，在站点表单中显式允许明文传输。
 
 从 CLI 版升级时，停止原有系统定时任务，使用原系统账号、数据目录和主密钥启动新版。旧的站点、账号、下次执行时间和历史会自动载入。备份时先停止服务，再保存数据目录和对应密钥。启动说明和版本分别可用 `signplex help` 和 `signplex version` 查看。
 

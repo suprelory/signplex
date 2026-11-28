@@ -5,14 +5,25 @@ import (
 	"database/sql"
 	"encoding/json"
 
+	"signplex/internal/anyrouter"
 	"signplex/internal/sub2api"
 )
 
 func (s *Site) validateKind() error {
+	if s.Kind != anyrouter.Kind && s.AnyRouter != nil {
+		return InvalidInput("此类型站点不使用 AnyRouter 签到配置")
+	}
+	if s.Kind != sub2api.Kind && s.Sub2API != nil {
+		return InvalidInput("此类型站点不使用 Sub2API 签到配置")
+	}
 	switch s.Kind {
 	case "new-api":
-		if s.Sub2API != nil {
-			return InvalidInput("new-api 站点不使用 Sub2API 签到配置")
+	case anyrouter.Kind:
+		if s.AnyRouter == nil {
+			s.AnyRouter = &anyrouter.Config{}
+		}
+		if err := s.AnyRouter.Validate(); err != nil {
+			return InvalidInput(err.Error())
 		}
 	case sub2api.Kind:
 		if s.Sub2API == nil {
@@ -28,27 +39,44 @@ func (s *Site) validateKind() error {
 }
 
 func (s *Site) saveRules(ctx context.Context, tx *sql.Tx) error {
-	if s.Kind != sub2api.Kind {
-		s.ConfigRevision = 0
-		_, err := tx.ExecContext(ctx, "DELETE FROM sub2api_checkin_configs WHERE site_id=?", s.ID)
-		return err
-	}
-	raw, err := json.Marshal(s.Sub2API)
-	if err != nil {
-		return err
-	}
-	return tx.QueryRowContext(ctx, `INSERT INTO sub2api_checkin_configs(site_id,config) VALUES (?,?)
+	s.ConfigRevision = 0
+	for _, entry := range []struct {
+		kind, table string
+		rules       any
+	}{
+		{sub2api.Kind, "sub2api_checkin_configs", s.Sub2API},
+		{anyrouter.Kind, "anyrouter_checkin_configs", s.AnyRouter},
+	} {
+		if entry.kind != s.Kind {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+entry.table+" WHERE site_id=?", s.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		raw, err := json.Marshal(entry.rules)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, `INSERT INTO `+entry.table+`(site_id,config) VALUES (?,?)
  ON CONFLICT(site_id) DO UPDATE SET config=excluded.config,revision=revision+(config<>excluded.config)
  RETURNING revision`, s.ID, string(raw)).Scan(&s.ConfigRevision)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // AccountTokens is a complete manual credential replacement. Only encrypted values are stored.
 type AccountTokens struct {
-	Token, AuthToken, Refresh string
-	ExpiresAt                 *int64
+	Token, AuthToken, Refresh, Cookie string
+	ExpiresAt                         *int64
 }
 
 func (i AccountTokens) access(kind string) (string, error) {
+	if i.Cookie != "" {
+		return "", InvalidInput("此站点使用访问令牌")
+	}
 	if kind != sub2api.Kind {
 		if i.AuthToken != "" || i.Refresh != "" || i.ExpiresAt != nil {
 			return "", InvalidInput("此站点使用 new-api 访问令牌")

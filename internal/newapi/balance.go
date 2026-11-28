@@ -2,6 +2,7 @@ package newapi
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"math/big"
 	"net/http"
@@ -37,23 +38,30 @@ func (c *Client) quotaRate(ctx context.Context, base string) (quotaRate, error) 
 		}
 	}
 	var status struct {
-		QuotaPerUnit float64 `json:"quota_per_unit"`
+		QuotaPerUnit json.Number `json:"quota_per_unit"`
 	}
 	code, failure := c.request(ctx, http.MethodGet, base+"/api/status", Credentials{}, &status)
 	if failure != nil {
 		return quotaRate{}, failure
 	}
-	if status.QuotaPerUnit <= 0 {
+	scale, err := status.QuotaPerUnit.Float64()
+	if err != nil || scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
 		return quotaRate{}, &Failure{Code: "quota_rate_unavailable", HTTP: code}
 	}
-	// new-api publishes a float64 configuration value. Use its decimal form
-	// for division so an int64 balance never passes through floating point.
-	perUSD, _ := new(big.Rat).SetString(strconv.FormatFloat(status.QuotaPerUnit, 'g', -1, 64))
+	// Divide by the published decimal. Keep conversion bounded for unusually long JSON numbers.
+	decimal := status.QuotaPerUnit.String()
+	if len(decimal) > 1024 {
+		decimal = strconv.FormatFloat(scale, 'g', -1, 64)
+	}
+	perUSD, ok := new(big.Rat).SetString(decimal)
+	if !ok || perUSD.Sign() <= 0 {
+		return quotaRate{}, &Failure{Code: "quota_rate_unavailable", HTTP: code}
+	}
 	// Keep at least one quota visible even on sites with sub-microdollar units.
 	rate := quotaRate{
 		routeKey:  c.routeKey,
 		perUSD:    perUSD,
-		decimals:  max(6, int(math.Ceil(math.Log10(status.QuotaPerUnit)))),
+		decimals:  max(6, int(math.Ceil(math.Log10(scale)))),
 		expiresAt: time.Now().Add(time.Minute),
 	}
 	c.quotaRates.Store(base, rate)
@@ -61,6 +69,10 @@ func (c *Client) quotaRate(ctx context.Context, base string) (quotaRate, error) 
 }
 
 func (c *Client) BalanceUSD(ctx context.Context, base string, quota int64) (string, bool) {
+	return c.ConvertQuota(ctx, base, big.NewInt(quota))
+}
+
+func (c *Client) ConvertQuota(ctx context.Context, base string, quota *big.Int) (string, bool) {
 	lookup := c.rateLoads.DoChan(c.routeKey+"\x00"+base, func() (any, error) {
 		// Several accounts share the public rate, even if one request is canceled.
 		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.http.Timeout)
@@ -75,7 +87,7 @@ func (c *Client) BalanceUSD(ctx context.Context, base string, quota int64) (stri
 			return "", false
 		}
 		rate := res.Val.(quotaRate)
-		usd := new(big.Rat).SetInt64(quota)
+		usd := new(big.Rat).SetInt(quota)
 		return usd.Quo(usd, rate.perUSD).FloatString(rate.decimals), true
 	}
 }

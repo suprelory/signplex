@@ -2,6 +2,7 @@ package sub2api
 
 import (
 	"encoding/json"
+	"signplex/internal/checkinrule"
 	"testing"
 )
 
@@ -11,16 +12,16 @@ func TestTypedStatusAndDotFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	const day = "2026-11-28"
-	if got := StatusPath(c.StatusPath, day); got != "/extra/state?on=2026-11-28" {
+	if got := checkinrule.StatusPath(c.StatusPath, day); got != "/extra/state?on=2026-11-28" {
 		t.Fatal(got)
 	}
 	parse := func(raw string) Response {
 		t.Helper()
-		v, err := decode([]byte(raw))
+		v, err := checkinrule.Decode([]byte(raw))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Response{v, 200}
+		return Response{Data: v, HTTP: 200}
 	}
 	for _, tc := range []struct {
 		state  string
@@ -78,15 +79,15 @@ func TestTypedStatusAndDotFields(t *testing.T) {
 
 func TestDeploymentRelativePathsAndConditions(t *testing.T) {
 	for _, bad := range []string{"https://other.example/s", "//other.example/s", "/../s", "/%2e%2E/s", "/%252e%252e/s", "/%5csite/s", "/%2fsite/s", "/a#f", "/a?d={other}", "/a/{date}"} {
-		if validatePath(bad, true) == nil {
+		if checkinrule.ValidatePath(bad, true) == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}
-	if validatePath("/a?d={date}", false) == nil {
+	if checkinrule.ValidatePath("/a?d={date}", false) == nil {
 		t.Fatal("date accepted for POST")
 	}
 	for _, path := range []string{"/status", "/a/b?type=x&date={date}", "/state?today=1"} {
-		if err := validatePath(path, true); err != nil {
+		if err := checkinrule.ValidatePath(path, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -103,11 +104,11 @@ func TestDeploymentRelativePathsAndConditions(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	v, _ := decode([]byte(`{"ok":"1","reward":0}`))
-	if s, f := c.Status(Response{v, 200}, "day", "day", "day"); f != nil || s.Signed {
+	v, _ := checkinrule.Decode([]byte(`{"ok":"1","reward":0}`))
+	if s, f := c.Status(Response{Data: v, HTTP: 200}, "day", "day", "day"); f != nil || s.Signed {
 		t.Fatal(s, f)
 	}
-	if r := c.Receipt(Response{v, 200}, nil); r.Accepted || r.Reward == nil {
+	if r := c.Receipt(Response{Data: v, HTTP: 200}, nil); r.Accepted || r.Reward == nil {
 		t.Fatal(r)
 	}
 }

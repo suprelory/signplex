@@ -91,6 +91,11 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
         <Enabled on={account.enabled} />
       </div>
       <dl className="account-info">
+        {site.kind === 'anyrouter' && <>
+          <div><dt>Cookie 状态</dt><dd>{account.needs_credentials ? '需更新 Cookie · ' : ''}{label(account.cookie_status)}</dd></div>
+          {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd>{account.verified_user_id}</dd></div>}
+          {account.cookie_updated_at && <div><dt>会话更新</dt><dd>{clock(account.cookie_updated_at, site.timezone, 'full')}</dd></div>}
+        </>}
         {site.kind === 'sub2api' && <>
           <div><dt>会话续期</dt><dd>{account.needs_credentials ? '需更换凭据' : account.has_refresh_token ? '自动刷新' : '手动续期'}</dd></div>
           <div><dt>令牌到期</dt><dd>{account.token_expires_at ? clock(account.token_expires_at / 1000, site.timezone, 'full') : '未知'}</dd></div>
@@ -131,11 +136,12 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
           disabled={!!ui.busy}
           onClick={() =>
             ui.act(path + '/test', async () => {
-              const { status, http_status, field, value, day } = await api<AccountTest>(path + '/test', 'POST')
+              const { status, http_status, field, value, day, session_valid, verified_user_id, has_status_query } = await api<AccountTest>(path + '/test', 'POST')
               const matched = field && (value === undefined ? field : field + ' = ' + JSON.stringify(value))
               ui.notify(
-                [account.name, label(status), http_status && 'HTTP ' + http_status, matched, day].filter(Boolean).join(' · '),
-                !['ready', 'already_signed'].includes(status),
+                [account.name, session_valid && status !== 'session_valid' && '会话有效', label(status), verified_user_id && 'ID ' + verified_user_id,
+                  session_valid && has_status_query === false && '签到状态由提交回执确认', http_status && 'HTTP ' + http_status, matched, day].filter(Boolean).join(' · '),
+                !['ready', 'already_signed', 'session_valid'].includes(status),
               )
             })
           }
@@ -196,7 +202,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         <div><span>代理配置</span><strong>{proxy?.name ?? '默认网络'}</strong></div>
         <div>
           <span>站点类型</span>
-          <strong>{site.kind === 'sub2api' ? 'Sub2API' : 'new-api'}</strong>
+          <strong>{{ 'new-api': 'new-api', sub2api: 'Sub2API', anyrouter: 'AnyRouter' }[site.kind]}</strong>
         </div>
         <div>
           <span>站点时区</span>

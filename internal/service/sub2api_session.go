@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"signplex/internal/checkinrule"
 	"signplex/internal/outbound"
 	"signplex/internal/secret"
 	"signplex/internal/sub2api"
@@ -276,7 +277,7 @@ func (p *PanelSession) read(ctx context.Context, path string) (sub2api.Response,
 func (p *PanelSession) Status(ctx context.Context, c sub2api.Config, day string, loc *time.Location) (sub2api.Status, *outbound.Failure) {
 	start := p.config.Now().In(loc).Format(time.DateOnly)
 	p.checked = panelAccess{}
-	r, access, f := p.read(ctx, sub2api.StatusPath(c.StatusPath, day))
+	r, access, f := p.read(ctx, checkinrule.StatusPath(c.StatusPath, day))
 	if f != nil {
 		return sub2api.Status{HTTP: f.HTTP}, f
 	}

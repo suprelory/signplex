@@ -21,43 +21,49 @@ type Runner struct {
 	Logger *slog.Logger
 }
 type Run struct {
-	SiteKind    string    `json:"site_kind"`
-	RewardValue *string   `json:"reward_value"`
-	ID          int64     `json:"run_id"`
-	SiteID      string    `json:"site_id"`
-	AccountID   string    `json:"account_id"`
-	AccountName string    `json:"account_name"`
-	Day         string    `json:"target_day"`
-	Timezone    string    `json:"timezone"`
-	Trigger     string    `json:"first_trigger"`
-	State       string    `json:"state"`
-	Reason      string    `json:"reason,omitempty"`
-	RemoteDay   string    `json:"remote_day,omitempty"`
-	Reward      *int64    `json:"reward_quota"`
-	NextTry     *int64    `json:"next_try_at"`
-	Attempts    []Attempt `json:"attempts,omitempty"`
-	NewlySigned bool      `json:"newly_signed,omitempty"`
-	retries     int
-	version     *int
-	duplicate   bool
-	accepted    bool
-	leaseUntil  *int64
+	SiteKind     string    `json:"site_kind"`
+	RewardValue  *string   `json:"reward_value"`
+	RewardSource string    `json:"reward_source,omitempty"`
+	ReceiptOnly  bool      `json:"receipt_only,omitempty"`
+	ID           int64     `json:"run_id"`
+	SiteID       string    `json:"site_id"`
+	AccountID    string    `json:"account_id"`
+	AccountName  string    `json:"account_name"`
+	Day          string    `json:"target_day"`
+	Timezone     string    `json:"timezone"`
+	Trigger      string    `json:"first_trigger"`
+	State        string    `json:"state"`
+	Reason       string    `json:"reason,omitempty"`
+	RemoteDay    string    `json:"remote_day,omitempty"`
+	Reward       *int64    `json:"reward_quota"`
+	NextTry      *int64    `json:"next_try_at"`
+	Attempts     []Attempt `json:"attempts,omitempty"`
+	NewlySigned  bool      `json:"newly_signed,omitempty"`
+	retries      int
+	version      *int
+	duplicate    bool
+	accepted     bool
+	leaseUntil   *int64
 }
 type Attempt struct {
-	Step    string `json:"step"`
-	Version int    `json:"credential_version"`
-	Start   int64  `json:"started_at"`
-	End     *int64 `json:"finished_at"`
-	HTTP    *int   `json:"http_status"`
-	Code    string `json:"result_code,omitempty"`
+	Endpoint string `json:"endpoint,omitempty"`
+	Step     string `json:"step"`
+	Version  int    `json:"credential_version"`
+	Start    int64  `json:"started_at"`
+	End      *int64 `json:"finished_at"`
+	HTTP     *int   `json:"http_status"`
+	Code     string `json:"result_code,omitempty"`
 }
 
 const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.first_trigger,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.next_try_at,r.retry_count,r.submit_version,r.duplicate_reply,r.lease_until,
-s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack
-FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id`
+s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack,
+CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN COALESCE(r.reward_source,'') ELSE '' END,
+s.kind='anyrouter' AND COALESCE(json_extract(CASE WHEN r.submit_version IS NULL THEN k.config ELSE r.verify_config END,'$.status_path'),'')=''
+FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
+LEFT JOIN anyrouter_checkin_configs k ON k.site_id=s.id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
-	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted)
+	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.RewardSource, &r.ReceiptOnly)
 	return
 }
 func get(ctx context.Context, q store.Queryer, id int64) (Run, error) {
@@ -127,14 +133,14 @@ func (w Runner) history(ctx context.Context, site, account, day string, id int64
 		if len(out) == 0 {
 			return nil, sql.ErrNoRows
 		}
-		rows, err = w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,'') FROM attempts WHERE run_id=? ORDER BY id", id)
+		rows, err = w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,'') FROM attempts WHERE run_id=? ORDER BY id", id)
 		if err != nil {
 			return nil, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var a Attempt
-			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code); err != nil {
+			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code, &a.Endpoint); err != nil {
 				return nil, err
 			}
 			out[0].Attempts = append(out[0].Attempts, a)

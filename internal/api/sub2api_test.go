@@ -33,25 +33,7 @@ func TestSub2APIWebConfigurationAndReadOnlyCredentials(t *testing.T) {
 	defer upstream.Close()
 	runner := testRunner(t)
 	h := New(runner, "")
-	call := func(method, path, body string, want int, out any) {
-		t.Helper()
-		req := httptest.NewRequest(method, "http://localhost/api/v1"+path, strings.NewReader(body))
-		req.RemoteAddr = "127.0.0.1:1234"
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if strings.Contains(rec.Body.String(), "test-secret-") {
-			t.Fatal("management response disclosed credentials or raw response data")
-		}
-		if rec.Code != want {
-			t.Fatalf("%s %s HTTP %d (%s)", method, path, rec.Code, rec.Body.String())
-		}
-		if out != nil {
-			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
+	call := credentialRequest(t, h)
 	body := fmt.Sprintf(`{"name":"fork","base_url":%q,"kind":"sub2api","timezone":"UTC","default_cron":"0 8 * * *","allow_http":true,"sub2api":{"status_path":"/status","submit_path":"/submit","status_rule":{"field":"data.checked","signed_value":true,"unsigned_value":false},"reward_field":"data.bonus"}}`, upstream.URL+"/app")
 	var site service.Site
 	call("POST", "/sites", strings.Replace(body, "data.checked", "/data/checked", 1), 400, nil)
@@ -91,5 +73,28 @@ func TestSub2APIWebConfigurationAndReadOnlyCredentials(t *testing.T) {
 	call("GET", path, "", 200, &list)
 	if len(list) != 1 || list[0].Version != 2 || list[0].HasRefresh || list[0].ExpiresAt != nil {
 		t.Fatal("credential replacement retained old session")
+	}
+}
+
+func credentialRequest(t *testing.T, h http.Handler) func(method, path, body string, want int, out any) {
+	t.Helper()
+	return func(method, path, body string, want int, out any) {
+		t.Helper()
+		req := httptest.NewRequest(method, "http://localhost/api/v1"+path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if strings.Contains(rec.Body.String(), "test-secret-") {
+			t.Fatal("management response disclosed credentials or raw response data")
+		}
+		if rec.Code != want {
+			t.Fatalf("%s %s HTTP %d (%s)", method, path, rec.Code, rec.Body.String())
+		}
+		if out != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
