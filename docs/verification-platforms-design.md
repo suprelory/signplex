@@ -1,63 +1,79 @@
-# SignPlex 的 Turnstile 处理与平台配置设计
+# Turnstile 任务调用与平台配置
 
-本期只为 Cloudflare Turnstile 增加明确的识别和处理提示。管理员可以独立启用 PigeonW、SolverQ 并管理各自的 API Key。平台开关控制该平台的凭据测试和额度查询。签到遇到 Turnstile 时自动记录原因，由用户在原站完成验证与签到，然后回到面板核对结果。[两家平台的接口与计费](verification-platforms-api.md)
+SignPlex 在签到执行器中调用 PigeonW 和 SolverQ 的 Turnstile 服务。管理员分别控制平台启用状态和 API Key。手动、站点批量及定时签到共用同一流程；连接测试、打开列表、读取余额及「只读核对」不会创建验证任务。只接入 Turnstile token，不接入 reCAPTCHA、`cf_clearance` 或 `acw_sc__v2` 求解。[平台 API 参考](verification-platforms-api.md)
 
-## 全局设置
+## 配置与调用顺序
 
-在「全局设置 → 验证平台」中为 PigeonW 和 SolverQ 分别提供启用开关、API Key 输入框及「测试连接并查询额度」按钮。新安装和升级后的默认状态均为两家关闭，管理员可以启用任意一家或同时启用两家。打开页面时读取本地配置和最近一次查询结果。[现有全局设置页面](../web/src/settings.tsx)
+「全局设置 → 验证平台」分别保存两家的启用状态和加密 API Key。新库默认关闭，已有配置升级后保留。仅启用一个平台时只调用该平台；同时启用时，按 **PigeonW → SolverQ** 顺序尝试。每个平台一次创建任务，PigeonW 每秒查询结果，SolverQ 每 3 秒查询结果。每个平台总等待不超过 90 秒，每次 HTTP 请求不超过 15 秒。
 
-| 用户操作 | 预期行为 |
+首个平台返回失败、额度不足、超时或格式错误时可尝试第二家；成功取得结果即停止回退。目标站拒绝已取得的 token 时，本次不再创建新的任务。进程取消、停用平台、更换 API Key、暂停账号或站点时，停止当前验证，不转移到第二家继续执行。
+
+开关同时控制任务调用和手动额度查询。更换密钥会清除旧余额快照；清除密钥同时关闭该平台。额度查询与签到任务结果分开存储，不根据求解次数推算账户余额。平台实际计费及退款以平台规则为准。
+
+| 管理 API | 行为 |
 | --- | --- |
-| 首次启用 | 可以在同一次保存中填入 API Key 并启用。缺少密钥时提示填写，保留原配置 |
-| 只切换开关 | 留空的密钥框表示保留已保存的密钥。关闭后停止发起该平台的新查询，再次启用可沿用原密钥 |
-| 更换或清除密钥 | 更换时清除旧密钥的额度快照。清除密钥时在同一事务内关闭该平台 |
-| 测试某个平台 | 仅对所选且已启用的平台调用一次余额接口。PigeonW 显示剩余额度与可用限额字段，SolverQ 显示积分。成功返回零也表示该密钥可用 |
+| `GET /api/v1/verification-platforms` | 读取启用状态、是否有密钥及最近额度快照 |
+| `PATCH /api/v1/verification-platforms/{provider}` | 保存开关或密钥，并递增配置版本 |
+| `DELETE /api/v1/verification-platforms/{provider}/credential` | 清除密钥和额度快照，同时停用 |
+| `POST /api/v1/verification-platforms/{provider}/balance/refresh` | 仅查询额度，用于检查平台凭据 |
 
-以下管理接口沿用现有管理员会话和同源校验。`{provider}` 接受 `pigeonw` 和 `solverq`。[管理 API](../internal/api/verification_platforms.go)
+`provider` 为 `pigeonw` 或 `solverq`。没有独立的任意求解管理接口，平台任务只能由签到执行器按当前账号任务创建。
 
-| 管理接口 | 行为 |
+## 各站点类型的签到流程
+
+| 站点类型 | 获取验证参数与提交行为 |
 | --- | --- |
-| `GET /api/v1/verification-platforms` | 返回两条记录，包含 `provider`、`enabled`、`has_api_key`、额度快照、读取时间和查询结果 |
-| `PATCH /api/v1/verification-platforms/{provider}` | 原子保存可选的 `enabled` 与 `api_key`。前端密钥框留空时省略 `api_key`。尝试启用且没有可用密钥时返回 HTTP 400 |
-| `DELETE /api/v1/verification-platforms/{provider}/credential` | 原子清除密钥、快照和启用状态，重复清除也可成功 |
-| `POST /api/v1/verification-platforms/{provider}/balance/refresh` | 服务端再次检查启用状态。已关闭时返回 HTTP 409，已启用时读取该平台的余额 |
+| New API | 先读 `/api/status` 和当日签到状态。已签直接结束；未签且 `data.turnstile_check=true` 时，取 `data.turnstile_site_key` 创建任务，然后在签到 POST 的查询参数 `turnstile` 中提交 token |
+| New API 未公布开关 | 如果签到接口明确返回 Turnstile 中间件拒绝，记录拒绝后取得 Site Key，再携带 token 提交一次 |
+| AnyRouter | 保留资料校验、可选状态查询及原有 Cookie/Bearer 路径。遇到明确 Turnstile 拒绝时，从 `/api/status` 读取 Site Key，携带 `turnstile` 查询参数重试该步骤一次 |
+| AgentRouter | 保留每日登录即签到协议。只有登录被明确的 Turnstile 校验拒绝，且没有签发 Cookie 时，才携带 `turnstile` 查询参数再登录一次。收到有效回执后继续原有记录与余额流程 |
+| Sub2API 二开 | 在站点的「签到接口 → Turnstile 验证」中配置 Site Key、页面路径和 token 字段。查询明确未签后创建任务，按配置将 token 放入签到 POST 的 JSON 或查询参数 |
 
-单个平台的保存、清除和测试接口都返回该平台的配置。成功读数位于 `snapshot.balance`，以十进制字符串表示，`observed_at` 为读数时间。PigeonW 返回的数值限额位于 `snapshot.limits`。最近一次测试的时间、结果和上游 HTTP 状态分别为 `tested_at`、`last_result`、`last_http`。时间均为 Unix 秒。平台返回错误时，面板接口仍返回保存后的测试记录。若查询期间配置已变更或已有更新的查询，接口返回 HTTP 409。
+New API 系列默认将保存的站点地址加 `/` 作为组件所在页面，保留部署子路径。Site Key 通过账号当前生效代理读取，查询不携带账号凭据。缺少 Site Key 时记录明确原因，不创建无效平台任务。New API、AnyRouter 的资料或状态 GET 遭遇同样明确的应用层拒绝时，可求解并重试这个 GET；「只读核对」保持不调用平台。
 
-Go 服务端按平台选择固定的 HTTPS 主机和余额接口。PigeonW 使用 Bearer 请求头，SolverQ 将密钥放入 JSON 请求体。查询只向对应平台发送其自身的凭据。沿用现有出站超时、全局 User-Agent 和禁止重定向的策略。复用现有主密钥为平台凭据加密，将平台标识绑定到密文。管理页只回显密钥的配置状态，额度查询日志只记录平台、结果分类及 HTTP 状态。[出站 HTTP 客户端](../internal/outbound/http.go) · [凭据加密](../internal/secret/secret.go)
+Sub2API 自身不定义签到契约，因此不猜测二开站点如何读取 token。配置示例：
 
-SQLite 以 `provider` 为主键，每个平台保存 `enabled`、加密的 `api_key_box`、配置版本 `revision` 及额度快照。更改开关或密钥时递增版本。HTTP 查询在事务外执行，写回时检查平台仍启用且版本一致，防止停用或换密钥前发出的请求覆盖新设置。解析时先检查 HTTP 状态和 `errorId`，再读取数值 `balance`。成功查到零额度也更新快照。遇到鉴权失败、限流、网络错误或响应缺字段时，记录原因并保留同一令牌最近成功的读数和时间。
+```json
+{
+  "turnstile": {
+    "site_key": "0x4AAAAAAA...",
+    "page_path": "/checkin",
+    "token_location": "json",
+    "token_field": "turnstile_token",
+    "action": "checkin",
+    "cdata": ""
+  }
+}
+```
 
-解析失败响应时保留 HTTP 状态，读取文档已知的业务码后映射为本地提示。例如 PigeonW 的 HTTP 403 可以提示「账号已禁用」或「账号已过期」，HTTP 503 可以提示「平台繁忙」或「平台维护中」。SolverQ 独立映射其公共错误表中的拼写。PigeonW 可能预占额度，SolverQ 存在退费窗口，均以余额接口的实际读数更新快照。[错误码与计费规则](verification-platforms-api.md)
+`turnstile` 位于站点 `sub2api` 配置对象内。默认 token 位置为 `json`，字段名为 `turnstile_token`；也可选择 `query`。页面路径可留空，默认为站点首页；action、cData 可选，必须与站点组件一致。配置开启后，每个尚未签到的账号在 POST 前单独创建任务。求解后再次查询签到状态，并使用当前会话，避免等待期间 auth_token 过期或已被后台刷新。未配置时检测到 Turnstile 会提示补充站点参数。状态 GET 必须能依靠账号凭据完成，当前不为 Sub2API 的自定义状态接口猜测验证字段。
 
-## 签到遇到 Turnstile 时
+## 提交边界、重试与恢复
 
-1. **先查签到状态。** New API 已有能力字段 `data.turnstile_check`。先按站点时区查询目标账号当日状态，已签即结束。当明确未签且该开关为真时，在提交前进入 `needs_action / interaction_required`。[New API 执行流程](../internal/checkin/worker.go)
-2. **记录验证类型。** 能力开关、站点明确返回的 Turnstile 错误和含 Turnstile 组件的页面会在请求尝试中记录 `challenge = 'turnstile'`。New API、Sub2API、AnyRouter 和 AgentRouter 共用对组件和错误信息的判断。通用 Cloudflare 页面、普通 CAPTCHA 提示和单独的 HTTP 403 沿用适配器原有分类。手动签到、站点批量签到、定时任务和「测试连接」使用相同的类型判断。[Turnstile 特征](../internal/outbound/turnstile.go)
-3. **处理当前账号。** 在执行详情显示「需要交互验证（Turnstile）」和「打开原站」，链接取自已保存的站点地址。支持状态查询的任务同时提供「只读核对」。「测试连接」可通过现有 `challenge` 字段显示同一提示。当前账号需要交互时，批次中的其他账号继续执行。两个平台的开关都关闭时，Turnstile 提示和已有核对入口仍可用。[执行详情](../web/src/history.tsx) · [已有的验证类型标签](../web/src/api.ts)
+1. 已签到或只读核对不会创建平台任务。正常签到只在确定需要验证时调用。
+2. 每个账号独立求解，token 只存在于内存，限定到一个具体 URL、HTTP 方法及一次发送，不跨账号或步骤复用。
+3. 只有已识别的应用层 Turnstile 错误、显式 `success=false`、无冲突业务回执及允许的 HTTP 状态，才视为提交被确定拒绝。HTML 页面、5xx、网络错误、429、重定向或冲突数据不能用于自动重提。
+4. 确定拒绝先落库，再清除本次提交标记、求解并登记新提交。新提交前再次检查账号/站点启用状态、凭据版本、配置及业务日期。求解跨过午夜则结束为已过期。
+5. 等待平台期间，每次请求前续期签到租约和相关会话租约，仍采用原有租约所有者与版本检查，避免并发创建同一签到任务。
+6. 请求取消后停止轮询；配置变更后不使用旧结果。已有外部任务无法撤销，平台可能仍按自己的规则结算。
+7. 进程中断时不保存或恢复 token。定时恢复遇到正在验证的中断任务，标记需手动重试，避免无提示地再次创建付费任务。已经登记签到提交的任务仍只做远端状态核对。
 
-| 用户操作或远端证据 | SignPlex 的处理 |
-| --- | --- |
-| 用户在原站完成当日签到 | 返回执行记录，点击已有的「只读核对」，按账号、任务日期和站点时区查询状态 |
-| 任务此前未提交签到，核对查到该日已签 | 记录 `already_signed`，本批次新领奖励为零，保留原余额快照 |
-| 任务已有提交意图，回执不确定 | 沿用已保存的提交记录和适配器核对规则，核对过程只查询签到结果 |
-| 原站尚未产生签到记录，或只有新一天的当日状态 | 保留待处理或待确认结果。跨日核对需要匹配目标日期的证据 |
-| 站点配置只提供提交回执 | 沿用「请在原站查看当天记录」提示，保留已有回执 |
+## 代理、User-Agent 与数据存储
 
-「只读核对」使用现有管理接口 `POST /api/v1/runs/{run}/verify`。平台额度查询只更新该平台的快照，账号的签到结果和 USD 余额继续以目标站点的记录为准。[任务核对](../internal/checkin/runs.go) · [签到执行器](../internal/checkin/worker.go)
+原站请求沿用账号代理或继承站点代理。平台请求使用固定 HTTPS 主机及服务端默认出站线路，不继承账号代理，不向平台发送账号密码、Cookie、访问令牌或代理凭据。平台在自己的节点求解，当前只使用其无需提交代理的 Turnstile 协议；需要绑定调用方出口 IP 的站点仍可能拒绝结果。
 
-如目标站点由部署者维护，且希望允许无人值守签到，可由目标站提供限定账号和签到权限的官方服务凭据，SignPlex 按该站点公布的服务端 API 接入。浏览器用户仍在原站完成其交互验证。
+普通请求沿用全局 User-Agent。SolverQ 返回有效 `solution.userAgent` 时，仅提交该验证结果的请求使用此 UA；后续请求恢复全局 UA。PigeonW 没有返回 UA 时使用全局值。两家都禁止 HTTP 重定向，响应有长度限制，平台错误描述原文不进入日志。
 
-## 验收场景
+数据库 v18 新增 `verification_tasks`，记录关联签到任务、平台、起止时间、白名单结果码及 HTTP 状态。API Key 继续使用现有主密钥加密；平台 taskId、验证 token、原始响应不持久化或返回前端。`GET /api/v1/runs/{run}` 的 `verification_tasks` 数组在「执行记录 → 详情」显示平台调用结果。
 
-| 场景 | 预期结果 |
-| --- | --- |
-| 两家都关闭、只开 PigeonW、只开 SolverQ、两家都开启 | 对两张配置分别测试，仅已启用且被选中的平台收到额度请求 |
-| 无密钥时启用、停用后再启用、清除密钥 | 依次验证缺少密钥时的错误提示、密钥保留和清除后自动停用 |
-| 模拟两个平台，分别查询额度 | 每次仅访问对应的余额接口，方法、主机和鉴权位置与平台文档一致 |
-| 平台返回零、缺少 `balance`、返回 429 | 依次显示零额度、格式错误、限流。后两次仍可查看上次成功的快照 |
-| 返回 `ERROR_ZERO_BALANCE`，或任一平台文档中的服务不可用业务码 | 显示额度不足或服务不可用，保留最近成功的读数。两个平台分别使用各自文档中的原始错误码作为测试样本 |
-| 查询在途时停用、更换或删除密钥 | 旧响应不能写入新配置，管理接口和日志均无密钥回显 |
-| 站点明确要求 Turnstile、只返回通用 Cloudflare 页面、只返回 HTTP 403 | 仅第一种命中 Turnstile 专用提示 |
-| 当日已签，或未签且明确需要交互验证 | 前者直接完成，后者提示到原站操作。两种情况下向原站提交签到的次数均为零 |
-| 在原站完成签到后核对，再重复核对 | 以站点返回的目标日证据完成同一任务，新领奖励不会重复计入 |
+平台返回 ready 只表示取得验证结果，签到是否成功仍以原站回执或目标日状态为准。账号 USD 余额仍仅在签到成功后刷新。
+
+## 适用范围与部署
+
+HTML 中出现 Turnstile 特征仅用于识别，不能确定它是应用表单还是 Cloudflare 的整页访问挑战。当前任务调用针对有明确提交契约的应用级 Turnstile，不将 token 当作 Cloudflare clearance Cookie，也不执行网页脚本。缺少参数或不属于该协议时显示原因及原站入口；支持状态查询的任务仍可手动完成后只读核对。
+
+手动签到请求会等待任务结束。如使用 Nginx 等反向代理，建议为管理 API 设置足够的读取超时，例如 `proxy_read_timeout 300s;`；批量账号较多时可能需要进一步延长。浏览器或代理取消请求时，已经被平台接受的任务可能仍产生费用。
+
+## 验证
+
+本地模拟接口覆盖两家任务鉴权、创建/查询协议、处理中的响应、错误码、空结果、超时、禁止重定向、全局及结果 UA、平台回退、四类站点提交、字段配置、密钥轮换、长任务租约、跨日、并发去重、只读不消费及不确定提交不重试。线上平台可用性、实际计费和某个站点是否接受结果，需要使用部署者配置的密钥实际验证。

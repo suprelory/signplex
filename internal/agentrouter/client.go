@@ -236,7 +236,7 @@ func (c *Client) request(ctx context.Context, path string, s *Session, expected 
 	case outbound.TurnstilePage(raw):
 		return r, outbound.TurnstileFailure(resp, true)
 	case checkinrule.TurnstileError(r.root):
-		return r, outbound.TurnstileFailure(resp, false)
+		return r, outbound.TurnstileFailure(resp, !checkinrule.TurnstileRejected(r.root))
 	case r.http >= 500:
 		return fail("remote_unavailable")
 	case interaction(r.root, raw, resp.Header):

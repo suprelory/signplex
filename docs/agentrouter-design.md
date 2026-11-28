@@ -19,7 +19,7 @@
 
 「添加站点」增加 **AgentRouter**。基础地址、时区、默认计划、每账号独立的随机延迟、站点代理和启停沿用现有设置。该类型采用固定协议，表单只显示站点常规设置。站点已有账号时沿用类型与基础地址锁定规则。
 
-「添加账号」在计划和代理设置之外，显示本地名称、登录用户名或邮箱、密码。「工作账号」可以作为显示名称，远端收到的 `username` 来自登录名字段。用户名去除首尾空白并保留大小写。密码只校验必填且非全空白，JSON 编码后原样发送，保留首尾空格、标点和 Unicode。第三方登录用户可填写在原站点已设置密码的本人账号。需要多因素认证、验证码或浏览器验证时显示「需要交互验证」，中间态 Cookie 不能证明身份。[参考表单测试](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/web/tests/e2e/agentrouter-account.spec.ts#L9-L29)
+「添加账号」在计划和代理设置之外，显示本地名称、登录用户名或邮箱、密码。「工作账号」可以作为显示名称，远端收到的 `username` 来自登录名字段。用户名去除首尾空白并保留大小写。密码只校验必填且非全空白，JSON 编码后原样发送，保留首尾空格、标点和 Unicode。第三方登录用户可填写在原站点已设置密码的本人账号。需要多因素认证、验证码或浏览器验证时显示「需要交互验证」，中间态 Cookie 不能证明身份。已启用的平台可处理符合条件的 Turnstile 拒绝，携带 token 重试登录一次，详见[验证平台方案](verification-platforms-design.md)。[参考表单测试](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/web/tests/e2e/agentrouter-account.spec.ts#L9-L29)
 
 | 管理入口 | 建议行为 |
 | --- | --- |

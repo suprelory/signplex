@@ -13,6 +13,7 @@ import type { Attempt, Batch, Page, Run, SiteView } from './api'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import type { Controls } from './ui'
+import { verificationResults } from './verification-platforms'
 
 function reward(run: Run) {
   const value = run.reward_value
@@ -210,7 +211,7 @@ export function RunDetail({
   const site = sites.find(s => s.site_id === run?.site_id)
   const lastAction = run?.attempts?.slice().reverse().find(a => run.site_kind === 'anyrouter'
     ? a.result_code !== 'receipt_only' : a.step !== 'verify' || a.result_code === 'interaction_required')
-  const challenge = !completed(run?.state) && lastAction?.result_code === 'interaction_required' &&
+  const challenge = !completed(run?.state) && lastAction &&
     lastAction.challenge && challengeKinds[lastAction.challenge]
   const showOriginal = run && !completed(run.state) && (challenge || run.receipt_only)
   useEffect(() => {
@@ -284,12 +285,26 @@ export function RunDetail({
             </dl>
             {challenge && lastAction && <p className="hint">
               {run.site_kind === 'anyrouter' && <>
-                {lastAction.endpoint === '/api/user/self' ? '读取账号资料' : attemptName(run, lastAction)}时遇到原站浏览器验证（{challenge}）。
+                {challenge === 'Turnstile' ? 'Turnstile 验证尚未完成。' : `${lastAction.endpoint === '/api/user/self' ? '读取账号资料' : attemptName(run, lastAction)}时遇到原站浏览器验证（${challenge}）。`}
                 {run.submit_attempted ? '已尝试提交，结果待确认。' : '本次尚未提交签到。'}
               </>}
               请使用「{run.account_name}」打开原站，核实 {run.target_day} 的签到记录。如仍待签到，请在原站完成验证与签到。
               {run.receipt_only ? '该站点仅提供签到回执。' : '在原站处理后可返回这里点击「只读核对」。'}</p>}
             {!challenge && run.receipt_only && !completed(run.state) && <p className="hint">该站点仅提供签到回执，请在原站查看当天的签到记录。</p>}
+            {!!run.verification_tasks?.length && <>
+              <h3 className="attempt-heading">Turnstile 验证任务</h3>
+              <ol className="attempts">
+                {run.verification_tasks.map((task, i) => <li key={i}>
+                  <div className="attempt-dot" />
+                  <div><strong>{task.provider === 'pigeonw' ? 'PigeonW' : 'SolverQ'}</strong>
+                    <small>{clock(task.started_at, run.timezone, true)}
+                      {task.http_status ? ' · HTTP ' + task.http_status : ''}
+                      {task.finished_at != null ? ' · ' + Math.max(0, task.finished_at - task.started_at) + ' 秒' : ''}
+                    </small></div>
+                  <span>{task.result_code === 'ok' ? '已取得验证结果' : verificationResults[task.result_code] ?? task.result_code}</span>
+                </li>)}
+              </ol>
+            </>}
             <h3 className="attempt-heading">
               <ListTree size={17} />
               请求尝试

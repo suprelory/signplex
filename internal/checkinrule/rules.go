@@ -183,6 +183,20 @@ func TurnstileError(root any) bool {
 	return false
 }
 
+// A New API middleware rejection has an explicit false success marker and no
+// application receipt. A conflicting or malformed envelope is not safe to retry.
+func TurnstileRejected(root any) bool {
+	obj, ok := root.(map[string]any)
+	if !ok || obj["success"] != false || !TurnstileError(root) {
+		return false
+	}
+	if obj["data"] == nil {
+		return true
+	}
+	data, ok := obj["data"].(map[string]any)
+	return ok && len(data) == 0
+}
+
 func scalar(raw json.RawMessage) (any, bool) {
 	v, err := Decode(raw)
 	if err != nil {

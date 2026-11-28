@@ -90,6 +90,92 @@ SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出�
 }
 ```
 
+## Turnstile 任务接口
+
+以下为本项目使用的异步任务契约。接口来源为两家的官方文档；调用方式也可对照 [Octopus Plus 求解适配器](https://github.com/suprelory/octopus-plus/tree/main/internal/turnstile)。本项目不调用其他验证码或站点 clearance 接口。
+
+### PigeonW 创建与查询
+
+创建任务：`GET https://cloudflare.pigeonw.com/turnstile`，使用请求头 `Authorization: Bearer <API Key>`。
+
+| 查询参数 | 含义 |
+| --- | --- |
+| `url` | 验证组件所在页面的完整 URL，必填 |
+| `sitekey` | 组件公开的 Site Key，必填 |
+| `action` | 可选，组件的 action |
+| `cdata` | 可选，组件的 cData |
+
+```json
+{"errorId":0,"taskId":"task-id"}
+```
+
+查询任务：`GET https://cloudflare.pigeonw.com/result?id=<taskId>`，使用相同 Bearer 鉴权，建议间隔 1 秒。
+
+```json
+{"status":"processing"}
+```
+
+```json
+{"errorId":0,"status":"ready","solution":{"token":"0.example-token"}}
+```
+
+处理中可没有 `errorId`；失败时可没有 `status`，应先判断错误码。成功结果不包含 User-Agent。[PigeonW 文档](https://cloudflare.pigeonw.com/#/docs)
+
+### SolverQ 创建与查询
+
+创建任务：`POST https://solver.000.moe/createTask`，`Content-Type: application/json`。
+
+```json
+{
+  "clientKey":"<API Key>",
+  "task":{
+    "type":"TurnstileTaskProxyless",
+    "websiteURL":"https://example.com/checkin",
+    "websiteKey":"0x4AAAAAAA...",
+    "metadata":{"action":"checkin","cdata":"optional-data"}
+  }
+}
+```
+
+`websiteURL`、`websiteKey` 必填；`metadata` 及其中的字段可选。此类型不接收代理配置。创建成功返回：
+
+```json
+{"errorId":0,"errorCode":"","errorDescription":"","taskId":"task-id"}
+```
+
+查询任务：`POST https://solver.000.moe/getTaskResult`，使用相同 JSON 格式，建议间隔 3 秒：
+
+```json
+{"clientKey":"<API Key>","taskId":"task-id"}
+```
+
+```json
+{"errorId":0,"status":"processing"}
+```
+
+```json
+{"errorId":0,"status":"ready","solution":{"token":"0.example-token","userAgent":"Mozilla/5.0 ..."}}
+```
+
+通常需 15–30 秒。token 只使用一次，有效期约 300 秒，应在取得后尽快提交。`solution.userAgent` 为求解所用 UA，需要匹配 UA 的站点应随该请求使用。SolverQ 也提供同步 `/solve`，本项目使用异步接口。[SolverQ 文档](https://solver.000.moe/#docs)
+
+token 在目标站点中的提交位置由该站点协议决定。New API 读取 URL 参数 `turnstile`；Sub2API 二开的字段需单独配置。平台返回 token 不等于目标站已完成签到。
+
+### 任务失败
+
+```json
+{"errorId":1,"errorCode":"ERROR_CAPTCHA_UNSOLVABLE","errorDescription":"Workers could not solve the Captcha"}
+```
+
+| 错误码 | 处理 |
+| --- | --- |
+| `ERROR_CAPTCHA_UNSOLVABLE` | 本平台验证失败，可尝试另一家已启用的平台 |
+| `ERROR_WRONG_CAPTCHA_ID` | 任务不存在或结果已过期 |
+| `ERROR_INVALID_TASK_DATA` | 检查页面 URL、Site Key 及可选参数 |
+| `ERROR_TASK_NOT_SUPPORTED` | 任务类型不受支持 |
+
+下面的公共错误码也适用于任务调用。不要将 `errorDescription` 或未知错误码原样写入日志，它们可能回显请求参数。
+
 ## 平台错误码
 
 以下摘自两家文档的公共错误表。PigeonW 在表中给出了 HTTP 状态与业务码的对应关系。SolverQ 将通用业务码和同步服务的 HTTP 状态分表说明，未说明余额接口会返回同步服务表中的全部状态。[PigeonW 错误码](https://cloudflare.pigeonw.com/#/docs) · [SolverQ 错误码和常见问题](https://solver.000.moe/#docs)

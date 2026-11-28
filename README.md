@@ -38,7 +38,9 @@ New API 的签到奖励也按这个比例显示为 USD。执行记录和任务�
 
 在「全局设置 → 验证平台」可分别配置 PigeonW 和 SolverQ。首次安装和升级时两家都关闭。填写对应的 API Key、勾选启用并保存后，点击「测试连接并查询额度」可读取 PigeonW 的剩余额度与限额，或 SolverQ 的剩余积分。打开页面只读取本地快照。停用会保留加密密钥，清除密钥会同时停用该平台并移除额度记录。[平台 API 参考](docs/verification-platforms-api.md)
 
-签到遇到明确的 Turnstile 验证时，「执行记录 → 详情」会标记验证类型。点击「打开原站」，使用对应账号完成验证与签到。支持状态查询的站点可回到同一任务点击「只读核对」。面板尚未提交、用户已在原站完成的任务显示「已签到」，本次新领奖励为零。两家平台的开关仅控制其额度查询。[Turnstile 处理与平台配置](docs/verification-platforms-design.md)
+启用并保存平台密钥后，签到遇到支持的 Turnstile 校验会自动创建任务、查询结果并提交验证 token。两家同时启用时先调用 PigeonW，失败后尝试 SolverQ。New API 自动读取 Site Key；AnyRouter、AgentRouter 在接口明确拒绝时携带验证结果重试一次；Sub2API 二开需在站点的「签到接口 → Turnstile 验证」填写 Site Key 和 token 字段。已签到、测试连接及只读核对不会创建验证任务。「执行记录 → 详情」可查看平台、耗时和结果。[Turnstile 任务调用说明](docs/verification-platforms-design.md)
+
+目前仅支持应用接口的 Turnstile，不处理 reCAPTCHA、`acw_sc__v2` 或需要 clearance Cookie 的整页访问验证。无法自动处理时保留原站入口和只读核对。原站请求沿用账号生效代理；平台通过服务端默认出站线路访问。SolverQ 返回 UA 时，仅使用其 token 的请求采用该 UA。反向代理需允许等待任务完成，Nginx 可配置 `proxy_read_timeout 300s;`，批量任务较多时应进一步延长。
 
 ### Sub2API 二开站点
 

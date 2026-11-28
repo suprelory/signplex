@@ -15,33 +15,36 @@ import (
 	"signplex/internal/newapi"
 	"signplex/internal/service"
 	"signplex/internal/store"
+	"signplex/internal/verification"
 )
 
 type Runner struct {
 	service.Config
-	Client *newapi.Client
-	Logger *slog.Logger
+	Client       *newapi.Client
+	Logger       *slog.Logger
+	Verification *verification.TaskClient
 }
 type Run struct {
-	SiteKind     string    `json:"site_kind"`
-	RewardValue  *string   `json:"reward_value"`
-	RewardSource string    `json:"reward_source,omitempty"`
-	ReceiptOnly  bool      `json:"receipt_only,omitempty"`
-	ID           int64     `json:"run_id"`
-	SiteID       string    `json:"site_id"`
-	AccountID    string    `json:"account_id"`
-	AccountName  string    `json:"account_name"`
-	Day          string    `json:"target_day"`
-	Timezone     string    `json:"timezone"`
-	Trigger      string    `json:"first_trigger"`
-	State        string    `json:"state"`
-	Reason       string    `json:"reason,omitempty"`
-	Challenge    string    `json:"challenge,omitempty"`
-	RemoteDay    string    `json:"remote_day,omitempty"`
-	Reward       *int64    `json:"reward_quota"`
-	NextTry      *int64    `json:"next_try_at"`
-	Attempts     []Attempt `json:"attempts,omitempty"`
-	NewlySigned  bool      `json:"newly_signed,omitempty"`
+	SiteKind          string             `json:"site_kind"`
+	RewardValue       *string            `json:"reward_value"`
+	RewardSource      string             `json:"reward_source,omitempty"`
+	ReceiptOnly       bool               `json:"receipt_only,omitempty"`
+	ID                int64              `json:"run_id"`
+	SiteID            string             `json:"site_id"`
+	AccountID         string             `json:"account_id"`
+	AccountName       string             `json:"account_name"`
+	Day               string             `json:"target_day"`
+	Timezone          string             `json:"timezone"`
+	Trigger           string             `json:"first_trigger"`
+	State             string             `json:"state"`
+	Reason            string             `json:"reason,omitempty"`
+	Challenge         string             `json:"challenge,omitempty"`
+	RemoteDay         string             `json:"remote_day,omitempty"`
+	Reward            *int64             `json:"reward_quota"`
+	NextTry           *int64             `json:"next_try_at"`
+	Attempts          []Attempt          `json:"attempts,omitempty"`
+	VerificationTasks []VerificationTask `json:"verification_tasks,omitempty"`
+	NewlySigned       bool               `json:"newly_signed,omitempty"`
 
 	// A submission registered before a crash may already have reached the site.
 	SubmitAttempted bool `json:"submit_attempted,omitempty"`
@@ -73,8 +76,8 @@ s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.rewa
 CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN COALESCE(r.reward_source,'') ELSE '' END,
 s.kind='anyrouter' AND COALESCE(json_extract(CASE WHEN r.submit_version IS NULL THEN k.config ELSE r.verify_config END,'$.status_path'),'')='',
 s.base_url,COALESCE(a.proxy_id,s.proxy_id,''),
-COALESCE(CASE WHEN r.reason='interaction_required' THEN
- (SELECT challenge FROM attempts WHERE run_id=r.id AND result_code='interaction_required' ORDER BY id DESC LIMIT 1) END,'')
+COALESCE(CASE WHEN r.state NOT IN ('signed','confirmed','already_signed') THEN
+ (SELECT challenge FROM attempts WHERE run_id=r.id AND result_code=r.reason ORDER BY id DESC LIMIT 1) END,'')
 FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
 LEFT JOIN anyrouter_checkin_configs k ON k.site_id=s.id`
 
@@ -202,6 +205,11 @@ func (w Runner) History(ctx context.Context, site, account, day string, id int64
 			out[0].Attempts = append(out[0].Attempts, a)
 		}
 		if err = rows.Err(); err != nil {
+			return nil, err
+		}
+		rows.Close()
+		out[0].VerificationTasks, err = w.verificationHistory(ctx, id)
+		if err != nil {
 			return nil, err
 		}
 	}

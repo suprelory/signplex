@@ -68,7 +68,7 @@ Octopus Plus 的 AnyRouter 适配器在同一个 Access Token 输入框中接受
 | 提交后证据不足 | 超时、断连、429、5xx、重定向、HTML、空响应、字段缺失或冲突，或在提交边界后重启 | 保留提交标记。有状态接口时进入 `verifying`，仅发 GET，沿用现有 1 分钟、5 分钟重查与限流退避。无可用核对接口时直接记 `unknown` 并解释原因 |
 | 认证或交互问题 | 401、403、明确会话失效或验证页面 | 分别显示凭据、权限或交互原因。提交前可在处理原因后重试。提交后保留已发出标记和不确定结果。这些响应不触发换路由 |
 
-Cookie 首选接口回退只接受能证明原请求未执行的路由级证据。普通 HTML 404、业务对象不存在、鉴权错误均不满足条件。Bearer 任务最多提交一次。进程在任一 POST 发出与回执落库之间退出，恢复时按“可能已送达”处理。尝试记录保留阶段、路径、HTTP 状态和识别到的验证特征，路径省略查询参数。
+Cookie 首选接口回退只接受能证明原请求未执行的路由级证据。普通 HTML 404、业务对象不存在、鉴权错误均不满足条件。启用验证平台后，已知 Turnstile 中间件明确拒绝的请求允许携带 token 重试一次，详见[任务调用方案](verification-platforms-design.md)。其他情况下 Bearer 任务最多提交一次。进程在任一 POST 发出与回执落库之间退出，恢复时按“可能已送达”处理。尝试记录保留阶段、路径、HTTP 状态和识别到的验证特征，路径省略查询参数。
 
 例如 `{"success":false,"message":"Already checked in today"}` 表示上游拒绝重复领取，可记为已签。识别重复提示时排除否定语义，例如“未签到”和 `not checked in today`。字符串 `"0"`、`null`、`{"success":false,"code":0}`、仅有 `{"message":"success"}` 都不能证明成功。对仅含“今天”语义的结果，要求请求发出和收到结果都在目标业务日。跨午夜时需要带目标日期的远端记录。余额上涨、测试连接成功或次日的“今天已签”不能补证昨日任务。[参考回执边界用例](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/internal/sitesync/anyrouter_checkin_flow_test.go#L141)
 

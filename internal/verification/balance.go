@@ -1,4 +1,4 @@
-// Package verification reads account balances from the supported verification platforms.
+// Package verification provides Turnstile tasks and platform account balances.
 package verification
 
 import (

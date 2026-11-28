@@ -122,7 +122,8 @@ func (c *Client) requestData(ctx context.Context, method, url string, credential
 		return nil, status, outbound.TurnstileFailure(resp, true)
 	}
 	if readErr == nil && err == nil && len(body) <= limit && (e.Success == nil || !*e.Success) && outbound.TurnstileMessage(e.Key, e.Code, e.Message) {
-		return nil, status, outbound.TurnstileFailure(resp, false)
+		uncertain := e.Success == nil || len(e.Data) > 0 && string(e.Data) != "null" && string(e.Data) != "{}"
+		return nil, status, outbound.TurnstileFailure(resp, uncertain)
 	}
 	if status >= 500 {
 		return fail("remote_unavailable")
@@ -191,6 +192,7 @@ type Flags struct {
 	HTTP      int       `json:"-"`
 	Enabled   bool      `json:"checkin_enabled"`
 	Turnstile bool      `json:"turnstile_check"`
+	SiteKey   string    `json:"turnstile_site_key"`
 	QuotaRate QuotaRate `json:"-"`
 }
 
@@ -213,5 +215,21 @@ func (c *Client) Capabilities(ctx context.Context, base string) (Flags, *Failure
 		return Flags{}, invalid(status, err)
 	}
 	flags.QuotaRate = parseQuotaRate(d["quota_per_unit"])
+	_ = json.Unmarshal(d["turnstile_site_key"], &flags.SiteKey)
 	return flags, nil
+}
+
+// Router forks publish this field even when they omit checkin_enabled.
+func (c *Client) TurnstileSiteKey(ctx context.Context, base string) (string, *Failure) {
+	raw, status, f := c.requestData(ctx, http.MethodGet, base+CapabilitiesPath, Credentials{})
+	if f != nil {
+		return "", f
+	}
+	var data struct {
+		SiteKey string `json:"turnstile_site_key"`
+	}
+	if json.Unmarshal(raw, &data) != nil || data.SiteKey == "" {
+		return "", &Failure{Code: "turnstile_sitekey_missing", HTTP: status, Challenge: outbound.Turnstile}
+	}
+	return data.SiteKey, nil
 }

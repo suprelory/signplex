@@ -54,6 +54,7 @@ export interface Site {
 export type Scalar = string | number | boolean
 export interface ResponseRule { field: string; value?: Scalar }
 export interface Sub2APIConfig {
+	turnstile?: { site_key: string; page_path?: string; token_location: 'json' | 'query'; token_field: string; action?: string; cdata?: string }
   status_path: string
   submit_path: string
   status_rule: { field: string; signed_value: Scalar; unsigned_value: Scalar }
@@ -150,6 +151,7 @@ export interface Run {
   next_try_at: number | null
   remote_day?: string
   attempts?: Attempt[]
+  verification_tasks?: { provider: string; started_at: number; finished_at?: number; result_code: string; http_status?: number }[]
 }
 export interface Batch {
   total: number
@@ -271,6 +273,12 @@ const labels: Record<string, string> = {
   quota_rate_unavailable: '美元换算比例不可用',
   feature_disabled: '站点未开启签到',
   interaction_required: '需要交互验证',
+  verification_failed: 'Turnstile 验证失败，请查看平台任务详情',
+  verification_config_changed: '验证期间配置已变化，请重新签到',
+  verification_canceled: '验证已取消，可重新签到',
+  verification_interrupted: '验证中断，请手动重试签到',
+  turnstile_sitekey_missing: '无法获取站点 Turnstile Site Key',
+  turnstile_config_required: '请配置本站签到接口的 Turnstile 参数',
   rate_limit: '站点限流',
   remote_unavailable: '站点暂不可用',
   settings_unavailable: '无法读取全局设置',

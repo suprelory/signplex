@@ -302,7 +302,9 @@ func (p *PanelSession) Submit(ctx context.Context, c sub2api.Config) (sub2api.Re
 		f = p.markTerminal(ctx, access.revision, f.Code)
 		f.HTTP = r.HTTP
 	}
-	return c.Receipt(r, f), f, r.HTTP
+	receipt := c.Receipt(r, f)
+	receipt.Reward = outbound.TurnstileSafeValue(ctx, receipt.Reward)
+	return receipt, f, r.HTTP
 }
 func (p *PanelSession) Balance(ctx context.Context) (string, *outbound.Failure) {
 	r, _, f := p.read(ctx, profilePath)

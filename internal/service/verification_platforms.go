@@ -18,6 +18,16 @@ var (
 
 const verificationKeyScope = "verification-platform"
 
+// VerificationCredential is only used inside the worker; never expose it in an API response.
+func (c Config) VerificationCredential(ctx context.Context, provider string) (key string, revision int64, err error) {
+	var box []byte
+	err = c.DB.QueryRowContext(ctx, "SELECT api_key_box,revision FROM verification_platforms WHERE provider=? AND enabled=1 AND api_key_box IS NOT NULL", provider).Scan(&box, &revision)
+	if err == nil {
+		key, err = c.Vault.Token(verificationKeyScope, provider, box)
+	}
+	return
+}
+
 type VerificationPlatform struct {
 	Provider   string                 `json:"provider"`
 	Enabled    bool                   `json:"enabled"`

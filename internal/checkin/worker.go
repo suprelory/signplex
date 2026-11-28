@@ -112,6 +112,20 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		if _, x = tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,result_code='interrupted' WHERE run_id=? AND finished_at IS NULL", now.Unix(), id); x != nil {
 			return x
 		}
+		if _, x = tx.ExecContext(ctx, "UPDATE verification_tasks SET finished_at=?,result_code='interrupted' WHERE run_id=? AND finished_at IS NULL", now.Unix(), id); x != nil {
+			return x
+		}
+		if mode == "auto" && !j.verify && j.State == "checking" {
+			var hadTask bool
+			if x = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM verification_tasks WHERE run_id=?)", id).Scan(&hadTask); x != nil {
+				return x
+			}
+			if hadTask {
+				j.State, j.Reason, j.NextTry = "needs_action", "verification_interrupted", nil
+				_, x = tx.ExecContext(ctx, "UPDATE runs SET state='needs_action',reason='verification_interrupted',lease_id=NULL,lease_until=NULL,next_try_at=NULL,updated_at=? WHERE id=?", now.Unix(), id)
+				return x
+			}
+		}
 		if !j.account.Enabled || !j.site.Enabled || past && !j.verify {
 			state, reason := "needs_action", "paused"
 			if j.verify {
@@ -381,7 +395,7 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 		}
 		var previousVersion *int
 		var previousEndpoint *string
-		if s.Kind == anyrouter.Kind && a.AnyRouterAuth == anyrouter.CookieAuth && endpoint == anyrouter.CheckinPath {
+		if s.Kind == anyrouter.Kind && a.AnyRouterAuth == anyrouter.CookieAuth && endpoint == anyrouter.CheckinPath && j.State == "submitting" {
 			path := anyrouter.SignInPath
 			previousState, code, previousVersion, previousEndpoint = "submitting", "endpoint_missing", &a.Version, &path
 		}
@@ -462,6 +476,12 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		}
 	}
 	status, f := client.Status(ctx, j.site.BaseURL, credentials, j.Day, loc, w.Now)
+	status, f, err = turnstileRead(ctx, w, &j, status.Endpoint, status, f, func(ctx context.Context) (newapi.Status, *outbound.Failure) {
+		return client.Status(ctx, j.site.BaseURL, credentials, j.Day, loc, w.Now)
+	})
+	if err != nil {
+		return Run{}, err
+	}
 	j.readEndpoint = status.Endpoint
 	if f != nil {
 		if !j.verify && f.Code == "date_mismatch" {
@@ -500,8 +520,16 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	if status.Today {
 		return w.finish(ctx, j, result{state: "verifying", reason: "date_mismatch", http: status.HTTP, detail: missingTodayRecord})
 	}
+	submitCtx := ctx
 	if flags.Turnstile {
-		return w.finish(ctx, j, result{state: "needs_action", reason: "interaction_required", challenge: outbound.Turnstile, http: status.HTTP})
+		token, failure, err := w.solveTurnstile(ctx, &j, flags.SiteKey)
+		if err != nil {
+			return Run{}, err
+		}
+		if failure != nil {
+			return w.finish(context.WithoutCancel(ctx), j, w.readFailure(j, failure))
+		}
+		submitCtx = outbound.WithTurnstile(ctx, "POST", j.site.BaseURL+newapi.CheckinPath, token)
 	}
 	blocked, err := w.beginSubmitAt(ctx, &j, status.HTTP, newapi.CheckinPath)
 	if errors.Is(err, errLease) {
@@ -517,7 +545,17 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	if w.Now().In(loc).Format(time.DateOnly) != j.Day {
 		return w.finish(ctx, j, result{state: "expired", reason: "past_day", clearSubmit: true})
 	}
-	record, code, f := client.Submit(ctx, j.site.BaseURL, credentials, status.Daily)
+	record, code, f := client.Submit(submitCtx, j.site.BaseURL, credentials, status.Daily)
+	if !flags.Turnstile && safeTurnstileRejection(f) && w.hasVerification(ctx) {
+		retryCtx, blocked, err := w.retryTurnstile(ctx, &j, f, newapi.CheckinPath, flags.SiteKey)
+		if err != nil {
+			return Run{}, err
+		}
+		if blocked.state != "" {
+			return w.finish(context.WithoutCancel(ctx), j, blocked)
+		}
+		record, code, f = client.Submit(retryCtx, j.site.BaseURL, credentials, status.Daily)
+	}
 	received := w.Now()
 	if f != nil && f.Code == "settings_unavailable" {
 		// The local settings read failed before the POST reached the transport.

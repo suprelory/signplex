@@ -143,6 +143,22 @@ func (w Runner) processAgent(ctx context.Context, j claim) (Run, error) {
 		return w.agentFinish(ctx, j, blocked)
 	}
 	receipt, f := s.Login(ctx, creds)
+	if safeTurnstileRejection(f) && !receipt.CookieIssued && w.hasVerification(ctx) {
+		retryCtx, blocked, err := w.retryTurnstile(ctx, &j, f, agentrouter.LoginPath, "")
+		if err != nil {
+			return w.agentReadError(ctx, j, err)
+		}
+		if blocked.state != "" {
+			return w.agentFinish(context.WithoutCancel(ctx), j, blocked)
+		}
+		receipt, f = s.Login(retryCtx, creds)
+		if safeTurnstileRejection(f) && !receipt.CookieIssued {
+			if err := w.rejectTurnstile(context.WithoutCancel(ctx), &j, f); err != nil {
+				return w.agentReadError(ctx, j, err)
+			}
+			return w.agentFinish(context.WithoutCancel(ctx), j, w.readFailure(j, f))
+		}
+	}
 	return w.recordAgentLogin(ctx, j, receipt, f, loc)
 }
 

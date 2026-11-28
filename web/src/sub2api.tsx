@@ -49,6 +49,14 @@ export function checkinConfig(form: FormData): Sub2APIConfig {
     duplicate_rule: duplicate.field ? duplicate : undefined,
     reward_field: text(form, 'reward_field'),
     empty_json: form.has('empty_json'),
+    turnstile: form.has('turnstile_enabled') ? {
+      site_key: text(form, 'turnstile_site_key'),
+      page_path: text(form, 'turnstile_page_path'),
+      token_location: text(form, 'turnstile_token_location') === 'query' ? 'query' : 'json',
+      token_field: text(form, 'turnstile_token_field'),
+      action: text(form, 'turnstile_action'),
+      cdata: text(form, 'turnstile_cdata'),
+    } : undefined,
   }
 }
 
@@ -67,6 +75,7 @@ function RuleFields({ title, name, rule }: { title: string; name: string; rule?:
 
 export function CheckinFields({ config, changed, anyrouter = false }: { config?: Partial<Sub2APIConfig>; changed: () => void; anyrouter?: boolean }) {
   const [enabled, setEnabled] = useState(!!config?.status_path)
+  const [turnstile, setTurnstile] = useState(!!config?.turnstile)
   const query = !anyrouter || enabled
   return (
     <fieldset className="checkin-fields" onChange={changed}>
@@ -112,6 +121,23 @@ export function CheckinFields({ config, changed, anyrouter = false }: { config?:
           </label>
           {!anyrouter && <label className="check-field"><input name="empty_json" type="checkbox" defaultChecked={config?.empty_json} />签到 POST 发送空 JSON 对象 {'{}'}</label>}
         </div>
+      </details>}
+      {!anyrouter && <details className="checkin-rules" open={turnstile || undefined}>
+        <summary>Turnstile 验证</summary>
+        <label className="check-field"><input type="checkbox" name="turnstile_enabled" checked={turnstile} onChange={e => setTurnstile(e.target.checked)} />签到接口需要 Turnstile</label>
+        {turnstile && <>
+          <p className="hint">查询到尚未签到后，调用全局设置中启用的验证平台。按本站接口填写 token 的提交位置和字段。</p>
+          <label className="field">Site Key<input name="turnstile_site_key" required defaultValue={config?.turnstile?.site_key} placeholder="0x4…" spellCheck={false} /></label>
+          <label className="field">验证页面路径<input name="turnstile_page_path" defaultValue={config?.turnstile?.page_path} placeholder="留空使用站点首页，例如 /checkin" /></label>
+          <div className="rule-pair">
+            <label className="field">token 提交位置<select name="turnstile_token_location" defaultValue={config?.turnstile?.token_location ?? 'json'}><option value="json">JSON 请求体</option><option value="query">URL 查询参数</option></select></label>
+            <label className="field">token 字段名<input name="turnstile_token_field" required defaultValue={config?.turnstile?.token_field ?? 'turnstile_token'} spellCheck={false} /></label>
+          </div>
+          <div className="rule-pair">
+            <label className="field">action（可选）<input name="turnstile_action" defaultValue={config?.turnstile?.action} /></label>
+            <label className="field">cData（可选）<input name="turnstile_cdata" defaultValue={config?.turnstile?.cdata} /></label>
+          </div>
+        </>}
       </details>}
     </fieldset>
   )

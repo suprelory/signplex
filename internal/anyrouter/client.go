@@ -140,7 +140,8 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 	}
 	r.Data, err = checkinrule.Decode(raw)
 	if checkinrule.TurnstileError(r.Data) {
-		return r, outbound.TurnstileFailure(resp, false)
+		positive, _ := successMarkers(r.Data)
+		return r, outbound.TurnstileFailure(resp, positive || !checkinrule.TurnstileRejected(r.Data))
 	}
 	if err != nil {
 		if kind := challengePage(raw); kind != "" {
@@ -338,7 +339,7 @@ func (c *Client) Status(ctx context.Context, id int64, cfg Config, day string, l
 		return checkinrule.Status{HTTP: r.HTTP}, f
 	}
 	state, f := cfg.StatusRule.Read(r, cfg.StatusSuccess, cfg.DateField, cfg.StatusRewardField, day, start, c.now().In(loc).Format(time.DateOnly))
-	state.Reward = c.safeReward(r.Data, cfg.StatusRewardField, state.Reward)
+	state.Reward = outbound.TurnstileSafeValue(ctx, c.safeReward(r.Data, cfg.StatusRewardField, state.Reward))
 	return state, f
 }
 
@@ -399,7 +400,7 @@ func (c *Client) Submit(ctx context.Context, id int64, path, rewardField string)
 	if invalid || positive && negative || !repeated && !positive {
 		return receipt, &outbound.Failure{Code: "submit_unconfirmed", HTTP: r.HTTP}
 	}
-	receipt.Reward = c.safeReward(r.Data, rewardField, checkinrule.Reward(r.Data, rewardField))
+	receipt.Reward = outbound.TurnstileSafeValue(ctx, c.safeReward(r.Data, rewardField, checkinrule.Reward(r.Data, rewardField)))
 	success, _ := checkinrule.Field(r.Data, "success")
 	switch {
 	case repeated:

@@ -1,0 +1,141 @@
+package verification
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+type taskTransport func(*http.Request) (*http.Response, error)
+
+func (f taskTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func reply(status int, body string) (*http.Response, error) {
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+func taskUA(context.Context) (string, error) { return "configured-UA", nil }
+
+func TestTaskProtocolsAndPolling(t *testing.T) {
+	for _, provider := range []string{PigeonW, SolverQ} {
+		t.Run(provider, func(t *testing.T) {
+			calls, checks := 0, 0
+			c := TaskClient{UserAgent: taskUA, PollInterval: time.Millisecond}
+			c.Transport = taskTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.UserAgent() != "configured-UA" || r.Header.Get("Cookie") != "" {
+					t.Fatal("unexpected headers")
+				}
+				if provider == PigeonW {
+					if r.URL.Host != "cloudflare.pigeonw.com" || r.Method != "GET" || r.Header.Get("Authorization") != "Bearer provider-key" {
+						t.Fatal("wrong PigeonW contract")
+					}
+					if calls == 1 {
+						q := r.URL.Query()
+						if r.URL.Path != "/turnstile" || q.Get("url") != "https://site.example/prefix/" || q.Get("sitekey") != "0x4-test" || q.Get("action") != "checkin" || q.Get("cdata") != "data" {
+							t.Fatal("wrong task")
+						}
+					} else if r.URL.Path != "/result" || r.URL.Query().Get("id") != "task-id" {
+						t.Fatal("wrong poll")
+					}
+				} else {
+					if r.URL.Host != "solver.000.moe" || r.Method != "POST" || r.Header.Get("Authorization") != "" {
+						t.Fatal("wrong SolverQ contract")
+					}
+					var b map[string]any
+					if json.NewDecoder(r.Body).Decode(&b) != nil || b["clientKey"] != "provider-key" {
+						t.Fatal("wrong clientKey")
+					}
+					if calls == 1 {
+						task := b["task"].(map[string]any)
+						metadata := task["metadata"].(map[string]any)
+						if r.URL.Path != "/createTask" || task["type"] != "TurnstileTaskProxyless" || task["websiteURL"] != "https://site.example/prefix/" || task["websiteKey"] != "0x4-test" || metadata["action"] != "checkin" || metadata["cdata"] != "data" {
+							t.Fatal("wrong task")
+						}
+					} else if r.URL.Path != "/getTaskResult" || b["taskId"] != "task-id" {
+						t.Fatal("wrong poll")
+					}
+				}
+				switch calls {
+				case 1:
+					return reply(200, `{"errorId":0,"taskId":"task-id"}`)
+				case 2:
+					if provider == PigeonW {
+						return reply(200, `{"status":"processing"}`)
+					}
+					return reply(200, `{"errorId":0,"status":"processing"}`)
+				default:
+					return reply(200, `{"errorId":0,"status":"ready","solution":{"token":"solved-token","userAgent":"solver-UA"}}`)
+				}
+			})
+			token, o := c.Solve(t.Context(), provider, "provider-key", Challenge{PageURL: "https://site.example/prefix/", SiteKey: "0x4-test", Action: "checkin", CData: "data"}, func(context.Context) error { checks++; return nil })
+			if o.Code != "ok" || token.Value != "solved-token" || token.UserAgent != "solver-UA" || calls != 3 || checks != calls {
+				t.Fatal("task protocol failed", o, calls, checks)
+			}
+		})
+	}
+}
+
+func TestTaskFailuresAreBoundedAndSanitized(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		status           int
+		poll             bool
+	}{
+		{"quota", `{"errorId":1,"errorCode":"ERROR_ZERO_BALANCE","errorDescription":"secret"}`, "insufficient_balance", 402, false},
+		{"unknown error", `{"errorId":1,"errorCode":"secret-key","errorDescription":"secret-token"}`, "business_error", 200, false},
+		{"missing id", `{"errorId":0}`, "invalid_response", 200, false},
+		{"missing error marker", `{"taskId":"task-id"}`, "invalid_response", 200, false},
+		{"redirect", `{}`, "redirect", 302, false},
+		{"rate limit", `{}`, "rate_limit", 429, false},
+		{"unsolvable", `{"errorId":1,"errorCode":"ERROR_CAPTCHA_UNSOLVABLE"}`, "unsolvable", 200, true},
+		{"empty token", `{"errorId":0,"status":"ready","solution":{"token":""}}`, "invalid_response", 200, true},
+		{"unsafe ua", `{"errorId":0,"status":"ready","solution":{"token":"token","userAgent":"bad\r\nheader"}}`, "invalid_response", 200, true},
+		{"unknown state", `{"errorId":0,"status":"pending"}`, "invalid_response", 200, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			c := TaskClient{UserAgent: taskUA, PollInterval: time.Millisecond, Transport: taskTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if tc.poll && calls == 1 {
+					return reply(200, `{"errorId":0,"taskId":"task-id"}`)
+				}
+				return reply(tc.status, tc.body)
+			})}
+			token, o := c.Solve(t.Context(), PigeonW, "key", Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
+			wantCalls := 1
+			if tc.poll {
+				wantCalls++
+			}
+			if token.Value != "" || o.Code != tc.want || calls != wantCalls || strings.Contains(fmt.Sprint(o), "secret") {
+				t.Fatal(o, calls)
+			}
+		})
+	}
+}
+
+func TestTaskTimeoutAndConfigurationFence(t *testing.T) {
+	for _, fence := range []bool{false, true} {
+		calls := 0
+		c := TaskClient{UserAgent: taskUA, PollInterval: time.Millisecond, Timeout: 10 * time.Millisecond,
+			Transport: taskTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if calls == 1 {
+					return reply(200, `{"errorId":0,"taskId":"id"}`)
+				}
+				return reply(200, `{"status":"processing"}`)
+			})}
+		_, o := c.Solve(t.Context(), PigeonW, "key", Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, func(context.Context) error {
+			if fence && calls > 0 {
+				return fmt.Errorf("changed")
+			}
+			return nil
+		})
+		if fence && (o.Code != "config_changed" || calls != 1) || !fence && o.Code != "timeout" {
+			t.Fatal(o, calls)
+		}
+	}
+}

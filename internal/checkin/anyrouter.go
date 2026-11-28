@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"signplex/internal/anyrouter"
+	"signplex/internal/checkinrule"
 	"signplex/internal/newapi"
 	"signplex/internal/outbound"
 	"signplex/internal/service"
@@ -90,6 +91,12 @@ func (w Runner) anyRouterStatus(ctx context.Context, j *claim, previous result, 
 		return result{}, 0, err
 	}
 	s, f := j.anyRouterSession.Status(ctx, *j.site.AnyRouter, j.Day, loc)
+	s, f, err := turnstileRead(ctx, w, j, checkinrule.StatusPath(j.site.AnyRouter.StatusPath, j.Day), s, f, func(ctx context.Context) (checkinrule.Status, *outbound.Failure) {
+		return j.anyRouterSession.Status(ctx, *j.site.AnyRouter, j.Day, loc)
+	})
+	if err != nil {
+		return result{}, s.HTTP, err
+	}
 	if f != nil {
 		return w.readFailure(*j, f), s.HTTP, nil
 	}
@@ -122,6 +129,10 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim) (Run, error) {
 	defer session.Close(ctx)
 	j.anyRouterSession = session
 	before, f := session.Profile(ctx)
+	before, f, err = turnstileRead(ctx, w, &j, anyrouter.ProfilePath, before, f, session.Profile)
+	if err != nil {
+		return Run{}, err
+	}
 	if f != nil {
 		return w.finish(ctx, j, w.readFailure(j, f))
 	}
@@ -160,6 +171,22 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim) (Run, error) {
 			return w.finish(ctx, j, blocked)
 		}
 		receipt, f = session.Submit(ctx, path, cfg.RewardField)
+		if safeTurnstileRejection(f) && w.hasVerification(ctx) {
+			retryCtx, blocked, err := w.retryTurnstile(ctx, &j, f, path, "")
+			if err != nil {
+				return Run{}, err
+			}
+			if blocked.state != "" {
+				return w.finish(context.WithoutCancel(ctx), j, blocked)
+			}
+			receipt, f = session.Submit(retryCtx, path, cfg.RewardField)
+			if safeTurnstileRejection(f) {
+				if err := w.rejectTurnstile(context.WithoutCancel(ctx), &j, f); err != nil {
+					return Run{}, err
+				}
+				return w.finish(context.WithoutCancel(ctx), j, w.readFailure(j, f))
+			}
+		}
 		httpCode = receipt.HTTP
 		// These two failures occur locally, before the primary request can reach the transport.
 		if i == 0 && f != nil && httpCode == 0 && (f.Code == "cookie_missing" || f.Code == "settings_unavailable") {
