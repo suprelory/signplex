@@ -144,6 +144,7 @@ export interface Run {
   first_trigger: string
   state: string
   reason?: string
+  challenge?: string
   reward_quota: number | null
   next_try_at: number | null
   remote_day?: string
@@ -288,6 +289,7 @@ const challengeKinds: Record<string, string> = {
   cloudflare: 'Cloudflare', turnstile: 'Turnstile', acw_sc__v2: 'acw_sc__v2', captcha: 'CAPTCHA',
 }
 export function resultLabel(code?: string, challenge?: string) {
+  if (code === 'interaction_required' && challenge === 'turnstile') return '需要交互验证（Turnstile）'
   return code === 'interaction_required' && challenge && challengeKinds[challenge]
     ? label(code) + '（' + challengeKinds[challenge] + ' 验证特征）'
     : label(code)

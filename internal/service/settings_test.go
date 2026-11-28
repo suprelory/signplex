@@ -26,7 +26,7 @@ func TestV1SettingsMigrationPreservesAccount(t *testing.T) {
 	// Recreate the v0.0.1 schema with its existing data and matching master key.
 	if _, err = db.DB.Exec(`DROP TRIGGER balance_proxy_changed; DROP TRIGGER balance_site_proxy_changed; DROP TRIGGER balance_account_changed;
 		DROP TABLE account_balances; ALTER TABLE accounts DROP COLUMN balance_revision;
-		ALTER TABLE attempts DROP COLUMN response_detail; ALTER TABLE runs DROP COLUMN receipt_quota;
+		DROP TABLE verification_platforms; ALTER TABLE attempts DROP COLUMN response_detail; ALTER TABLE runs DROP COLUMN receipt_quota;
 		DROP TABLE proxy_locations; DROP TABLE agentrouter_sessions; DROP TABLE anyrouter_sessions; DROP TABLE anyrouter_checkin_configs;
 		ALTER TABLE attempts DROP COLUMN challenge; ALTER TABLE attempts DROP COLUMN endpoint; ALTER TABLE runs DROP COLUMN reward_source;
 		DROP TABLE sub2api_sessions; DROP TABLE sub2api_checkin_configs;
@@ -60,6 +60,10 @@ func TestV1SettingsMigrationPreservesAccount(t *testing.T) {
 	}
 	defer upgraded.DB.Close()
 	c = Config{Store: upgraded}
+	platforms, err := c.VerificationPlatforms(ctx)
+	if err != nil || len(platforms) != 2 || platforms[0].Enabled || platforms[1].Enabled || platforms[0].HasAPIKey || platforms[1].HasAPIKey {
+		t.Fatal("invalid default verification settings after upgrade", err)
+	}
 	if ua, err := c.UserAgent(ctx); err != nil || ua != DefaultUserAgent {
 		t.Fatalf("upgraded User-Agent = %q, error %v", ua, err)
 	}

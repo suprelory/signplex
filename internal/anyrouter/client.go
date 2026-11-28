@@ -124,9 +124,6 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 		f.Challenge = kind
 		return r, f
 	}
-	if strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge") {
-		return challenge("cloudflare")
-	}
 	const limit = 2 << 20
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -135,7 +132,16 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 	if len(raw) > limit {
 		return fail("response_too_large")
 	}
+	if outbound.TurnstilePage(raw) {
+		return r, outbound.TurnstileFailure(resp, true)
+	}
+	if strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge") {
+		return challenge("cloudflare")
+	}
 	r.Data, err = checkinrule.Decode(raw)
+	if checkinrule.TurnstileError(r.Data) {
+		return r, outbound.TurnstileFailure(resp, false)
+	}
 	if err != nil {
 		if kind := challengePage(raw); kind != "" {
 			return challenge(kind)
@@ -186,7 +192,7 @@ func challengePage(raw []byte) string {
 		case strings.Contains(s, "/cdn-cgi/challenge-platform"), strings.Contains(s, "cf-chl-"):
 			return "cloudflare"
 		case strings.Contains(s, "turnstile"):
-			return "turnstile"
+			return outbound.Turnstile
 		case strings.Contains(s, "captcha"):
 			return "captcha"
 		}

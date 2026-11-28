@@ -51,6 +51,12 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 			r.Delete("/proxies/{proxy}", s.deleteProxy)
 			r.Get("/settings", s.settings)
 			r.Put("/settings", s.updateSettings)
+			r.Route("/verification-platforms", func(r chi.Router) {
+				r.Get("/", s.verificationPlatforms)
+				r.Patch("/{provider}", s.updateVerificationPlatform)
+				r.Delete("/{provider}/credential", s.clearVerificationKey)
+				r.Post("/{provider}/balance/refresh", s.refreshVerificationBalance)
+			})
 			r.Route("/sites", func(r chi.Router) {
 				r.Get("/", s.sites)
 				r.Post("/", s.createSite)
@@ -125,7 +131,8 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 	case errors.Is(err, sql.ErrNoRows):
 		fail(w, 404, "找不到指定的资源")
 	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts),
-		errors.Is(err, service.ErrProxyInUse), errors.Is(err, service.ErrProxyChanged), errors.Is(err, service.ErrProxyName):
+		errors.Is(err, service.ErrProxyInUse), errors.Is(err, service.ErrProxyChanged), errors.Is(err, service.ErrProxyName),
+		errors.Is(err, service.ErrPlatformDisabled), errors.Is(err, service.ErrPlatformChanged):
 		fail(w, 409, err.Error())
 	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
 		fail(w, 400, "引用的配置不存在，请刷新后重新选择")

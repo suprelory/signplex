@@ -54,6 +54,7 @@ func TestAgentRouterStrictReceiptAndNoRepeatedLogin(t *testing.T) {
 		{"server error", `{"success":false,"message":"invalid password"}`, "unknown", "remote_unavailable", 503},
 		{"rate limited", `{"success":true,"data":{"checked_in":true}}`, "unknown", "rate_limit", 429},
 		{"interaction", `{"success":true,"data":{"require_2fa":true,"checked_in":true}}`, "unknown", "interaction_required", 200},
+		{"turnstile", `{"success":false,"message_key":"Turnstile verification failed, please refresh and try again!"}`, "unknown", "interaction_required", 403},
 		{"invalid JSON", `{"success":true,"data":{"checked_in":true}} {}`, "unknown", "invalid_response", 200},
 		{"redirect", "", "unknown", "redirect", 307},
 		{"HTML", "<html>login</html>", "unknown", "invalid_response", 200},
@@ -87,6 +88,9 @@ func TestAgentRouterStrictReceiptAndNoRepeatedLogin(t *testing.T) {
 			}
 			if tc.status == 429 && (run.NextTry == nil || *run.NextTry != f.Now().Unix()+600) {
 				t.Fatal("Retry-After lost")
+			}
+			if (run.Challenge == "turnstile") != (tc.name == "turnstile") {
+				t.Fatal("incorrect challenge type", run.Challenge)
 			}
 			runOne(t, f.Runner, a)
 			if _, err := f.Verify(t.Context(), run.ID); err != nil {

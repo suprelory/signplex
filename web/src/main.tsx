@@ -332,6 +332,7 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
         <RunDetail
           key={dialog.id}
           id={dialog.id}
+          sites={data?.sites ?? []}
           close={() => setDialog(null)}
           changed={() => void refresh()}
         />

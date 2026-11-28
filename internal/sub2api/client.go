@@ -60,6 +60,10 @@ func (c *Client) Request(ctx context.Context, method, path, token string, body [
 		r.Data, err = checkinrule.Decode(raw)
 	}
 	switch {
+	case outbound.TurnstilePage(raw):
+		return Response{HTTP: r.HTTP}, outbound.TurnstileFailure(resp, true)
+	case checkinrule.TurnstileError(r.Data):
+		return Response{HTTP: r.HTTP}, outbound.TurnstileFailure(resp, false)
 	case strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge"):
 		return fail("interaction_required")
 	case r.HTTP == 401 || r.HTTP == 403:

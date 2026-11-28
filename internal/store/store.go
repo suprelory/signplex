@@ -62,6 +62,9 @@ var checkinBalancesMigration string
 //go:embed migrations/016_newapi_checkin.sql
 var newAPICheckinMigration string
 
+//go:embed migrations/017_verification_platforms.sql
+var verificationPlatformsMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -216,7 +219,12 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, newAPICheckinMigration); err != nil {
 			return nil, err
 		}
+		fallthrough
 	case 16:
+		if _, err = tx.ExecContext(ctx, verificationPlatformsMigration); err != nil {
+			return nil, err
+		}
+	case 17:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

@@ -5,6 +5,7 @@ import type { SiteView } from './api'
 import { PageHead, Problem } from './ui'
 import type { Controls } from './ui'
 import { ProxiesPanel } from './proxies'
+import { VerificationPlatformsPanel } from './verification-platforms'
 
 type Settings = { user_agent: string }
 
@@ -71,6 +72,7 @@ export function GlobalSettings({ revision, sites, asOf, refresh, ui }: {
           </button>
         </div>
       </form>
+      <VerificationPlatformsPanel revision={revision} ui={ui} />
       <ProxiesPanel sites={sites} asOf={asOf} refresh={refresh} ui={ui} />
     </>
   )

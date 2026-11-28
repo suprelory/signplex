@@ -230,12 +230,16 @@ func (c *Client) request(ctx context.Context, path string, s *Session, expected 
 	switch {
 	case r.http == 429:
 		return fail("rate_limit")
-	case r.http >= 500:
-		return fail("remote_unavailable")
 	case r.http >= 300 && r.http < 400:
 		return fail("redirect")
 	case r.http == 407 && c.proxied:
 		return fail("proxy_auth")
+	case outbound.TurnstilePage(raw):
+		return r, outbound.TurnstileFailure(resp, true)
+	case checkinrule.TurnstileError(r.root):
+		return r, outbound.TurnstileFailure(resp, false)
+	case r.http >= 500:
+		return fail("remote_unavailable")
 	case interaction(r.root, raw, resp.Header):
 		return fail("interaction_required")
 	case s == nil && (r.http/100 == 2 || r.http == 400 || r.http == 401 || r.http == 403 || r.http == 422) && rejectedPassword(r.root):

@@ -1146,9 +1146,27 @@ legend,
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 10px;
 }
+.verification-panel,
 .proxy-panel {
   margin-top: 18px;
 }
+.verification-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 1px;
+  background: var(--line);
+}
+.verification-form {
+  background: white;
+  align-content: start;
+  min-width: 0;
+}
+.verification-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.verification-form dd small { display: block; color: var(--muted); }
 .proxy-table td {
   overflow-wrap: anywhere;
 }

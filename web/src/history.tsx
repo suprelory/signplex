@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import {
   ChevronRight,
   ClipboardList,
+  ExternalLink,
   ListFilter,
   ListTree,
   LoaderCircle,
   RotateCw,
 } from 'lucide-react'
-import { api, clock, completed, formatUSD, label, message, resultLabel } from './api'
+import { api, clock, completed, formatUSD, message, resultLabel } from './api'
 import type { Attempt, Batch, Page, Run, SiteView } from './api'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
@@ -155,6 +156,7 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
                     </td>
                     <td>
                       <StateTag value={run.state} />
+                      {run.challenge === 'turnstile' && <small>Turnstile</small>}
                     </td>
                     <td>{run.first_trigger === 'manual' ? '手动' : '定时'}</td>
                     <td className="numeric">
@@ -191,10 +193,12 @@ function attemptName(run: Run, attempt: Attempt) {
 
 export function RunDetail({
   id,
+  sites,
   close,
   changed,
 }: {
   id: number
+  sites: SiteView[]
   close: () => void
   changed: () => void
 }) {
@@ -203,6 +207,9 @@ export function RunDetail({
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
   const path = '/runs/' + id
+  const site = sites.find(s => s.site_id === run?.site_id)
+  const lastAction = run?.attempts?.slice().reverse().find(a => a.step !== 'verify' || a.result_code === 'interaction_required')
+  const turnstile = run && !completed(run.state) && lastAction?.challenge === 'turnstile'
   useEffect(() => {
     const ctrl = new AbortController()
     setError('')
@@ -252,7 +259,7 @@ export function RunDetail({
               {run.reason && (
                 <div>
                   <dt>原因</dt>
-                  <dd>{label(run.reason)}</dd>
+                  <dd>{resultLabel(run.reason, run.challenge)}</dd>
                 </div>
               )}
               <div>
@@ -272,7 +279,9 @@ export function RunDetail({
                 </div>
               )}
             </dl>
-            {run.receipt_only && <p className="hint">该站点仅提供签到回执。回执未能确认时，请在原站点查看当天记录。</p>}
+            {turnstile && <p className="hint">请使用「{run.account_name}」对应的账号打开原站，查看 {run.target_day} 的签到记录。如仍待签到，请在原站完成验证与签到。
+              {run.receipt_only ? '该站点仅提供签到回执。' : '完成后可返回这里点击「只读核对」。'}</p>}
+            {!turnstile && run.receipt_only && <p className="hint">该站点仅提供签到回执。回执未能确认时，请在原站点查看当天记录。</p>}
             <h3 className="attempt-heading">
               <ListTree size={17} />
               请求尝试
@@ -309,6 +318,9 @@ export function RunDetail({
         <button className="secondary" onClick={close}>
           关闭
         </button>
+        {turnstile && site && <a className="secondary" href={site.base_url} target="_blank" rel="noopener noreferrer">
+          <ExternalLink />打开原站
+        </a>}
         {run && !run.receipt_only && !completed(run.state) && (
           <button className="primary" disabled={busy} onClick={verify}>
             {busy ? <LoaderCircle className="spin" /> : <RotateCw />}只读核对
@@ -335,7 +347,7 @@ export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => v
           <button key={r.run_id} onClick={() => ui.open({ kind: 'run', id: r.run_id })}>
             <span>
               <strong>{r.account_name}</strong>
-              <small>{r.reason ? label(r.reason) : r.target_day}</small>
+              <small>{r.reason ? resultLabel(r.reason, r.challenge) : r.target_day}</small>
               {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · {reward(r)}</small>}
             </span>
             <StateTag value={r.state} />

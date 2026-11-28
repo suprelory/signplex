@@ -168,6 +168,21 @@ func Decode(raw []byte) (any, error) {
 	}
 	return value, nil
 }
+
+func TurnstileError(root any) bool {
+	obj, ok := root.(map[string]any)
+	if !ok || obj["success"] == true {
+		return false
+	}
+	for _, field := range []string{"reason", "code", "message_key", "message", "msg", "error.code", "error.message"} {
+		value, _ := Field(obj, field)
+		if text, ok := value.(string); ok && outbound.TurnstileMessage(text) {
+			return true
+		}
+	}
+	return false
+}
+
 func scalar(raw json.RawMessage) (any, bool) {
 	v, err := Decode(raw)
 	if err != nil {

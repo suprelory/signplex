@@ -237,6 +237,7 @@ func TestAnyRouterChallengeDiagnostics(t *testing.T) {
 		{"profile header", "session=sample", anyrouter.ProfilePath, "status", "cloudflare", "", 200},
 		{"profile HTML", "sample-token", anyrouter.ProfilePath, "status", "acw_sc__v2", "<html>acw_sc__v2</html>", 200},
 		{"status HTML", "sample-token", statePath, "status", "turnstile", "<html>Turnstile</html>", 403},
+		{"status error", "sample-token", statePath, "status", "turnstile", `{"success":false,"message_key":"Turnstile token is empty"}`, 200},
 		{"submission HTML", "sample-token", anyrouter.CheckinPath, "submit", "captcha", "<html>CAPTCHA</html>", 200},
 		{"verification HTML", "sample-token", statePath, "verify", "cloudflare", "<html>cf-chl-test</html>", 403},
 	} {
@@ -334,7 +335,7 @@ func TestAnyRouterV12CookieStillWorksAfterMigration(t *testing.T) {
 	// Recreate the v12 schema with a real encrypted account and finished attempts.
 	if _, err = f.DB.ExecContext(ctx, `DROP TRIGGER balance_proxy_changed; DROP TRIGGER balance_site_proxy_changed; DROP TRIGGER balance_account_changed;
 DROP TABLE account_balances; ALTER TABLE accounts DROP COLUMN balance_revision;
-ALTER TABLE attempts DROP COLUMN response_detail; ALTER TABLE runs DROP COLUMN receipt_quota;
+DROP TABLE verification_platforms; ALTER TABLE attempts DROP COLUMN response_detail; ALTER TABLE runs DROP COLUMN receipt_quota;
 ALTER TABLE anyrouter_sessions DROP COLUMN auth_mode;
 ALTER TABLE attempts DROP COLUMN challenge;
 PRAGMA user_version=12;`); err != nil {

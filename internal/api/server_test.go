@@ -59,6 +59,12 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 	request("GET", overview, "", "", nil, 401)
 	request("GET", globalSettings, "", "", nil, 401)
 	request("PUT", globalSettings, `{"user_agent":"custom"}`, "", nil, 401)
+	const platforms = "/api/v1/verification-platforms"
+	const pigeon = platforms + "/pigeonw"
+	request("GET", platforms, "", "", nil, 401)
+	request("PATCH", pigeon, `{"enabled":true}`, "", nil, 401)
+	request("DELETE", pigeon+"/credential", "", "", nil, 401)
+	request("POST", pigeon+"/balance/refresh", "", "", nil, 401)
 	request("POST", session, `{"token":"test-admin"}`, "https://different.example", nil, 403)
 	request("POST", session, `{"token":"incorrect"}`, "https://panel.example", nil, 401)
 	login := request("POST", session, `{"token":"test-admin"}`, "https://panel.example", nil, 200)
@@ -85,6 +91,27 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 	}
 	checkSettings("GET", "", "Custom/1.0")
 	checkSettings("PUT", `{"user_agent":""}`, service.DefaultUserAgent)
+	request("PATCH", pigeon, `{"enabled":true}`, "https://different.example", cookies[0], 403)
+	request("PATCH", pigeon, `{"enabled":true}`, "", cookies[0], 400)
+	request("PATCH", pigeon, `{"enabled":true,"api_key":"a\rb"}`, "", cookies[0], 400)
+	request("POST", pigeon+"/balance/refresh", "", "", cookies[0], 409)
+	request("PATCH", platforms+"/unknown", `{"enabled":true}`, "", cookies[0], 404)
+	request("POST", platforms+"/unknown/balance/refresh", "", "", cookies[0], 404)
+	resp := request("PATCH", pigeon, `{"enabled":true,"api_key":"example-platform-key"}`, "", cookies[0], 200)
+	list := request("GET", platforms, "", "", cookies[0], 200)
+	var settings []service.VerificationPlatform
+	if json.Unmarshal(list.Body.Bytes(), &settings) != nil || len(settings) != 2 || !settings[0].Enabled || !settings[0].HasAPIKey ||
+		settings[1].Enabled || settings[1].HasAPIKey || settings[0].Snapshot != nil ||
+		strings.Contains(list.Body.String()+resp.Body.String(), "example-platform-key") {
+		t.Fatal("unexpected public platform configuration")
+	}
+	for range 2 {
+		cleared := request("DELETE", pigeon+"/credential", "", "", cookies[0], 200)
+		var p service.VerificationPlatform
+		if json.Unmarshal(cleared.Body.Bytes(), &p) != nil || p.Enabled || p.HasAPIKey || p.Snapshot != nil {
+			t.Fatal("clearing should be idempotent and disable the provider")
+		}
+	}
 	request("DELETE", session, "", "https://panel.example", cookies[0], 204)
 	request("GET", overview, "", "", cookies[0], 401)
 }

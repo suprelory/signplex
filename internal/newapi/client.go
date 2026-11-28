@@ -108,29 +108,39 @@ func (c *Client) requestData(ctx context.Context, method, url string, credential
 		return fail("proxy_auth")
 	case status == 429:
 		return fail("rate_limit")
-	case status >= 500:
+	case status >= 300 && status < 400:
+		return fail("redirect")
+	}
+	limit := 2 << 20
+	if status == http.StatusUnauthorized || status >= 500 {
+		limit = 16 << 10
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	var e envelope
+	err = json.Unmarshal(body, &e)
+	if outbound.TurnstilePage(body) && readErr == nil {
+		return nil, status, outbound.TurnstileFailure(resp, true)
+	}
+	if readErr == nil && err == nil && len(body) <= limit && (e.Success == nil || !*e.Success) && outbound.TurnstileMessage(e.Key, e.Code, e.Message) {
+		return nil, status, outbound.TurnstileFailure(resp, false)
+	}
+	if status >= 500 {
 		return fail("remote_unavailable")
-	case status == 401:
-		var e envelope
-		if credentials.Token != "" && json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&e) == nil {
+	}
+	if status == http.StatusUnauthorized {
+		if err == nil && credentials.Token != "" {
 			if code := legacyAuthFailure(e.messageKey()); code != "" {
 				return fail(code)
 			}
 		}
 		return fail("auth_invalid")
-	case status >= 300 && status < 400:
-		return fail("redirect")
 	}
-	const limit = 2 << 20
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
+	if readErr != nil {
 		return fail("network")
 	}
 	if len(body) > limit {
 		return fail("response_too_large")
 	}
-	var e envelope
-	err = json.Unmarshal(body, &e)
 	if status == 403 {
 		if err == nil && e.Code == "ACCESS_TOKEN_SCOPE_DENIED" {
 			return fail("scope_denied")
@@ -160,8 +170,6 @@ func (c *Client) requestData(ctx context.Context, method, url string, credential
 			return fail("duplicate")
 		case "Check-in feature is not enabled":
 			return fail("feature_disabled")
-		case "Turnstile token is empty", "Turnstile verification failed, please refresh and try again!":
-			return fail("interaction_required")
 		}
 		return fail("business_error")
 	}

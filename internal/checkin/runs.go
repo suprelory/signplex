@@ -36,6 +36,7 @@ type Run struct {
 	Trigger      string    `json:"first_trigger"`
 	State        string    `json:"state"`
 	Reason       string    `json:"reason,omitempty"`
+	Challenge    string    `json:"challenge,omitempty"`
 	RemoteDay    string    `json:"remote_day,omitempty"`
 	Reward       *int64    `json:"reward_quota"`
 	NextTry      *int64    `json:"next_try_at"`
@@ -68,12 +69,14 @@ const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.f
 s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack,r.receipt_quota,
 CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN COALESCE(r.reward_source,'') ELSE '' END,
 s.kind='anyrouter' AND COALESCE(json_extract(CASE WHEN r.submit_version IS NULL THEN k.config ELSE r.verify_config END,'$.status_path'),'')='',
-s.base_url,COALESCE(a.proxy_id,s.proxy_id,'')
+s.base_url,COALESCE(a.proxy_id,s.proxy_id,''),
+COALESCE(CASE WHEN r.reason='interaction_required' THEN
+ (SELECT challenge FROM attempts WHERE run_id=r.id AND result_code='interaction_required' ORDER BY id DESC LIMIT 1) END,'')
 FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
 LEFT JOIN anyrouter_checkin_configs k ON k.site_id=s.id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
-	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.receiptQuota, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID)
+	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.receiptQuota, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID, &r.Challenge)
 	if err == nil && r.SiteKind == "new-api" && r.Complete() && r.Reward != nil && r.RewardValue == nil {
 		r.RewardValue, r.RewardSource = new(strconv.FormatInt(*r.Reward, 10)), "quota"
 		if *r.Reward == 0 {

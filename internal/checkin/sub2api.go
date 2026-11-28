@@ -64,7 +64,10 @@ func (w Runner) processSub2API(ctx context.Context, j claim) (Run, error) {
 	case receipt.Duplicate:
 		o.reason = "duplicate"
 	case f != nil:
-		o.reason = f.Code
+		o.reason, o.challenge = f.Code, f.Challenge
+		if f.Challenge == outbound.Turnstile {
+			o.state = "unknown"
+		}
 		if f.RetryAfter > 0 {
 			at := w.Now().Add(f.RetryAfter).Unix()
 			o.next = &at

@@ -24,7 +24,7 @@ func (w Runner) testAgent(ctx context.Context, site service.Site, a service.Acco
 	p, f := s.Profile(ctx)
 	r.HTTP = p.HTTP
 	if f != nil {
-		r.Status = f.Code
+		r.Status, r.Challenge = f.Code, f.Challenge
 		return r, nil
 	}
 	if !s.HasSession() {
@@ -238,7 +238,7 @@ func (w Runner) recordAgentLogin(ctx context.Context, j claim, r agentrouter.Rec
 			o.state, o.reason, o.day, o.accepted = "confirmed", "login_receipt", j.Day, true
 		}
 	} else {
-		o.reason = f.Code
+		o.reason, o.challenge = f.Code, f.Challenge
 		switch {
 		case f.Code == "password_rejected":
 			o.state, o.clearSubmit = "needs_action", true
@@ -317,6 +317,10 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, loc *time.Location
 		}
 		start := w.Now().Unix()
 		code, reason, earlier := fetch()
+		var challenge string
+		if f != nil {
+			challenge = f.Challenge
+		}
 		persist := context.WithoutCancel(ctx)
 		err := w.Write(persist, func(tx *sql.Tx) error {
 			if err := s.Fence(persist, tx); err != nil {
@@ -327,7 +331,7 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, loc *time.Location
 					return err
 				}
 			}
-			_, err := tx.ExecContext(persist, "INSERT INTO attempts(run_id,step,credential_version,started_at,finished_at,endpoint,http_status,result_code) VALUES (?,'verify',?,?,?,?,NULLIF(?,0),?)", j.ID, j.account.Version, start, w.Now().Unix(), path, code, reason)
+			_, err := tx.ExecContext(persist, "INSERT INTO attempts(run_id,step,credential_version,started_at,finished_at,endpoint,http_status,result_code,challenge) VALUES (?,'verify',?,?,?,?,NULLIF(?,0),?,NULLIF(?,''))", j.ID, j.account.Version, start, w.Now().Unix(), path, code, reason, challenge)
 			return err
 		})
 		if err == nil && earlier {

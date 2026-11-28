@@ -505,7 +505,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		return w.finish(ctx, j, result{state: "verifying", reason: "date_mismatch", http: status.HTTP, detail: missingTodayRecord})
 	}
 	if flags.Turnstile {
-		return w.finish(ctx, j, result{state: "needs_action", reason: "interaction_required", http: status.HTTP})
+		return w.finish(ctx, j, result{state: "needs_action", reason: "interaction_required", challenge: outbound.Turnstile, http: status.HTTP})
 	}
 	blocked, err := w.beginSubmitAt(ctx, &j, status.HTTP, newapi.CheckinPath)
 	if errors.Is(err, errLease) {
@@ -531,8 +531,10 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	}
 	o := result{state: "verifying", http: code}
 	if f != nil {
-		o.reason, o.detail = f.Code, f.Detail
-		if f.NeedsAction() {
+		o.reason, o.detail, o.challenge = f.Code, f.Detail, f.Challenge
+		if f.UncertainWrite {
+			o.state = "unknown"
+		} else if f.NeedsAction() {
 			o.state = "needs_action"
 			o.clearSubmit = true
 		}
@@ -639,7 +641,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 		r.HTTP, r.Field, r.Value, r.Day = state.HTTP, state.Field, state.Value, state.Day
 		switch {
 		case f != nil:
-			r.Status = f.Code
+			r.Status, r.Challenge = f.Code, f.Challenge
 		case state.Signed:
 			r.Status = "already_signed"
 		default:
@@ -655,7 +657,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	r.Endpoint = newapi.CapabilitiesPath
 	flags, f := client.Capabilities(ctx, s.BaseURL)
 	if f != nil {
-		r.Status, r.HTTP, r.Detail = f.Code, f.HTTP, f.Detail
+		r.Status, r.HTTP, r.Detail, r.Challenge = f.Code, f.HTTP, f.Detail, f.Challenge
 		return r, nil
 	}
 	if !flags.Enabled {
@@ -669,7 +671,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	state, f := client.Status(ctx, s.BaseURL, credentials, w.Now().In(loc).Format(time.DateOnly), loc, w.Now)
 	r.Endpoint, r.HTTP = state.Endpoint, state.HTTP
 	if f != nil {
-		r.Status, r.Detail = f.Code, f.Detail
+		r.Status, r.Detail, r.Challenge = f.Code, f.Detail, f.Challenge
 		return r, nil
 	}
 	r.Field, r.Value = "data.checked_in", json.RawMessage(strconv.FormatBool(state.Today))
@@ -685,7 +687,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	case state.Today:
 		r.Status, r.Detail = "date_mismatch", missingTodayRecord
 	case flags.Turnstile:
-		r.Status = "interaction_required"
+		r.Status, r.Challenge = "interaction_required", outbound.Turnstile
 	default:
 		r.Status = "ready"
 	}

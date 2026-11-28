@@ -19,10 +19,10 @@ func TestStatusFallbackAndValidation(t *testing.T) {
 	loc := time.FixedZone("UTC+8", 8*3600)
 	today := time.Date(2026, 11, 30, 16, 1, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		name, body, bare    string
-		http                int
-		code, detail        string
-		matched, historical bool
+		name, body, bare        string
+		http                    int
+		code, detail, challenge string
+		matched, historical     bool
 	}{
 		{name: "flat_current_in_site_timezone", body: checked, matched: true},
 		{name: "unknown_try_bare", body: unknown, bare: checked, matched: true},
@@ -41,7 +41,14 @@ func TestStatusFallbackAndValidation(t *testing.T) {
 		{name: "bad_date", body: `{"success":true,"data":{"stats":{"checked_in_today":true,"records":[{"checkin_date":"private-response-value"}]}}}`, code: "invalid_response", detail: "data.stats.records[].checkin_date 应为有效日期"},
 		{name: "invalid_json", body: "<html>private-response-value</html>", code: "invalid_response", detail: "不是有效的 JSON"},
 		{name: "business_failure", body: `{"success":false,"message":"private-response-value"}`, code: "business_error"},
-		{name: "interaction", body: `{"success":false,"message":"Turnstile token is empty"}`, code: "interaction_required"},
+		{name: "interaction", body: `{"success":false,"message":"Turnstile token is empty"}`, code: "interaction_required", challenge: "turnstile"},
+		{name: "translated_error", http: 400, body: `{"success":false,"message":"Turnstile 校验失败，请刷新重试！"}`, code: "interaction_required", challenge: "turnstile"},
+		{name: "turnstile_html", http: 403, body: `<html><div class="cf-turnstile"></div></html>`, code: "interaction_required", challenge: "turnstile"},
+		{name: "service_unavailable_challenge", http: 503, body: `<html><div class="cf-turnstile"></div></html>`, code: "interaction_required", challenge: "turnstile"},
+		{name: "service_unavailable", http: 503, body: `<html>temporarily unavailable</html>`, code: "remote_unavailable"},
+		{name: "generic_cloudflare", http: 403, body: `<html><div class="cf-chl-test"></div></html>`, code: "forbidden"},
+		{name: "plain_forbidden", http: 403, body: `{}`, code: "forbidden"},
+		{name: "other_captcha", body: `{"success":false,"message":"CAPTCHA required"}`, code: "business_error"},
 		{name: "unauthorized", body: unknown, http: 401, code: "auth_invalid"},
 		{name: "rate_limited", body: unknown, http: 429, code: "rate_limit"},
 		{name: "missing_route", body: unknown, http: 404, code: "http_error"},
@@ -87,7 +94,7 @@ func TestStatusFallbackAndValidation(t *testing.T) {
 				t.Fatalf("status %+v, requests %d", s, reads.Load())
 			}
 			if tc.code != "" {
-				if f == nil || f.Code != tc.code || f.HTTP != httpCode || !strings.Contains(f.Detail, tc.detail) || strings.Contains(f.Detail, "private-response-value") {
+				if f == nil || f.Code != tc.code || f.HTTP != httpCode || f.Challenge != tc.challenge || !strings.Contains(f.Detail, tc.detail) || strings.Contains(f.Detail, "private-response-value") {
 					t.Fatalf("unexpected failure %+v", f)
 				}
 			} else if f != nil || (s.Match != nil) != tc.matched || s.Match != nil && s.Match.Day != day {
