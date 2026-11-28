@@ -7,7 +7,7 @@ SignPlex 是自托管的 HTTP 签到面板，支持 New API、提供签到接口
 解压对应平台的发布包，运行 `signplex`（Windows 为 `signplex.exe`），在浏览器打开 http://127.0.0.1:8080。首次启动会创建数据库和主密钥。[下载发行包](https://github.com/suprelory/SignPlex/releases)
 
 1. 在「签到总览」选择「添加站点」，选择类型并填写地址、站点时区和默认签到时间。日常计划可以直接选择时间，也可以填写五字段 Cron。「随机延迟窗口（分钟）」默认为 0。
-2. 进入站点详情，选择「添加账号」，填写名称和账号凭据。New API 使用控制台访问令牌，新版 PAT 需要 `wallet:read` 和 `wallet:write`，查看余额另需 `profile:read`。使用旧版 `access_token` 的站点如要求 `New-Api-User`，请同时填写「站点用户 ID」。Sub2API 填写 `auth_token`，AnyRouter 填写本人账号的访问令牌或登录 Cookie，AgentRouter 填写用户名或邮箱及密码。
+2. 进入站点详情，选择「添加账号」，填写名称和账号凭据。New API 使用控制台访问令牌，新版 PAT 需要 `wallet:read` 和 `wallet:write`，查看余额另需 `profile:read`。使用旧版 `access_token` 的站点如要求 `New-Api-User`，请同时填写「站点用户 ID」。Sub2API 填写 `auth_token`，AnyRouter 填写 `session=xxx` Cookie 和站点用户 ID，AgentRouter 填写用户名或邮箱及密码。
 3. 使用「测试连接」检查账号，或选择「立即签到」。站点级「站点签到」会运行该站点的全部启用账号，并列出逐账号结果。
 4. 在「账号总览」点击「下次运行时间」下方的计划，可切换为继承站点、每天定时或自定义 Cron。要调整站点默认计划，点击站点名称进入详情，选择「编辑站点」。
 5. 在「执行记录」按站点、账号、业务日期筛选。展开任务可以查看请求尝试、奖励以及异常原因，对未确认的结果进行只读核对。
@@ -40,7 +40,7 @@ New API 的签到奖励也按这个比例显示为 USD。执行记录和任务�
 
 启用并保存平台密钥后，签到遇到支持的 Turnstile 校验会自动创建任务、查询结果并提交验证 token。两家同时启用时先调用 PigeonW，失败后尝试 SolverQ。New API 自动读取 Site Key；AnyRouter、AgentRouter 在接口明确拒绝时携带验证结果重试一次；Sub2API 二开需在站点的「签到接口 → Turnstile 验证」填写 Site Key 和 token 字段。已签到、测试连接及只读核对不会创建验证任务。「执行记录 → 详情」可查看平台、耗时和结果。[Turnstile 任务调用说明](docs/verification-platforms-design.md)
 
-目前仅支持应用接口的 Turnstile，不处理 reCAPTCHA、`acw_sc__v2` 或需要 clearance Cookie 的整页访问验证。无法自动处理时保留原站入口和只读核对。原站请求沿用账号生效代理；平台通过服务端默认出站线路访问。SolverQ 返回 UA 时，仅使用其 token 的请求采用该 UA。反向代理需允许等待任务完成，Nginx 可配置 `proxy_read_timeout 300s;`，批量任务较多时应进一步延长。
+验证平台仅用于应用接口的 Turnstile，不接入 reCAPTCHA 或需要 clearance Cookie 的整页访问验证。AnyRouter 的已知 `acw_sc__v2` 防护由 Go 客户端在签到前本地计算，无需验证平台。无法自动处理时保留原站入口和只读核对。原站请求沿用账号生效代理；平台通过服务端默认出站线路访问。SolverQ 返回 UA 时，仅使用其 token 的请求采用该 UA。反向代理需允许等待任务完成，Nginx 可配置 `proxy_read_timeout 300s;`，批量任务较多时应进一步延长。
 
 ### Sub2API 二开站点
 
@@ -68,18 +68,22 @@ New API 的签到奖励也按这个比例显示为 USD。执行记录和任务�
 
 ### AnyRouter 类站点
 
-在「添加账号」或「更换凭据」的「Access Token 或 Cookie」中粘贴本人账号的一种凭据。站点详情会显示识别出的类型。升级后，原有 Cookie 账号可以直接使用。
+在「添加账号」或「更换凭据」中填写本人账号的以下信息：
 
-| 凭据 | 填写方式 | 签到请求 |
+| 配置 | 填写方式 | 用途 |
 | --- | --- | --- |
-| 访问令牌 | 粘贴令牌原文或 `Bearer <令牌>` | 使用 `Authorization: Bearer …`，向 `/api/user/checkin` 提交一次空体 POST |
-| 登录 Cookie | 粘贴 `session=…` 或 `Cookie: session=…; preference=…` | 使用 Cookie，向 `/api/user/sign_in` 提交 `{}`。仅当路由明确缺失或明确不接受 POST 时，才向 `/api/user/checkin` 提交一次空体 POST。站点轮换的 Cookie 会按账号加密保存 |
+| Cookie | `session=xxx`（也接受 `Cookie: session=xxx`） | 账号登录会话，只填写 session 这一项 |
+| 站点用户 ID | 正整数，可从本站请求的 `New-Api-User` 请求头中获取 | 必填，必须与 Cookie 所属账号一致 |
 
-点「测试连接」可通过 `GET /api/user/self` 核实用户 ID，站点明确要求 ID 时可在账号设置中补填。资料或状态查询遇到 `acw_sc__v2` 等浏览器验证时，执行详情会显示验证发生的步骤、HTTP 状态和「本次尚未提交签到」。若已尝试提交，详情会提示结果待确认。点击「打开原站」可核实当日记录，配置了每日状态接口的站点还可点击「只读核对」。
+每次签到先通过账号生效代理匿名访问站点的 `/login`，获取 `acw_tc`、`cdn_sec_tc` 等防护 Cookie，并计算支持的 `acw_sc__v2` 挑战。随后将防护 Cookie 与账号 session 合并，携带 `New-Api-User` 校验 `GET /api/user/self`，再向 `POST /api/user/sign_in` 提交 `{}`。仅当首选路由明确缺失或明确不接受 POST 时，才向 `/api/user/checkin` 提交一次空体 POST。
+
+「测试连接」也会准备防护 Cookie，然后只读取资料和可选状态。防护 Cookie 按本次账号操作隔离，不持久保存或跨账号复用。未知的 ACW 算法及需要浏览器的防护仍会提示「需要交互验证」。执行详情显示失败路径、HTTP 状态及是否已经提交签到；提交后遇到验证页不会自动重发 POST。
+
+升级后，原访问令牌账号需通过「更换凭据」填写 Cookie 和用户 ID。已有 Cookie 账号若未填写用户 ID，请在「编辑账号」中补齐；已核实的 ID 会预填供确认。已有记录和账号身份绑定保留。
 
 如果站点提供每日状态 GET，在「编辑站点」开启「启用签到状态查询」，填写路径和点分状态字段，例如 `data.checked`。服务会在提交前查询、提交后核对。查询参数支持 `{date}`，跨日核对可填写返回业务日期的字段。默认从提交回执的 `data.reward` 读取奖励，也可改用站点自己的数字或文本字段。
 
-Cookie 首选接口返回 `success=true`、消息为空且缺少奖励时，当日任务记为「已核实」，新增签到数为零。明确新签但缺少奖励值时，若同一次操作取得完整的前后余额与累计用量，执行记录会标注美元估算值。同期充值等入账也可能计入估算。账号余额优先按站点公布的比例换算，缺少比例时按 500,000 quota/USD，账号总览会注明换算来源。[AnyRouter 接入设计](docs/anyrouter-design.md) · [协议参考源码](https://github.com/suprelory/octopus-plus)
+Cookie 首选接口返回 `success=true`、消息为空且缺少奖励时，当日任务记为「已核实」，新增签到数为零。明确新签但缺少奖励值时，若同一次操作取得完整的前后余额与累计用量，执行记录会标注美元估算值。同期充值等入账也可能计入估算。账号余额优先按站点公布的比例换算，缺少比例时按 500,000 quota/USD，账号总览会注明换算来源。[AnyRouter 接入设计](docs/anyrouter-design.md) · [anyrouter-check-in](https://github.com/millylee/anyrouter-check-in) · [Octopus Plus](https://github.com/suprelory/octopus-plus)
 
 ### AgentRouter 类站点
 

@@ -18,13 +18,14 @@ import (
 )
 
 type Client struct {
-	base    *url.URL
-	http    *http.Client
-	ua      func(context.Context) (string, error)
-	proxied bool
-	bearer  string
-	state   routersession.State
-	now     func() time.Time
+	base       *url.URL
+	http       *http.Client
+	ua         func(context.Context) (string, error)
+	proxied    bool
+	state      routersession.State
+	protection routersession.State
+	pinnedUA   string
+	now        func() time.Time
 	// Renew the operation lease before each request. Save any rotation on receipt of
 	// headers, even when the body is truncated or the server rejects the request.
 	renew   func(context.Context) *outbound.Failure
@@ -38,10 +39,7 @@ func New(base string, route outbound.Route, credential Credential, ua func(conte
 	if route.Transport != nil {
 		rt = route.Transport
 	}
-	c := &Client{base: u, http: outbound.NewHTTPClient(rt), proxied: route.Key != "", bearer: credential.Bearer, state: credential.Cookies, ua: ua, now: now, renew: renew, save: save, secrets: map[string]bool{}}
-	if c.bearer != "" {
-		c.secrets[c.bearer] = true
-	}
+	c := &Client{base: u, http: outbound.NewHTTPClient(rt), proxied: route.Key != "", state: authenticationCookies(credential.Cookies), ua: ua, now: now, renew: renew, save: save, secrets: map[string]bool{}}
 	for _, e := range c.state {
 		c.secrets[e.Value] = true
 	}
@@ -53,7 +51,7 @@ func (c *Client) safeReward(data any, path string, value *string) *string {
 		return nil
 	}
 	if v, _ := checkinrule.Field(data, path); v != nil {
-		if _, number := v.(json.Number); number && c.bearer == "" {
+		if _, number := v.(json.Number); number {
 			return value
 		}
 	}
@@ -74,16 +72,21 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 	if f := c.renew(ctx); f != nil {
 		return r, f
 	}
-	if c.bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+c.bearer)
-	} else {
-		cookies := c.state.Cookies(c.base, req.URL, c.now())
-		if len(cookies) == 0 {
-			return r, &outbound.Failure{Code: "cookie_missing"}
+	cookies := c.state.Cookies(c.base, req.URL, c.now())
+	hasSession := false
+	for _, cookie := range cookies {
+		if cookie.Name == "session" && cookie.Value != "" {
+			hasSession = true
 		}
-		for _, cookie := range cookies {
-			req.AddCookie(cookie)
-		}
+	}
+	if !hasSession {
+		return r, &outbound.Failure{Code: "cookie_missing"}
+	}
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	for _, cookie := range c.protection.Cookies(c.base, req.URL, c.now()) {
+		req.AddCookie(cookie)
 	}
 	req.Header.Set("Origin", c.base.Scheme+"://"+c.base.Host)
 	req.Header.Set("Referer", c.base.String()+"/console")
@@ -94,7 +97,7 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 		req.Header.Set("Content-Type", "application/json")
 	}
 	routersession.SetUserID(req, id)
-	resp, f := outbound.Send(c.http, c.ua, c.proxied, req)
+	resp, f := outbound.Send(c.http, c.userAgent, c.proxied, req)
 	if f != nil {
 		r.HTTP = f.HTTP
 		return r, f
@@ -108,15 +111,24 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 	for _, e := range updates {
 		c.secrets[e.Value] = true
 	}
-	if c.bearer == "" {
-		changed, err := c.state.Merge(c.base, req.URL, updates, c.now())
-		if err != nil {
-			return fail("session_invalid")
+	var authUpdates, shieldUpdates []*http.Cookie
+	for _, cookie := range updates {
+		if protectionCookie(cookie.Name) {
+			shieldUpdates = append(shieldUpdates, cookie)
+		} else {
+			authUpdates = append(authUpdates, cookie)
 		}
-		if changed {
-			if f = c.save(context.WithoutCancel(ctx), c.state); f != nil {
-				return fail(f.Code)
-			}
+	}
+	if _, err := c.protection.Merge(c.base, req.URL, shieldUpdates, c.now()); err != nil {
+		return fail("protection_invalid")
+	}
+	changed, err := c.state.Merge(c.base, req.URL, authUpdates, c.now())
+	if err != nil {
+		return fail("session_invalid")
+	}
+	if changed {
+		if f = c.save(context.WithoutCancel(ctx), c.state); f != nil {
+			return fail(f.Code)
 		}
 	}
 	challenge := func(kind string) (checkinrule.Response, *outbound.Failure) {
@@ -293,14 +305,10 @@ func integer(root any, path string) *int64 {
 
 func (c *Client) Profile(ctx context.Context, expected int64) (Profile, *outbound.Failure) {
 	id := expected
-	r, f := c.request(ctx, http.MethodGet, ProfilePath, id, nil)
-	if id == 0 && f != nil && f.Code == "remote_user_id_required" {
-		u, _ := url.Parse(c.base.String() + ProfilePath)
-		id = routersession.CandidateID(c.state.Cookies(c.base, u, c.now()))
-		if id > 0 {
-			r, f = c.request(ctx, http.MethodGet, ProfilePath, id, nil)
-		}
+	if id <= 0 {
+		return Profile{}, &outbound.Failure{Code: "remote_user_id_required"}
 	}
+	r, f := c.request(ctx, http.MethodGet, ProfilePath, id, nil)
 	p := Profile{HTTP: r.HTTP}
 	if f != nil {
 		return p, f

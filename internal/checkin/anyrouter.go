@@ -24,6 +24,11 @@ func (w Runner) testAnyRouter(ctx context.Context, site service.Site, a service.
 		return r, nil
 	}
 	defer session.Close(ctx)
+	r.HTTP, f = session.PrepareProtection(ctx)
+	if f != nil {
+		r.Status, r.Challenge, r.Endpoint = f.Code, f.Challenge, anyrouter.ProtectionPath
+		return r, nil
+	}
 	profile, f := session.Profile(ctx)
 	r.HTTP = profile.HTTP
 	if f != nil {
@@ -55,8 +60,12 @@ func (w Runner) testAnyRouter(ctx context.Context, site service.Site, a service.
 // Record the preceding read or submission and open the next status attempt in one
 // transaction. An interrupted submit can then only be followed by a read from the snapshot.
 func (w Runner) beginAnyRouterStatus(ctx context.Context, j *claim, previous result) error {
-	now := w.Now()
 	endpoint, _, _ := strings.Cut(j.site.AnyRouter.StatusPath, "?")
+	return w.beginAnyRouterRead(ctx, j, previous, endpoint)
+}
+
+func (w Runner) beginAnyRouterRead(ctx context.Context, j *claim, previous result, endpoint string) error {
+	now := w.Now()
 	step, state := "status", "checking"
 	if j.verify {
 		step, state = "verify", "verifying"
@@ -128,6 +137,18 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim) (Run, error) {
 	}
 	defer session.Close(ctx)
 	j.anyRouterSession = session
+	protectionHTTP, f := session.PrepareProtection(ctx)
+	if f != nil {
+		o := w.readFailure(j, f)
+		o.http = protectionHTTP
+		return w.finish(ctx, j, o)
+	}
+	if err := w.beginAnyRouterRead(ctx, &j, result{http: protectionHTTP, reason: "protection_ready"}, anyrouter.ProfilePath); err != nil {
+		if errors.Is(err, errLease) {
+			return get(ctx, w.DB, j.ID)
+		}
+		return Run{}, err
+	}
 	before, f := session.Profile(ctx)
 	before, f, err = turnstileRead(ctx, w, &j, anyrouter.ProfilePath, before, f, session.Profile)
 	if err != nil {
@@ -152,10 +173,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim) (Run, error) {
 	}
 
 	var receipt anyrouter.Receipt
-	paths := []string{anyrouter.CheckinPath}
-	if j.account.AnyRouterAuth == anyrouter.CookieAuth {
-		paths = []string{anyrouter.SignInPath, anyrouter.CheckinPath}
-	}
+	paths := []string{anyrouter.SignInPath, anyrouter.CheckinPath}
 	for i, path := range paths {
 		blocked, err := w.beginSubmitAt(ctx, &j, httpCode, path)
 		if errors.Is(err, errLease) {

@@ -16,8 +16,6 @@ import (
 	"signplex/internal/secret"
 )
 
-const anyRouterBearerScope = "anyrouter/bearer/"
-
 func (c Config) sealCredentials(site Site, a *Account, input AccountTokens) (box, fingerprint []byte, err error) {
 	if site.Kind == customhttp.Kind {
 		return c.sealCustomCredentials(site, a, input)
@@ -26,13 +24,7 @@ func (c Config) sealCredentials(site Site, a *Account, input AccountTokens) (box
 		return nil, nil, InvalidInput("自定义凭据仅用于自定义 HTTP 账号")
 	}
 	if input.AccessToken != nil {
-		if site.Kind != anyrouter.Kind {
-			return nil, nil, InvalidInput("access_token 字段仅用于 AnyRouter 账号")
-		}
-		if input.Token != "" || input.Cookie != "" {
-			return nil, nil, InvalidInput("AnyRouter 账号请只填写一个凭据字段")
-		}
-		input.Token = *input.AccessToken
+		return nil, nil, InvalidInput("access_token 字段已停用；AnyRouter 请填写 Cookie 和站点用户 ID")
 	}
 	if site.Kind == agentrouter.Kind {
 		return c.sealAgentCredentials(*a, input)
@@ -41,22 +33,15 @@ func (c Config) sealCredentials(site Site, a *Account, input AccountTokens) (box
 		return nil, nil, InvalidInput("只有 AgentRouter 账号使用用户名和密码")
 	}
 	if site.Kind == anyrouter.Kind {
-		if input.Cookie != "" && input.Token != "" || input.Refresh != "" || input.AuthToken != "" || input.ExpiresAt != nil {
-			return nil, nil, InvalidInput("AnyRouter 账号请填写一种凭据：Access Token 或 Cookie")
+		if input.Token != "" || input.AccessToken != nil || input.Refresh != "" || input.AuthToken != "" || input.ExpiresAt != nil {
+			return nil, nil, InvalidInput("AnyRouter 账号仅接受 Cookie，格式为 session=xxx")
 		}
-		var credential anyrouter.Credential
-		if input.Cookie != "" {
-			credential.Cookies, err = routersession.ImportCookie(input.Cookie)
-		} else {
-			credential, err = anyrouter.ParseCredential(input.Token)
+		if a.RemoteUserID <= 0 {
+			return nil, nil, InvalidInput("AnyRouter 账号必须填写站点用户 ID（New-Api-User）")
 		}
+		credential, err := anyrouter.ParseCredential(input.Cookie)
 		if err != nil {
 			return nil, nil, InvalidInput(err.Error())
-		}
-		if credential.Bearer != "" {
-			a.AnyRouterAuth = anyrouter.BearerAuth
-			scope := anyRouterBearerScope + site.ID
-			return c.Vault.Seal(scope, a.ID, credential.Bearer), c.Vault.Fingerprint(scope, credential.Bearer), nil
 		}
 		a.AnyRouterAuth = anyrouter.CookieAuth
 		box, fingerprint = c.sealCookieState(*a, credential.Cookies)
@@ -137,6 +122,12 @@ func (c Config) OpenAnyRouterSession(ctx context.Context, site Site, a Account, 
 			if current.Version != a.Version {
 				return cookieFailure("credential_changed")
 			}
+			if current.AnyRouterAuth != anyrouter.CookieAuth {
+				return cookieFailure("anyrouter_cookie_required")
+			}
+			if current.RemoteUserID <= 0 {
+				return cookieFailure("remote_user_id_required")
+			}
 			if current.NeedsCredentials {
 				return cookieFailure(current.CookieStatus)
 			}
@@ -149,17 +140,11 @@ func (c Config) OpenAnyRouterSession(ctx context.Context, site Site, a Account, 
 			if err != nil {
 				return err
 			}
-			scope := "cookie/" + site.ID
-			if current.AnyRouterAuth == anyrouter.BearerAuth {
-				scope = anyRouterBearerScope + site.ID
-			}
-			raw, err := c.Vault.Token(scope, a.ID, current.Box)
+			raw, err := c.Vault.Token("cookie/"+site.ID, a.ID, current.Box)
 			if err != nil || raw == "" {
 				return cookieFailure("credential_unreadable")
 			}
-			if current.AnyRouterAuth == anyrouter.BearerAuth {
-				credential.Bearer = raw
-			} else if json.Unmarshal([]byte(raw), &credential.Cookies) != nil {
+			if json.Unmarshal([]byte(raw), &credential.Cookies) != nil {
 				return cookieFailure("credential_unreadable")
 			}
 			s.account = current
@@ -243,10 +228,7 @@ func (s *AnyRouterSession) recordFailure(ctx context.Context, f *outbound.Failur
 
 func (s *AnyRouterSession) Profile(ctx context.Context) (anyrouter.Profile, *outbound.Failure) {
 	s.verifiedID = 0
-	expected := s.account.VerifiedUserID
-	if expected == 0 {
-		expected = s.account.RemoteUserID
-	}
+	expected := s.account.RemoteUserID
 	p, f := s.client.Profile(ctx, expected)
 	if f != nil {
 		if f.Code == "identity_changed" && s.account.VerifiedUserID == 0 {
@@ -262,6 +244,11 @@ func (s *AnyRouterSession) Profile(ctx context.Context) (anyrouter.Profile, *out
 	}
 	s.verifiedID, s.account.VerifiedUserID = p.ID, p.ID
 	return p, nil
+}
+
+func (s *AnyRouterSession) PrepareProtection(ctx context.Context) (int, *outbound.Failure) {
+	code, f := s.client.PrepareProtection(ctx)
+	return code, s.recordFailure(ctx, f)
 }
 
 func (s *AnyRouterSession) Status(ctx context.Context, cfg anyrouter.Config, day string, loc *time.Location) (checkinrule.Status, *outbound.Failure) {

@@ -2,7 +2,6 @@ package anyrouter
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 
 	"signplex/internal/routersession"
@@ -10,48 +9,21 @@ import (
 
 const (
 	CookieAuth = "cookie"
-	BearerAuth = "bearer"
+	BearerAuth = "bearer" // Legacy database value; these accounts must replace their credentials.
 )
 
 type Credential struct {
-	Bearer  string
 	Cookies routersession.State
 }
 
-// RFC 6750 permits trailing "=" padding in an opaque bearer token.
-var bearerSyntax = regexp.MustCompile(`^[a-zA-Z0-9._~+/\-]+=*$`)
-
 func ParseCredential(raw string) (Credential, error) {
-	value := strings.Trim(raw, " ")
-	invalid := errors.New("请输入单行 Access Token 或 Cookie，例如 session=…")
+	invalid := errors.New("请填写 Cookie，格式为 session=xxx；防护 Cookie 由系统自动获取")
 	if len(raw) > 16384 || strings.IndexFunc(raw, func(r rune) bool { return r < 32 || r >= 127 }) >= 0 {
 		return Credential{}, invalid
 	}
-	prefix, rest, _ := strings.Cut(value, " ")
-	if strings.EqualFold(prefix, "Bearer") {
-		value = strings.TrimLeft(rest, " ")
-	} else if !bearerSyntax.MatchString(value) || isSessionCookie(value) {
-		state, err := routersession.ImportCookie(value)
-		if err != nil {
-			return Credential{}, invalid
-		}
-		return Credential{Cookies: state}, nil
-	}
-	if !bearerSyntax.MatchString(value) {
+	state, err := routersession.ImportCookie(raw)
+	if err != nil || len(state) != 1 || state[0].Name != "session" || state[0].Value == "" {
 		return Credential{}, invalid
 	}
-	return Credential{Bearer: value}, nil
-}
-
-// A session cookie can itself have a value made entirely of base64 padding.
-func isSessionCookie(value string) bool {
-	name, _, ok := strings.Cut(value, "=")
-	if !ok {
-		return false
-	}
-	switch strings.ToLower(name) {
-	case "session", "token", "auth_token", "access_token", "jwt", "jwt_token":
-		return true
-	}
-	return false
+	return Credential{Cookies: state}, nil
 }

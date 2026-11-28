@@ -182,7 +182,7 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		j.started = now
 		endpoint := ""
 		if j.site.Kind == anyrouter.Kind && !(j.verify && j.site.AnyRouter.StatusPath == "") {
-			endpoint = anyrouter.ProfilePath
+			endpoint = anyrouter.ProtectionPath
 		}
 		if j.site.Kind == customhttp.Kind && j.site.CustomHTTP.Status != nil {
 			endpoint = j.site.CustomHTTP.Status.Request.Path

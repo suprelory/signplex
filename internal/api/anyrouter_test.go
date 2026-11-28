@@ -18,6 +18,11 @@ func TestAnyRouterWebCredentialsAndAnonymousRate(t *testing.T) {
 	var posts atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/app/login":
+			if r.Header.Get("Cookie") != "" || r.Header.Get("New-Api-User") != "" {
+				t.Error("authenticated protection request")
+			}
+			fmt.Fprint(w, "<html>Login</html>")
 		case "/app/api/status":
 			if r.Header.Get("Cookie") != "" || r.Header.Get("New-Api-User") != "" {
 				t.Error("credentials in public rate lookup")
@@ -58,8 +63,8 @@ func TestAnyRouterWebCredentialsAndAnonymousRate(t *testing.T) {
 		call("POST", accounts, body, 400, nil)
 	}
 	var a service.Account
-	call("POST", accounts, `{"name":"one","cookie":"Cookie: session=test-secret-import; opt=dark"}`, 201, &a)
-	call("POST", accounts, `{"name":"duplicate","cookie":"opt=dark; session=test-secret-import"}`, 409, nil)
+	call("POST", accounts, `{"name":"one","cookie":"Cookie: session=test-secret-import","remote_user_id":"9007199254740993"}`, 201, &a)
+	call("POST", accounts, `{"name":"duplicate","cookie":"session=test-secret-import","remote_user_id":"9007199254740993"}`, 409, nil)
 	one := accounts + "/" + a.ID
 	call("PATCH", base, `{"kind":"new-api"}`, 409, nil)
 	var test checkin.AccountTest
@@ -92,119 +97,110 @@ func TestAnyRouterWebCredentialsAndAnonymousRate(t *testing.T) {
 	}
 }
 
-func TestAnyRouterAccessTokenThroughWebAPI(t *testing.T) {
+func TestAnyRouterLegacyTokenRequiresAtomicCookieReplacement(t *testing.T) {
 	const token = "test-secret-access=="
-	var cookieMode atomic.Bool
-	var rejected atomic.Bool
-	var posts atomic.Int32
+	var calls, posts atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/status" {
-			if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
-				t.Error("account credentials reached the public quota endpoint")
+		calls.Add(1)
+		if r.URL.Path == anyrouter.ProtectionPath || r.URL.Path == "/api/status" {
+			if r.Header.Get("Cookie") != "" || r.Header.Get("New-Api-User") != "" || r.Header.Get("Authorization") != "" {
+				t.Error("credentials reached public endpoint")
 			}
 			fmt.Fprint(w, `{"success":true,"data":{"quota_per_unit":500000}}`)
 			return
 		}
-		if cookieMode.Load() {
-			if r.Header.Get("Cookie") != "session=test-secret-cookie" || r.Header.Get("Authorization") != "" {
-				t.Error("credential replacement mixed the two modes")
-			}
-		} else {
-			if r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("Cookie") != "" {
-				t.Error("bearer did not remain the only authentication method")
-			}
-			http.SetCookie(w, &http.Cookie{Name: "session", Value: "test-secret-unrelated", Path: "/"})
+		if r.Header.Get("Cookie") != "session=test-secret-cookie" || r.Header.Get("Authorization") != "" || r.Header.Get("New-Api-User") != "71" {
+			t.Error("incorrect cookie or user ID")
 		}
 		switch r.URL.Path {
 		case anyrouter.ProfilePath:
-			if rejected.Load() {
-				fmt.Fprint(w, `{"success":false,"message_key":"auth.access_token_invalid"}`)
-				return
-			}
 			fmt.Fprint(w, `{"success":true,"data":{"id":71,"quota":750000}}`)
-		case "/state":
-			fmt.Fprintf(w, `{"success":true,"checked":%t}`, posts.Load() != 0)
-		case anyrouter.CheckinPath:
+		case anyrouter.SignInPath:
 			body, _ := io.ReadAll(r.Body)
-			if r.Method != http.MethodPost || len(body) != 0 || r.Header.Get("New-API-User") != "71" {
-				t.Error("invalid bearer check-in")
+			if r.Method != http.MethodPost || string(body) != "{}" {
+				t.Error("incorrect primary submission")
 			}
 			posts.Add(1)
-			fmt.Fprintf(w, `{"success":true,"data":{"reward":%q}}`, token)
+			fmt.Fprint(w, `{"success":true,"message":"签到成功"}`)
 		default:
 			t.Errorf("unexpected endpoint %s", r.URL.Path)
-			http.NotFound(w, r)
 		}
 	}))
 	defer upstream.Close()
 	runner := testRunner(t)
 	call := credentialRequest(t, New(runner, ""))
 	var site service.Site
-	call("POST", "/sites", fmt.Sprintf(`{"name":"bearer","kind":"anyrouter","base_url":%q,"timezone":"UTC","default_cron":"0 8 * * *","allow_http":true,"anyrouter":{"status_path":"/state","status_rule":{"field":"checked"}}}`, upstream.URL), 201, &site)
+	call("POST", "/sites", fmt.Sprintf(`{"name":"legacy","kind":"anyrouter","base_url":%q,"timezone":"UTC","default_cron":"0 8 * * *","allow_http":true}`, upstream.URL), 201, &site)
 	accounts := "/sites/" + site.ID + "/accounts"
-	call("POST", accounts, `{"name":"mixed","access_token":"sample-access","token":"sample-alias"}`, 400, nil)
-	var a service.Account
-	call("POST", accounts, fmt.Sprintf(`{"name":"one","access_token":%q}`, token), 201, &a)
-	if a.AnyRouterAuth != anyrouter.BearerAuth {
-		t.Fatal("created account did not identify its credential type")
+	for _, body := range []string{
+		`{"name":"one","access_token":"test-secret-access","remote_user_id":"71"}`,
+		`{"name":"one","token":"test-secret-access","remote_user_id":"71"}`,
+		`{"name":"one","cookie":"session=test-secret-cookie"}`,
+		`{"name":"one","cookie":"session=test-secret-cookie","remote_user_id":null}`,
+		`{"name":"one","cookie":"session=test-secret-cookie","remote_user_id":0}`,
+	} {
+		call("POST", accounts, body, 400, nil)
 	}
-	call("POST", accounts, fmt.Sprintf(`{"name":"duplicate","token":%q}`, "Bearer "+token), 409, nil)
+	var a service.Account
+	call("POST", accounts, `{"name":"one","cookie":"session=test-secret-cookie","remote_user_id":"71"}`, 201, &a)
+	// Emulate a pre-upgrade Bearer account without changing its credential version.
+	box := runner.Vault.Seal("anyrouter/bearer/"+site.ID, a.ID, token)
+	if _, err := runner.DB.Exec("UPDATE accounts SET token_box=?,remote_user_id=NULL WHERE id=?", box, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.DB.Exec("UPDATE anyrouter_sessions SET auth_mode='bearer',verified_user_id=71 WHERE account_id=?", a.ID); err != nil {
+		t.Fatal(err)
+	}
 	path := accounts + "/" + a.ID
+	var list []service.Account
+	call("GET", accounts, "", 200, &list)
+	if len(list) != 1 || !list[0].NeedsCredentials || list[0].CookieStatus != "anyrouter_cookie_required" {
+		t.Fatal(list)
+	}
 	var test checkin.AccountTest
 	call("POST", path+"/test", "", 200, &test)
-	if test.Status != "ready" || test.VerifiedUserID != 71 {
+	if test.Status != "anyrouter_cookie_required" || calls.Load() != 0 {
 		t.Fatal(test)
-	}
-	var balance service.AccountBalance
-	call("GET", path+"/balance", "", 200, &balance)
-	if balance.USD != nil || posts.Load() != 0 {
-		t.Fatal("testing the account populated its balance")
 	}
 	var batch checkin.Batch
 	call("POST", path+"/runs", "", 200, &batch)
-	if batch.NewlySigned != 1 || len(batch.Accounts) != 1 || batch.Accounts[0].RewardValue != nil {
-		t.Fatal("unexpected bearer check-in result")
+	if len(batch.Accounts) != 1 || batch.Accounts[0].Reason != "anyrouter_cookie_required" || calls.Load() != 0 {
+		t.Fatal(batch)
 	}
-	call("GET", path+"/balance", "", 200, &balance)
-	if balance.USD == nil || *balance.USD != "1.500000" {
-		t.Fatal(balance)
-	}
-	call("POST", path+"/runs", "", 200, nil)
-	if posts.Load() != 1 {
-		t.Fatal("duplicate submission")
+	oldRun := batch.Accounts[0].ID
+	for _, body := range []string{
+		`{"access_token":"test-secret-access"}`,
+		`{"cookie":"session=test-secret-cookie"}`,
+		`{"cookie":"session=test-secret-cookie","remote_user_id":"72"}`,
+		`{"cookie":"session=test-secret-cookie","remote_user_id":null}`,
+	} {
+		call("PUT", path+"/credential", body, 400, nil)
 	}
 	stored, err := service.AccountByID(t.Context(), runner.DB, a.ID)
-	if err != nil || bytes.Contains(stored.Box, []byte(token)) {
-		t.Fatal("token storage error", err)
+	if err != nil || stored.Version != 1 || !bytes.Equal(stored.Box, box) {
+		t.Fatal("invalid replacement changed legacy credential", err)
 	}
-	if _, err = runner.Vault.Token("cookie/"+site.ID, a.ID, stored.Box); err == nil {
-		t.Fatal("cookie encryption purpose could read bearer")
-	}
-	call("PUT", path+"/credential", `{"access_token":"session=test-secret-cookie"}`, 200, nil)
-	cookieMode.Store(true)
-	var accountsAfter []service.Account
-	call("GET", accounts, "", 200, &accountsAfter)
-	if len(accountsAfter) != 1 || accountsAfter[0].Version != 2 || accountsAfter[0].AnyRouterAuth != anyrouter.CookieAuth || accountsAfter[0].VerifiedUserID != 71 {
+	call("PUT", path+"/credential", `{"cookie":"session=test-secret-cookie","remote_user_id":"71"}`, 200, nil)
+	list = nil
+	call("GET", accounts, "", 200, &list)
+	if len(list) != 1 || list[0].Version != 2 || list[0].AnyRouterAuth != anyrouter.CookieAuth || list[0].VerifiedUserID != 71 || list[0].RemoteUserID != 71 || list[0].NeedsCredentials {
 		t.Fatal("replacement lost account binding or type")
 	}
+	call("PATCH", path, `{"remote_user_id":null}`, 400, nil)
 	call("POST", path+"/test", "", 200, &test)
-	if test.Status != "already_signed" {
+	if !test.SessionValid || posts.Load() != 0 {
 		t.Fatal(test)
 	}
-	call("PUT", path+"/credential", fmt.Sprintf(`{"access_token":%q}`, "Bearer "+token), 200, nil)
-	cookieMode.Store(false)
-	call("POST", path+"/test", "", 200, &test)
-	if test.Status != "already_signed" || test.VerifiedUserID != 71 {
-		t.Fatal(test)
+	call("POST", path+"/runs", "", 200, &batch)
+	if batch.NewlySigned != 1 || batch.Accounts[0].ID != oldRun || posts.Load() != 1 {
+		t.Fatal(batch)
 	}
-	rejected.Store(true)
-	call("POST", path+"/test", "", 200, &test)
-	if test.Status != "auth_invalid" || test.HTTP != http.StatusOK || test.Endpoint != anyrouter.ProfilePath {
-		t.Fatal(test)
-	}
-	call("GET", accounts, "", 200, &accountsAfter)
-	if len(accountsAfter) != 1 || !accountsAfter[0].NeedsCredentials || posts.Load() != 1 {
-		t.Fatal("invalidated bearer did not request replacement")
-	}
+	call("GET", fmt.Sprintf("/runs/%d", oldRun), "", 200, nil)
+	before := calls.Load()
 	call("GET", "/overview", "", 200, nil)
+	call("GET", path+"/balance", "", 200, nil)
+	call("POST", path+"/runs", "", 200, nil)
+	if posts.Load() != 1 || calls.Load() != before {
+		t.Fatal("page view or repeated check-in issued a network request")
+	}
 }

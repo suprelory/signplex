@@ -1,6 +1,6 @@
 # Turnstile 任务调用与平台配置
 
-SignPlex 在签到执行器中调用 PigeonW 和 SolverQ 的 Turnstile 服务。管理员分别控制平台启用状态和 API Key。手动、站点批量及定时签到共用同一流程；连接测试、打开列表、读取余额及「只读核对」不会创建验证任务。只接入 Turnstile token，不接入 reCAPTCHA、`cf_clearance` 或 `acw_sc__v2` 求解。[平台 API 参考](verification-platforms-api.md)
+SignPlex 在签到执行器中调用 PigeonW 和 SolverQ 的 Turnstile 服务。管理员分别控制平台启用状态和 API Key。手动、站点批量及定时签到共用同一流程；连接测试、打开列表、读取余额及「只读核对」不会创建验证任务。平台只用于 Turnstile token，不接入 reCAPTCHA、`cf_clearance` 或 `acw_sc__v2` 求解。AnyRouter 的已知 ACW 挑战在客户端本地计算，详见 [AnyRouter 设计](anyrouter-design.md)。[平台 API 参考](verification-platforms-api.md)
 
 ## 配置与调用顺序
 
@@ -25,7 +25,7 @@ SignPlex 在签到执行器中调用 PigeonW 和 SolverQ 的 Turnstile 服务。
 | --- | --- |
 | New API | 先读 `/api/status` 和当日签到状态。已签直接结束；未签且 `data.turnstile_check=true` 时，取 `data.turnstile_site_key` 创建任务，然后在签到 POST 的查询参数 `turnstile` 中提交 token |
 | New API 未公布开关 | 如果签到接口明确返回 Turnstile 中间件拒绝，记录拒绝后取得 Site Key，再携带 token 提交一次 |
-| AnyRouter | 保留资料校验、可选状态查询及原有 Cookie/Bearer 路径。遇到明确 Turnstile 拒绝时，从 `/api/status` 读取 Site Key，携带 `turnstile` 查询参数重试该步骤一次 |
+| AnyRouter | 使用 Cookie 和用户 ID，先准备防护 Cookie，再执行资料校验、可选状态查询及 Cookie 签到路径。遇到明确 Turnstile 拒绝时，从 `/api/status` 读取 Site Key，携带 `turnstile` 查询参数重试该步骤一次 |
 | AgentRouter | 保留每日登录即签到协议。只有登录被明确的 Turnstile 校验拒绝，且没有签发 Cookie 时，才携带 `turnstile` 查询参数再登录一次。收到有效回执后继续原有记录与余额流程 |
 | Sub2API 二开 | 在站点的「签到接口 → Turnstile 验证」中配置 Site Key、页面路径和 token 字段。查询明确未签后创建任务，按配置将 token 放入签到 POST 的 JSON 或查询参数 |
 

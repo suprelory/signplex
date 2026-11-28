@@ -19,7 +19,16 @@ import (
 
 func routerFixture(t *testing.T, handler http.HandlerFunc, rules *anyrouter.Config) *fixture {
 	t.Helper()
-	f := setup(t, handler)
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/prefix"+anyrouter.ProtectionPath {
+			if r.Method != "GET" || r.Header.Get("Cookie") != "" || r.Header.Get("New-Api-User") != "" || r.Header.Get("Authorization") != "" {
+				t.Error("authenticated protection request")
+			}
+			fmt.Fprint(w, "<html>Login</html>")
+			return
+		}
+		handler(w, r)
+	})
 	kind := anyrouter.Kind
 	site, err := f.EditSite(t.Context(), f.site.ID, service.SiteEdit{Kind: &kind, AnyRouter: rules})
 	if err != nil {
@@ -28,9 +37,9 @@ func routerFixture(t *testing.T, handler http.HandlerFunc, rules *anyrouter.Conf
 	f.site = site
 	return f
 }
-func (f *fixture) cookieAccount(t *testing.T, name, cookie string) service.Account {
+func (f *fixture) cookieAccount(t *testing.T, name, cookie string, id int64) service.Account {
 	t.Helper()
-	a, err := f.CreateAccount(t.Context(), f.site.ID, name, "", 0, "", service.AccountTokens{Cookie: cookie})
+	a, err := f.CreateAccount(t.Context(), f.site.ID, name, "", id, "", service.AccountTokens{Cookie: cookie})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,8 +121,8 @@ func TestAnyRouterFallbackRotationRewardAndIsolation(t *testing.T) {
 	if _, err := f.SetUserAgent(ctx, "Cookie-Test"); err != nil {
 		t.Fatal(err)
 	}
-	first := f.cookieAccount(t, "one", "Cookie: session=imported==")
-	f.cookieAccount(t, "two", "session=second")
+	first := f.cookieAccount(t, "one", "Cookie: session=imported==", 23)
+	f.cookieAccount(t, "two", "session=second", 44)
 	preview, err := f.TestAccount(ctx, first.ID)
 	if err != nil || !preview.SessionValid || preview.VerifiedUserID != 23 || preview.HasStatusQuery == nil || *preview.HasStatusQuery || primary.Load() != 0 {
 		t.Fatal(preview, err)
@@ -131,6 +140,10 @@ func TestAnyRouterFallbackRotationRewardAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := h[0].Attempts
+	if len(steps) != 4 || steps[0].Endpoint != anyrouter.ProtectionPath || steps[0].Code != "protection_ready" {
+		t.Fatal(steps)
+	}
+	steps = steps[1:]
 	if len(steps) != 3 || steps[0].Endpoint != anyrouter.ProfilePath || steps[1].Endpoint != anyrouter.SignInPath || steps[1].HTTP == nil || *steps[1].HTTP != 405 || steps[1].Code != "endpoint_missing" || steps[2].Endpoint != anyrouter.CheckinPath {
 		t.Fatal(steps)
 	}
@@ -194,7 +207,7 @@ func TestAnyRouterSubmissionEvidence(t *testing.T) {
 				w.WriteHeader(tc.http)
 				io.WriteString(w, tc.body)
 			}, nil)
-			a := f.cookieAccount(t, "user", "session=private")
+			a := f.cookieAccount(t, "user", "session=private", 7)
 			run := runOne(t, f.Runner, a)
 			if run.State != tc.state || posts.Load() != int32(tc.posts) {
 				t.Fatal(run, posts.Load())
@@ -247,7 +260,7 @@ func TestAnyRouterCheckedStatusReceiptAndRecovery(t *testing.T) {
 					t.Error("unexpected route")
 				}
 			}, rules)
-			a := f.cookieAccount(t, "sample", "session=jar")
+			a := f.cookieAccount(t, "sample", "session=jar", 5)
 			r := runOne(t, f.Runner, a)
 			if r.State != tc.state || r.ReceiptOnly || r.RewardValue == nil || *r.RewardValue != tc.reward || r.RewardSource != tc.source || posts.Load() != int32(tc.posts) {
 				t.Fatal(r, posts.Load())
@@ -260,7 +273,6 @@ func TestAnyRouterRestartsAfterPost(t *testing.T) {
 	for _, tc := range []struct{ name, credential, path string }{
 		{"cookie primary", "session=active", anyrouter.SignInPath},
 		{"cookie fallback", "session=active", anyrouter.CheckinPath},
-		{"bearer", "sample-access", anyrouter.CheckinPath},
 	} {
 		for _, query := range []bool{false, true} {
 			t.Run(fmt.Sprint(tc.name, "-", query), func(t *testing.T) {
@@ -295,7 +307,7 @@ func TestAnyRouterRestartsAfterPost(t *testing.T) {
 					}
 				}, cfg)
 				ctx := t.Context()
-				a, err := f.CreateAccount(ctx, f.site.ID, "account", "", 0, "", service.AccountTokens{Token: tc.credential})
+				a, err := f.CreateAccount(ctx, f.site.ID, "account", "", 8, "", service.AccountTokens{Cookie: tc.credential})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -408,7 +420,7 @@ func TestAnyRouterDatedRecoveryPreservesReceipt(t *testing.T) {
 			ctx := t.Context()
 			late, _ := time.Parse(time.RFC3339, today+"T23:59:55Z")
 			f.clock.Store(late.Unix())
-			a := f.cookieAccount(t, "sample", "session=opaque")
+			a := f.cookieAccount(t, "sample", "session=opaque", 3)
 			first := runOne(t, f.Runner, a)
 			if first.State != "verifying" || first.NextTry == nil || *first.NextTry != late.Unix()+60 || first.RewardValue != nil {
 				t.Fatal(first)
@@ -468,7 +480,7 @@ func TestAnyRouterMidnightAndPostBoundary(t *testing.T) {
 			now = f.clock
 			tm, _ := time.Parse(time.RFC3339, today+"T23:59:59Z")
 			now.Store(tm.Unix())
-			a := f.cookieAccount(t, "one", "session=active")
+			a := f.cookieAccount(t, "one", "session=active", 8)
 			r := runOne(t, f.Runner, a)
 			if r.Complete() || r.RewardValue != nil || posts.Load() != 1 {
 				t.Fatal(r)
@@ -521,7 +533,7 @@ func TestAnyRouterEstimateAfterDurableResult(t *testing.T) {
 					t.Errorf("unexpected request %s", r.URL.Path)
 				}
 			}, nil)
-			a := f.cookieAccount(t, "one", "session=private")
+			a := f.cookieAccount(t, "one", "session=private", 9)
 			r := runOne(t, f.Runner, a)
 			if r.State != tc.state || r.NewlySigned != (tc.state == "signed") || tc.want == "" && r.RewardValue != nil || tc.want != "" && (r.RewardValue == nil || *r.RewardValue != tc.want || r.RewardSource != "balance_estimate_usd") {
 				t.Fatal(r)

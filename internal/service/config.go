@@ -214,6 +214,11 @@ func scanAccount(r scanner) (a Account, err error) {
 	if err == nil && fields != nil {
 		err = json.Unmarshal(fields, &a.CustomCredentialFields)
 	}
+	if err == nil && a.AnyRouterAuth == anyrouter.BearerAuth {
+		a.NeedsCredentials, a.CookieStatus = true, "anyrouter_cookie_required"
+	} else if err == nil && a.AnyRouterAuth == anyrouter.CookieAuth && a.RemoteUserID == 0 {
+		a.CookieStatus = "remote_user_id_required"
+	}
 	return
 }
 func AccountByID(ctx context.Context, q store.Queryer, id string) (Account, error) {
@@ -387,6 +392,9 @@ func (c Config) AddAccount(ctx context.Context, siteID, name, token, override st
 	return c.CreateAccount(ctx, siteID, name, override, remoteUserID, proxyID, AccountTokens{Token: token})
 }
 func (c Config) CreateAccount(ctx context.Context, siteID, name, override string, remoteUserID int64, proxyID string, input AccountTokens) (a Account, err error) {
+	if input.RemoteUserID != nil {
+		return a, InvalidInput("创建账号时请使用账号的站点用户 ID 字段")
+	}
 	a = Account{ID: secret.ID(), SiteID: siteID, Name: strings.TrimSpace(name), RemoteUserID: remoteUserID, ProxyID: proxyID, Override: override, Enabled: true, Version: 1}
 	if remoteUserID < 0 {
 		return a, InvalidInput("站点用户 ID 必须是正整数")
@@ -447,6 +455,15 @@ func (c Config) SetCredentials(ctx context.Context, id string, input AccountToke
 		if err != nil {
 			return err
 		}
+		if input.RemoteUserID != nil {
+			if s.Kind != anyrouter.Kind || *input.RemoteUserID <= 0 {
+				return InvalidInput("更换凭据时仅 AnyRouter 可指定正整数站点用户 ID")
+			}
+			if a.VerifiedUserID > 0 && a.VerifiedUserID != *input.RemoteUserID {
+				return InvalidInput("此账号已绑定其他站点用户 ID")
+			}
+			a.RemoteUserID = *input.RemoteUserID
+		}
 		box, fingerprint, err := c.sealCredentials(s, &a, input)
 		if err != nil {
 			return err
@@ -469,7 +486,7 @@ func (c Config) SetCredentials(ctx context.Context, id string, input AccountToke
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE accounts SET token_box=?,token_fingerprint=?,credential_version=credential_version+1 WHERE id=?", box, fingerprint, id)
+		_, err = tx.ExecContext(ctx, "UPDATE accounts SET token_box=?,token_fingerprint=?,remote_user_id=NULLIF(?,0),credential_version=credential_version+1 WHERE id=?", box, fingerprint, a.RemoteUserID, id)
 		return err
 	})
 }
@@ -502,6 +519,9 @@ func (c Config) EditAccount(ctx context.Context, id string, e AccountEdit) (a Ac
 		}
 		if s.Kind == customhttp.Kind && e.RemoteUserID != nil {
 			return InvalidInput("请通过自定义凭据字段配置站点用户 ID")
+		}
+		if s.Kind == anyrouter.Kind && e.RemoteUserID != nil && *e.RemoteUserID <= 0 {
+			return InvalidInput("AnyRouter 账号必须填写站点用户 ID（New-Api-User）")
 		}
 		if e.RemoteUserID != nil && *e.RemoteUserID != a.RemoteUserID {
 			if s.Kind == sub2api.Kind {

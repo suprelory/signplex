@@ -82,9 +82,10 @@ func (s *Site) saveRules(ctx context.Context, tx *sql.Tx) error {
 
 // AccountTokens is a complete manual credential replacement. Only encrypted values are stored.
 type AccountTokens struct {
+	RemoteUserID                      *int64 // Optional atomic AnyRouter Cookie + user-ID replacement.
 	CustomCredentials                 map[string]string
 	Username, Password                *string
-	AccessToken                       *string // AnyRouter accepts a bearer token or a Cookie header in this field.
+	AccessToken                       *string // Legacy field, rejected for AnyRouter; use Cookie instead.
 	Token, AuthToken, Refresh, Cookie string
 	ExpiresAt                         *int64
 }

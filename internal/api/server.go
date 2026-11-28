@@ -447,11 +447,19 @@ func (s server) editAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) rotate(w http.ResponseWriter, r *http.Request) {
-	var b credentialsInput
+	var b struct {
+		credentialsInput
+		RemoteUserID json.RawMessage `json:"remote_user_id"`
+	}
 	if !decode(w, r, &b) {
 		return
 	}
 	tokens, e := b.tokens()
+	if e == nil && b.RemoteUserID != nil {
+		var id int64
+		id, e = parseRemoteUserID(b.RemoteUserID)
+		tokens.RemoteUserID = &id
+	}
 	if e == nil {
 		e = s.runner.SetCredentials(r.Context(), accountID(r), tokens)
 	}

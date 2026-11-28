@@ -47,7 +47,7 @@ func TestAnyRouterCredentialReplacementFencesInFlightRotation(t *testing.T) {
 		fmt.Fprint(w, `{"success":true,"data":{"id":55,"quota":1}}`)
 	}, nil)
 	defer unblock()
-	a := f.cookieAccount(t, "one", "session=original")
+	a := f.cookieAccount(t, "one", "session=original", 55)
 	if r, e := f.TestAccount(ctx, a.ID); e != nil || r.Status != "session_valid" {
 		t.Fatal(r, e)
 	}
@@ -123,14 +123,22 @@ func TestAnyRouterUserIDAndExpiredSession(t *testing.T) {
 		fmt.Fprintf(w, `{"success":true,"data":{"id":%q}}`, id)
 	}, nil)
 	ctx := t.Context()
-	a := f.cookieAccount(t, "sample", "session=opaque")
-	if r, e := f.TestAccount(ctx, a.ID); e != nil || r.Status != "remote_user_id_required" || calls.Load() != 1 {
-		t.Fatal(r, e)
+	if _, e := f.CreateAccount(ctx, f.site.ID, "missing ID", "", 0, "", service.AccountTokens{Cookie: "session=opaque"}); e == nil {
+		t.Fatal("accepted missing user ID")
 	}
-	if e := f.SetCredentials(ctx, a.ID, service.AccountTokens{Cookie: "session=opaque; user_id=77"}); e != nil {
+	a := f.cookieAccount(t, "sample", "session=opaque", 77)
+	// Existing Cookie accounts without an explicitly configured ID are blocked locally.
+	if _, e := f.DB.Exec("UPDATE accounts SET remote_user_id=NULL WHERE id=?", a.ID); e != nil {
 		t.Fatal(e)
 	}
-	if r, e := f.TestAccount(ctx, a.ID); e != nil || !r.SessionValid || r.VerifiedUserID != 77 || calls.Load() != 3 {
+	if r, e := f.TestAccount(ctx, a.ID); e != nil || r.Status != "remote_user_id_required" || calls.Load() != 0 {
+		t.Fatal(r, e)
+	}
+	id := int64(77)
+	if e := f.SetCredentials(ctx, a.ID, service.AccountTokens{Cookie: "session=opaque", RemoteUserID: &id}); e != nil {
+		t.Fatal(e)
+	}
+	if r, e := f.TestAccount(ctx, a.ID); e != nil || !r.SessionValid || r.VerifiedUserID != 77 || calls.Load() != 1 {
 		t.Fatal(r, e)
 	}
 	if e := f.SetCredentials(ctx, a.ID, service.AccountTokens{Cookie: "session=another"}); e != nil {
@@ -185,7 +193,7 @@ func TestAnyRouterStatusGateAndRetryAfter(t *testing.T) {
 			t.Error("unexpected fallback")
 		}
 	}, &anyrouter.Config{StatusPath: "/state", StatusRule: &checkinrule.StatusRule{Field: "checked", Signed: json.RawMessage("true")}})
-	a := f.cookieAccount(t, "sample", "session=test")
+	a := f.cookieAccount(t, "sample", "session=test", 77)
 	if r := runOne(t, f.Runner, a); r.State != "needs_action" || r.Reason != "status_mapping" || posts.Load() != 0 {
 		t.Fatal(r)
 	}
@@ -219,7 +227,7 @@ func TestAnyRouterFallbackRechecksConfig(t *testing.T) {
 		}
 		http.NotFound(w, r)
 	}, nil)
-	a := f.cookieAccount(t, "one", "session=private")
+	a := f.cookieAccount(t, "one", "session=private", 9)
 	if r := runOne(t, f.Runner, a); r.Reason != "config_changed" {
 		t.Fatal(r)
 	}
@@ -235,11 +243,11 @@ func TestAnyRouterChallengeDiagnostics(t *testing.T) {
 		httpStatus                                   int
 	}{
 		{"profile header", "session=sample", anyrouter.ProfilePath, "status", "cloudflare", "", 200},
-		{"profile HTML", "sample-token", anyrouter.ProfilePath, "status", "acw_sc__v2", "<html>acw_sc__v2</html>", 200},
-		{"status HTML", "sample-token", statePath, "status", "turnstile", "<html>Turnstile</html>", 403},
-		{"status error", "sample-token", statePath, "status", "turnstile", `{"success":false,"message_key":"Turnstile token is empty"}`, 200},
-		{"submission HTML", "sample-token", anyrouter.CheckinPath, "submit", "captcha", "<html>CAPTCHA</html>", 200},
-		{"verification HTML", "sample-token", statePath, "verify", "cloudflare", "<html>cf-chl-test</html>", 403},
+		{"profile HTML", "session=sample", anyrouter.ProfilePath, "status", "acw_sc__v2", "<html>acw_sc__v2</html>", 200},
+		{"status HTML", "session=sample", statePath, "status", "turnstile", "<html>Turnstile</html>", 403},
+		{"status error", "session=sample", statePath, "status", "turnstile", `{"success":false,"message_key":"Turnstile token is empty"}`, 200},
+		{"submission HTML", "session=sample", anyrouter.SignInPath, "submit", "captcha", "<html>CAPTCHA</html>", 200},
+		{"verification HTML", "session=sample", statePath, "verify", "cloudflare", "<html>cf-chl-test</html>", 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var posts atomic.Int32
@@ -261,14 +269,14 @@ func TestAnyRouterChallengeDiagnostics(t *testing.T) {
 					fmt.Fprint(w, `{"success":true,"data":{"id":31}}`)
 				case statePath:
 					fmt.Fprint(w, `{"success":true,"checked":false}`)
-				case anyrouter.CheckinPath:
+				case anyrouter.SignInPath:
 					fmt.Fprint(w, `{"success":true}`)
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, path)
 				}
 			}, &anyrouter.Config{StatusPath: statePath + "?day={date}", StatusRule: &checkinrule.StatusRule{Field: "checked"}})
 			ctx := t.Context()
-			a, err := f.CreateAccount(ctx, f.site.ID, "account", "", 0, "", service.AccountTokens{Token: tc.credential})
+			a, err := f.CreateAccount(ctx, f.site.ID, "account", "", 31, "", service.AccountTokens{Cookie: tc.credential})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -329,7 +337,7 @@ func TestAnyRouterV12CookieStillWorksAfterMigration(t *testing.T) {
 		}
 	}, nil)
 	ctx := t.Context()
-	a := f.cookieAccount(t, "original account", "session=original")
+	a := f.cookieAccount(t, "original account", "session=original", 27)
 	run := runOne(t, f.Runner, a)
 	stored, err := service.AccountByID(ctx, f.DB, a.ID)
 	if err != nil || run.State != "signed" || stored.VerifiedUserID != 27 {
@@ -360,7 +368,7 @@ PRAGMA user_version=12;`); err != nil {
 		t.Fatal("migration changed the credential or its identity", err)
 	}
 	history, err := w.History(ctx, f.site.ID, a.ID, run.Day, run.ID)
-	if err != nil || len(history) != 1 || history[0].State != "signed" || len(history[0].Attempts) != 2 {
+	if err != nil || len(history) != 1 || history[0].State != "signed" || len(history[0].Attempts) != 3 {
 		t.Fatal(history, err)
 	}
 	for _, attempt := range history[0].Attempts {

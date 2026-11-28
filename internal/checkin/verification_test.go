@@ -223,7 +223,7 @@ func TestRouterTurnstileSubmission(t *testing.T) {
 			var a service.Account
 			if kind == "anyrouter" {
 				f = routerFixture(t, handler, &anyrouter.Config{})
-				a = f.cookieAccount(t, "member", "session=account-secret")
+				a = f.cookieAccount(t, "member", "session=account-secret", 42)
 			} else {
 				f = agentFixture(t, handler)
 				a = f.agentAccount(t, "member")
@@ -396,7 +396,7 @@ func TestRejectedSolvedTokenDoesNotCreateMoreTasks(t *testing.T) {
 			switch kind {
 			case "anyrouter":
 				f = routerFixture(t, handler, &anyrouter.Config{})
-				a = f.cookieAccount(t, "member", "session=secret")
+				a = f.cookieAccount(t, "member", "session=secret", 42)
 			case "agentrouter":
 				f = agentFixture(t, handler)
 				a = f.agentAccount(t, "member")
@@ -456,7 +456,7 @@ func TestAnyRouterProfileVerificationUsesGETThenSigns(t *testing.T) {
 			fmt.Fprint(w, `{"success":true,"message":"签到成功"}`)
 		}
 	}, &anyrouter.Config{})
-	a := f.cookieAccount(t, "member", "session=secret")
+	a := f.cookieAccount(t, "member", "session=secret", 42)
 	creates := installVerification(t, f, false, nil)
 	r := runOne(t, f.Runner, a)
 	if r.State != "signed" || gets.Load() != 3 || posts.Load() != 1 || creates.Load() != 1 {
