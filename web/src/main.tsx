@@ -3,7 +3,6 @@ import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity,
-  CalendarClock,
   CalendarDays,
   Check,
   ChevronRight,
@@ -17,6 +16,8 @@ import {
   PanelsTopLeft,
   Radio,
   RefreshCw,
+  Settings,
+  UsersRound,
   X,
 } from 'lucide-react'
 import { api, clock, message } from './api'
@@ -24,16 +25,19 @@ import type { Overview, Session } from './api'
 import { Brand, Empty, Problem } from './ui'
 import type { Controls, DialogState } from './ui'
 import { Dashboard } from './dashboard'
-import { Schedules, SiteDetail, Sites } from './sites'
-import { AccountEditor, SiteEditor } from './editors'
+import { SiteDetail, Sites } from './sites'
+import { Accounts } from './accounts'
+import { AccountEditor, AccountPlanEditor, SiteEditor } from './editors'
 import { BatchResult, History, RunDetail } from './history'
+import { GlobalSettings } from './settings'
 import './styles.css'
 
 const nav = [
   { path: '/', label: '签到总览', icon: LayoutDashboard },
   { path: '/sites', label: '站点与账号', icon: Globe2 },
-  { path: '/schedule', label: '签到计划', icon: CalendarClock },
+  { path: '/accounts', label: '账号总览', icon: UsersRound },
   { path: '/runs', label: '执行记录', icon: ClipboardList },
+  { path: '/settings', label: '全局设置', icon: Settings },
 ]
 function subscribe(change: () => void) {
   window.addEventListener('hashchange', change)
@@ -83,19 +87,24 @@ function Login({ setSession }: { setSession: (s: Session) => void }) {
 }
 
 function Workspace({ session, setSession }: { session: Session; setSession: (s: Session) => void }) {
-  const route = useSyncExternalStore(subscribe, getRoute)
+  const path = useSyncExternalStore(subscribe, getRoute)
+  const route = path === '/schedule' ? '/accounts' : path
+  useEffect(() => {
+    if (path !== route) window.location.replace('#' + route)
+  }, [path, route])
   const section = '/' + (route.split('/')[1] || '')
   const current = nav.find((n) => n.path === section)
   const [data, setData] = useState<Overview | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [manualRefresh, setManualRefresh] = useState(0)
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const request = useRef(0)
   const notify = (text: string, error = false) => setNotice({ text, error })
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (manual = false) => {
     const seq = ++request.current
     setLoading(true)
     try {
@@ -104,6 +113,7 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
         setData(next)
         setError('')
         setRevision((n) => n + 1)
+        if (manual) setManualRefresh((n) => n + 1)
       }
     } catch (err) {
       if (seq === request.current) setError(message(err))
@@ -240,7 +250,7 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
               aria-label="刷新数据"
               title={data ? '上次更新 ' + clock(data.as_of) : '刷新数据'}
               disabled={loading}
-              onClick={() => void refresh()}
+              onClick={() => void refresh(true)}
             >
               <RefreshCw size={16} className={loading ? 'spin' : ''} />
             </button>
@@ -274,12 +284,14 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
             <Dashboard {...{ data, ui }} />
           ) : route === '/sites' ? (
             <Sites sites={data.sites} ui={ui} />
+          ) : route === '/accounts' ? (
+            <Accounts sites={data.sites} {...{ manualRefresh, ui }} />
           ) : site ? (
             <SiteDetail {...{ site, ui }} />
-          ) : route === '/schedule' ? (
-            <Schedules sites={data.sites} ui={ui} />
           ) : route === '/runs' ? (
             <History sites={data.sites} {...{ revision, ui }} />
+          ) : route === '/settings' ? (
+            <GlobalSettings revision={revision} ui={ui} />
           ) : (
             <section className="panel">
               <Empty title={siteId ? '站点不存在' : '页面不存在'}>
@@ -296,6 +308,14 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
       </nav>
       {dialog?.kind === 'site' && (
         <SiteEditor site={dialog.site} close={() => setDialog(null)} saved={saved} />
+      )}
+      {dialog?.kind === 'plan' && (
+        <AccountPlanEditor
+          site={dialog.site}
+          account={dialog.account}
+          close={() => setDialog(null)}
+          saved={saved}
+        />
       )}
       {(dialog?.kind === 'account' || dialog?.kind === 'token') && (
         <AccountEditor

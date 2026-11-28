@@ -48,6 +48,7 @@ button:disabled {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 select:focus-visible {
   outline: 3px solid #a898fb;
   outline-offset: 3px;
@@ -261,7 +262,6 @@ time,
 .quiet,
 .check-field,
 .attempt-heading,
-.schedule-default,
 .auth-box > p {
   display: flex;
   align-items: center;
@@ -823,12 +823,49 @@ tbody tr:hover {
 a.identity:hover strong {
   color: var(--violet);
 }
+.accounts-panel .table-scroll {
+  border-radius: inherit;
+}
+.accounts-table th:last-child {
+  text-align: right;
+}
+.accounts-table td {
+  overflow-wrap: anywhere;
+}
+.account-run-time time {
+  white-space: nowrap;
+}
+.account-plan {
+  display: flex;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 3px 0;
+  text-align: left;
+  font-size: 12px;
+}
+.account-plan svg {
+  width: 13px;
+  height: 13px;
+}
 .site-icon {
+  position: relative;
+  overflow: hidden;
   width: 34px;
   height: 34px;
   font-weight: 640;
   border-radius: 9px;
   font-size: 15px;
+}
+.site-icon img {
+  position: absolute;
+  inset: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  object-fit: contain;
+  opacity: 0;
+}
+.site-icon img[data-loaded='true'] {
+  opacity: 1;
 }
 .tag {
   display: inline-flex;
@@ -966,23 +1003,6 @@ a.identity:hover strong {
   font-size: 13px;
   color: var(--muted);
 }
-.inline-note .text-link {
-  display: inline-flex;
-  margin-left: 5px;
-}
-.schedule-panel + .schedule-panel {
-  margin-top: 18px;
-}
-.schedule-default {
-  padding: 13px 22px;
-  flex-wrap: wrap;
-  gap: 8px;
-  color: #6d657b;
-  font-size: 12px;
-}
-.schedule-default .tag {
-  margin-left: 5px;
-}
 .filters,
 .pager {
   display: flex;
@@ -1079,6 +1099,7 @@ legend,
   font-weight: 560;
 }
 .field input,
+.field textarea,
 .inline-field input {
   padding: 10px 11px;
   border: 1px solid #d8d6e1;
@@ -1087,6 +1108,10 @@ legend,
   color: var(--ink);
   background: white;
   font-weight: 400;
+}
+.field textarea {
+  resize: vertical;
+  line-height: 1.5;
 }
 .field input:read-only {
   background: #f6f5f8;
@@ -1358,7 +1383,8 @@ form > .problem,
   }
   .mobile-nav {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     position: fixed;
     bottom: 0;
     left: 0;
@@ -1431,6 +1457,11 @@ form > .problem,
   }
   .tools {
     gap: 7px;
+    flex-shrink: 1;
+    min-width: 0;
+  }
+  .tools .icon-button {
+    flex-shrink: 0;
   }
   .date {
     font-size: 10px;
@@ -1538,6 +1569,55 @@ form > .problem,
     min-width: 130px;
     max-width: 210px;
     white-space: normal;
+  }
+  .accounts-table,
+  .accounts-table tbody {
+    display: block;
+  }
+  .accounts-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .accounts-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 12px 16px;
+    padding: 15px;
+  }
+  .accounts-table tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .accounts-table td {
+    padding: 0;
+    border: 0;
+    white-space: normal;
+  }
+  .accounts-table td:first-child strong {
+    font-size: 15px;
+  }
+  .accounts-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+    margin-bottom: 3px;
+  }
+  .accounts-table .account-action {
+    grid-area: 1 / 2;
+  }
+  .accounts-table .account-site {
+    grid-column: 1 / -1;
+  }
+  .account-run-time time {
+    white-space: normal;
+  }
+  .accounts-table .identity {
+    min-width: 0;
+    max-width: none;
   }
   .search input {
     width: 104px;

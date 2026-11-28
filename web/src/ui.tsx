@@ -1,13 +1,14 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowUpRight, Box, Check, CircleAlert, OctagonPause, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { completed, label } from './api'
+import { completed, label, sitePath } from './api'
 import type { Account, Batch, SiteView } from './api'
 
 export type DialogState =
   | { kind: 'site'; site?: SiteView }
   | { kind: 'account' | 'token'; site: SiteView; account?: Account }
+  | { kind: 'plan'; site: SiteView; account: Account }
   | { kind: 'run'; id: number }
   | { kind: 'batch'; batch: Batch }
 export interface Controls {
@@ -29,7 +30,7 @@ export function PageHead({
   sub,
   children,
 }: {
-  title: string
+  title: ReactNode
   sub?: string
   children?: ReactNode
 }) {
@@ -83,7 +84,7 @@ export function Empty({
     </div>
   )
 }
-export function StateTag({ value }: { value?: string }) {
+export function StateTag({ value, emptyLabel = '未执行' }: { value?: string; emptyLabel?: string }) {
   const tone = completed(value)
     ? 'good'
     : ['failed', 'needs_action', 'unknown', 'expired'].includes(value ?? '')
@@ -94,7 +95,7 @@ export function StateTag({ value }: { value?: string }) {
   return (
     <span className={'tag ' + tone}>
       <i />
-      {value ? label(value) : '未执行'}
+      {value ? label(value) : emptyLabel}
     </span>
   )
 }
@@ -108,9 +109,21 @@ export function Enabled({ on }: { on: boolean }) {
 }
 export function SiteIcon({ site }: { site: SiteView }) {
   const tone = (site.name.codePointAt(0) ?? 0) % 4
+  const src = '/api/v1' + sitePath(site) + '/icon?v=' + encodeURIComponent(site.base_url)
+  const [loaded, setLoaded] = useState('')
   return (
     <span className={'site-icon tint-' + tone} aria-hidden="true">
-      {Array.from(site.name)[0]?.toUpperCase()}
+      {loaded !== src && Array.from(site.name)[0]?.toUpperCase()}
+      <img
+        key={src}
+        src={src}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        data-loaded={loaded === src}
+        onLoad={() => setLoaded(src)}
+        onError={() => setLoaded('')}
+      />
     </span>
   )
 }

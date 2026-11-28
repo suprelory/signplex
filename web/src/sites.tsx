@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import {
   ArrowLeft,
-  CalendarClock,
-  Clock3,
   Globe2,
   KeyRound,
   Pencil,
@@ -12,12 +10,11 @@ import {
   Unplug,
   UserRound,
   UsersRound,
-  Waypoints,
 } from 'lucide-react'
 import { accountPath, api, clock, eligible, label, planLabel, sitePath } from './api'
 import type { Account, Batch, SiteView } from './api'
 import { SiteTable } from './dashboard'
-import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag, TextLink } from './ui'
+import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag } from './ui'
 import type { Controls } from './ui'
 
 export function Sites({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
@@ -61,7 +58,7 @@ export function Sites({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
   )
 }
 
-function execute(ui: Controls, site: SiteView, account?: Account) {
+export function execute(ui: Controls, site: SiteView, account?: Account) {
   const base = account ? accountPath(site, account) : sitePath(site)
   ui.act(base + '/runs', async () => {
     const batch = await api<Batch>(base + '/runs', 'POST')
@@ -102,7 +99,7 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
         <div>
           <dt>签到计划</dt>
           <dd>
-            {planLabel(account.cron_override || site.default_cron)}
+            {planLabel(account.cron_override || site.default_cron, site.random_delay_minutes)}
             {!account.cron_override && <small> · 继承</small>}
           </dd>
         </div>
@@ -164,7 +161,15 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         <ArrowLeft size={15} />
         全部站点
       </a>
-      <PageHead title={site.name} sub={site.base_url}>
+      <PageHead
+        title={
+          <span className="identity">
+            <SiteIcon site={site} />
+            <span>{site.name}</span>
+          </span>
+        }
+        sub={site.base_url}
+      >
         <button className="secondary" onClick={() => ui.open({ kind: 'site', site })}>
           <Pencil />
           编辑站点
@@ -189,7 +194,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         </div>
         <div>
           <span>默认签到计划</span>
-          <strong>{planLabel(site.default_cron)}</strong>
+          <strong>{planLabel(site.default_cron, site.random_delay_minutes)}</strong>
         </div>
         <div>
           <span>站点状态</span>
@@ -218,93 +223,10 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
           <Empty
             icon={UsersRound}
             title="添加第一个账号"
-            detail="每个账号使用独立 PAT，可继承站点计划或单独设置时间。"
+            detail="每个账号使用独立的控制台访问令牌，可继承站点计划或单独设置时间。"
           />
         )}
       </section>
-    </>
-  )
-}
-
-export function Schedules({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
-  return (
-    <>
-      <PageHead title="签到计划" sub="执行时间按各站点时区显示，账号可继承或覆盖站点计划" />
-      {!sites.length && (
-        <section className="panel">
-          <Empty icon={CalendarClock} title="暂无签到计划" detail="先创建站点并设置默认签到时间。">
-            <button className="secondary compact" onClick={() => ui.open({ kind: 'site' })}>
-              <Plus />
-              添加站点
-            </button>
-          </Empty>
-        </section>
-      )}
-      {sites.map((site) => (
-        <section className="panel schedule-panel" key={site.site_id}>
-          <div className="panel-heading">
-            <a className="identity" href={'#/sites/' + site.site_id}>
-              <SiteIcon site={site} />
-              <span>
-                <strong>{site.name}</strong>
-                <small>{site.timezone}</small>
-              </span>
-            </a>
-            <button className="quiet" onClick={() => ui.open({ kind: 'site', site })}>
-              <Pencil />
-              编辑站点计划
-            </button>
-          </div>
-          <div className="schedule-default">
-            <Waypoints size={15} /> 默认计划 <strong>{planLabel(site.default_cron)}</strong>
-            <Enabled on={site.enabled} />
-          </div>
-          {site.accounts.length ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>账号</th>
-                    <th>计划来源</th>
-                    <th>签到时间</th>
-                    <th>下次执行</th>
-                    <th aria-label="操作" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {site.accounts.map((a) => (
-                    <tr key={a.account_id}>
-                      <td>
-                        <strong>{a.name}</strong>
-                      </td>
-                      <td>{a.cron_override ? '账号自定义' : '继承站点'}</td>
-                      <td>{planLabel(a.cron_override || site.default_cron)}</td>
-                      <td>
-                        {a.next_due_at && site.enabled && a.enabled
-                          ? clock(a.next_due_at, site.timezone, true)
-                          : '已暂停'}
-                      </td>
-                      <td>
-                        <button
-                          className="quiet"
-                          onClick={() => ui.open({ kind: 'account', site, account: a })}
-                        >
-                          <Clock3 />
-                          修改计划
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="inline-note">
-              尚无账号使用此计划。<TextLink href={'#/sites/' + site.site_id}>管理账号</TextLink>
-            </div>
-          )}
-        </section>
-      ))}
     </>
   )
 }

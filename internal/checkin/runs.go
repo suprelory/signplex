@@ -241,16 +241,16 @@ func (w Runner) due(ctx context.Context) (items []item, err error) {
 			if x != nil {
 				return x
 			}
-			if p.DueToday(now) {
+			run, next, x := p.Advance(now, *a.NextDue)
+			if x != nil {
+				return x
+			}
+			if run {
 				if _, x = ensure(ctx, tx, s, a, now, "scheduled"); x != nil {
 					return x
 				}
 			}
-			n, x := p.NextUnix(now)
-			if x != nil {
-				return x
-			}
-			if _, x = tx.ExecContext(ctx, "UPDATE accounts SET next_due_at=? WHERE id=?", n, id); x != nil {
+			if _, x = tx.ExecContext(ctx, "UPDATE accounts SET next_scheduled_at=?,next_due_at=? WHERE id=?", next.Base, next.Due, id); x != nil {
 				return x
 			}
 		}

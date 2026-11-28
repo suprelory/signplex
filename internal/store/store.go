@@ -20,6 +20,21 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed migrations/002_settings.sql
+var settingsMigration string
+
+//go:embed migrations/003_site_icons.sql
+var siteIconsMigration string
+
+//go:embed migrations/004_account_last_run.sql
+var accountLastRunMigration string
+
+//go:embed migrations/005_site_random_delay.sql
+var siteRandomDelayMigration string
+
+//go:embed migrations/006_account_remote_user_id.sql
+var accountRemoteUserIDMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -71,14 +86,41 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		return nil, err
 	}
 	fresh := version == 0
-	switch {
-	case fresh && initialize:
+	switch version {
+	case 0:
+		if !initialize {
+			return nil, errors.New("数据库尚未初始化")
+		}
 		if _, err = tx.ExecContext(ctx, schema); err != nil {
 			return nil, err
 		}
-	case fresh:
-		return nil, errors.New("数据库尚未初始化")
-	case version != 1:
+		fallthrough
+	case 1:
+		if _, err = tx.ExecContext(ctx, settingsMigration); err != nil {
+			return nil, err
+		}
+		fallthrough
+	case 2:
+		if _, err = tx.ExecContext(ctx, siteIconsMigration); err != nil {
+			return nil, err
+		}
+		fallthrough
+	case 3:
+		if _, err = tx.ExecContext(ctx, accountLastRunMigration); err != nil {
+			return nil, err
+		}
+		fallthrough
+	case 4:
+		if _, err = tx.ExecContext(ctx, siteRandomDelayMigration); err != nil {
+			return nil, err
+		}
+		fallthrough
+	case 5:
+		if _, err = tx.ExecContext(ctx, accountRemoteUserIDMigration); err != nil {
+			return nil, err
+		}
+	case 6:
+	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}
 	if keyPath == "" {

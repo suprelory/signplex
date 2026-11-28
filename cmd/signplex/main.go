@@ -98,7 +98,12 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 		return err
 	}
 	defer db.DB.Close()
-	runner := checkin.Runner{Config: service.Config{Store: db}, Client: newapi.New(nil), Logger: slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level}))}
+	config := service.Config{Store: db}
+	runner := checkin.Runner{
+		Config: config,
+		Client: newapi.New(nil, config.UserAgent),
+		Logger: slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level})),
+	}
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
 	srv := &http.Server{Handler: api.New(runner, token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return lifetime }}

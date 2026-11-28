@@ -11,10 +11,12 @@ function PlanField({
   value,
   change,
   inherited,
+  delayMinutes = 0,
 }: {
   value: string
   change: (expr: string) => void
   inherited?: string
+  delayMinutes?: number
 }) {
   const [mode, setMode] = useState(!value && inherited ? 'inherit' : dailyTime(value) ? 'daily' : 'cron')
   const [time, setTime] = useState(dailyTime(value) || '08:00')
@@ -82,6 +84,7 @@ function PlanField({
           <small>分　时　日　月　星期</small>
         </label>
       )}
+      {delayMinutes > 0 && <p className="hint">本站自动签到会随机延迟 0–{delayMinutes} 分钟。</p>}
     </fieldset>
   )
 }
@@ -159,6 +162,7 @@ export function SiteEditor({
         name: fields.get('name'),
         timezone: fields.get('zone'),
         default_cron: cron,
+        random_delay_minutes: Number(fields.get('random_delay_minutes')),
         ...(url !== site?.base_url ? { base_url: url.trim() } : {}),
         allow_http: fields.has('allow'),
       }
@@ -223,6 +227,18 @@ export function SiteEditor({
             ))}
           </datalist>
           <PlanField value={cron} change={setCron} />
+          <label className="field">
+            随机延迟窗口（分钟）
+            <input
+              type="number"
+              name="random_delay_minutes"
+              required
+              min={0}
+              step={1}
+              defaultValue={site?.random_delay_minutes ?? 0}
+            />
+            <small>填 0 按原计划执行。例如 08:20 设置 20 分钟，每个账号会独立排在 08:20 至 08:40。</small>
+          </label>
         </div>
         <FormEnd {...form} action={site ? '保存设置' : '创建站点'} />
       </form>
@@ -233,7 +249,7 @@ export function SiteEditor({
 function TokenField({ rotate = false }: { rotate?: boolean }) {
   return (
     <label className="field">
-      {rotate ? '新的个人访问令牌' : '个人访问令牌（PAT）'}
+      {rotate ? '新的控制台访问令牌' : '控制台访问令牌'}
       <span className="input-icon">
         <KeyRound size={16} />
         <input
@@ -243,10 +259,10 @@ function TokenField({ rotate = false }: { rotate?: boolean }) {
           maxLength={8192}
           autoComplete="new-password"
           spellCheck={false}
-          placeholder="输入 new-api 控制台 PAT"
+          placeholder="输入 PAT 或旧版 access_token"
         />
       </span>
-      <small>查询与签到分别需要 wallet:read 和 wallet:write 权限。</small>
+      <small>使用带权限范围的 PAT 时，签到需要 wallet:read 和 wallet:write，余额查询需要 profile:read。</small>
     </label>
   )
 }
@@ -274,9 +290,11 @@ export function AccountEditor({
         saved('账号凭据已更新')
       } else {
         const path = account ? accountPath(site, account) : sitePath(site) + '/accounts'
+        const remoteUserID = fields.get('remote_user_id') as string
         await api(path, account ? 'PATCH' : 'POST', {
           name: fields.get('name'),
           cron_override: cron,
+          ...(remoteUserID !== (account?.remote_user_id ?? '') ? { remote_user_id: remoteUserID || null } : {}),
           ...(!account ? { token: fields.get('token') } : {}),
         })
         saved(account ? '账号设置已保存' : '账号已添加')
@@ -305,16 +323,56 @@ export function AccountEditor({
             </label>
           )}
           {(!account || rotate) && <TokenField rotate={rotate} />}
+          {!rotate && (
+            <label className="field">
+              站点用户 ID（可选）
+              <input
+                name="remote_user_id"
+                inputMode="numeric"
+                pattern="[1-9][0-9]*"
+                maxLength={19}
+                defaultValue={account?.remote_user_id}
+                title="请输入正整数"
+              />
+              <small>旧版站点提示缺少 New-Api-User 时，填写此账号在该站点的数字用户 ID。</small>
+            </label>
+          )}
           {rotate ? (
             <p className="hint">
-              请使用同一远端账号的 PAT。保存后凭据版本将从 v{account?.credential_version} 更新为 v
+              请使用同一远端账号的访问令牌。保存后凭据版本将从 v{account?.credential_version} 更新为 v
               {(account?.credential_version ?? 0) + 1}。
             </p>
           ) : (
-            <PlanField value={cron} change={setCron} inherited={site.default_cron} />
+            <PlanField value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} />
           )}
         </div>
         <FormEnd {...form} action={rotate ? '更新凭据' : account ? '保存设置' : '添加账号'} />
+      </form>
+    </Modal>
+  )
+}
+
+export function AccountPlanEditor({ site, account, close, saved }: {
+  site: SiteView
+  account: Account
+  close: () => void
+  saved: Saved
+}) {
+  const form = useSave(close)
+  const [cron, setCron] = useState(account.cron_override ?? '')
+  function submit(event: FormEvent<HTMLFormElement>) {
+    void form.submit(event, async () => {
+      await api(accountPath(site, account), 'PATCH', { cron_override: cron })
+      saved('签到计划已保存')
+    })
+  }
+  return (
+    <Modal title="编辑签到计划" sub={`${site.name} / ${account.name} · ${site.timezone}`} close={form.close}>
+      <form onSubmit={submit}>
+        <div className="form-body">
+          <PlanField value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} />
+        </div>
+        <FormEnd {...form} action="保存计划" />
       </form>
     </Modal>
   )

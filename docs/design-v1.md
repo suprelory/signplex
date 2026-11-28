@@ -2,7 +2,7 @@
 
 ## 1. 交付范围与使用方式
 
-SignPlex 是个人或小团队自托管的签到工具。初版适配具备下文 HTTP 接口的 new-api 实例，通过站点签发的控制台个人访问令牌（PAT）执行每日签到。一次安装可以管理多个站点，每个站点可以绑定多个账号。
+SignPlex 是个人或小团队自托管的签到工具。初版适配具备下文 HTTP 接口的 new-api 实例，使用站点签发的控制台访问令牌执行每日签到，支持带权限范围的个人访问令牌（PAT）和旧版 access_token。一次安装可以管理多个站点，每个站点可以绑定多个账号。
 
 操作时先建站点，填写服务地址、站点时区和默认计划。随后在该站点下添加账号，每个账号单独填写 PAT、设置启停状态，也可以覆盖默认计划。操作员可以运行到期任务、立即执行一个账号、执行某个站点的全部启用账号，以及查看每个账号的当日结果和历史尝试。
 
@@ -51,7 +51,7 @@ flowchart LR
 
 | 实体 | 归属和规则 |
 | --- | --- |
-| 站点 | 共享规范化后的 base URL、IANA 时区、默认 cron 和启停开关。同一站点地址只建一次，可保留部署子路径 |
+| 站点 | 共享规范化后的 base URL、IANA 时区、默认 cron、随机延迟窗口和启停开关。同一站点地址只建一次，可保留部署子路径 |
 | 账号 | 必须属于一个站点。名称在站内唯一，跨站可以重名。每个账号拥有独立密文、启停开关、计划覆盖和下次到期时间 |
 | 每日任务 | 由账号 ID 和站点业务日期唯一确定。手动、批量、定时和重试都引用同一条记录。任务通过账号关联站点 |
 | 尝试 | 记录某次查状态、提交或核对的起止时间、HTTP 状态和脱敏结果。界面可以解释一次任务为何经过多次请求 |
@@ -70,6 +70,7 @@ CREATE TABLE sites (
     base_url      TEXT NOT NULL UNIQUE,
     timezone      TEXT NOT NULL,
     default_cron  TEXT NOT NULL,
+    random_delay_minutes INTEGER NOT NULL DEFAULT 0 CHECK (random_delay_minutes >= 0),
     enabled       INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
 );
 
@@ -79,10 +80,13 @@ CREATE TABLE accounts (
     name               TEXT NOT NULL,
     token_box          BLOB NOT NULL,
     token_fingerprint  BLOB NOT NULL,
+    remote_user_id     INTEGER CHECK (remote_user_id > 0),
     credential_version INTEGER NOT NULL DEFAULT 1,
     cron_override      TEXT,
     enabled            INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    next_scheduled_at  INTEGER,
     next_due_at        INTEGER,
+    last_run_at        INTEGER,
     UNIQUE (site_id, name),
     UNIQUE (site_id, token_fingerprint)
 );
@@ -127,11 +131,15 @@ CREATE INDEX attempts_by_run ON attempts(run_id, id);
 
 应用生成站点和账号 ID。基础地址按协议、主机、有效端口和路径前缀规范化，拒绝内嵌凭据、查询串和片段。拼接 API 路径时保留前缀，例如 `https://example.org/gateway` 对应 `/gateway/api/status`。账号建档后固定归属。已有账号的站点迁往新地址时建立新站点记录，逐账号重新绑定凭据。旧记录继续关联原站点，已有 PAT 只会发往原目的地。
 
-站点停用会暂停其全部账号。账号停用只影响该账号。日常移除使用停用，以便继续查询历史。凭据版本在轮换时递增。提交前重新检查站点和账号仍启用、版本仍一致。正在途中的请求以核对后的远端结果结算。
+站点停用会暂停其全部账号。账号停用只影响该账号。日常移除使用停用，以便继续查询历史。轮换令牌或更改站点用户 ID 时递增凭据版本。提交前重新检查站点和账号仍启用、版本仍一致。正在途中的请求以核对后的远端结果结算。
 
 ## 4. new-api HTTP 契约
 
-基线为本地 `D:\Projects\new-api` 的提交 `50a9767024d11560558c1958ba6491e2c138eabd`。账号凭据使用控制台 PAT。查询需要 `wallet:read`，提交需要 `wallet:write`，通过 `Authorization: Bearer <PAT>` 传递。创建或测试账号只执行只读请求，写权限以实际提交时的站点鉴权结果为准。[认证实现][auth] · [路由权限][scopes]
+本节接口以 new-api 提交 `50a9767024d11560558c1958ba6491e2c138eabd` 为准，官方源码见 <https://github.com/QuantumNous/new-api>。
+
+账号凭据使用控制台 PAT，通过 `Authorization: Bearer <PAT>` 传递。查询签到记录需要 `wallet:read`，提交签到需要 `wallet:write`，查看账号余额另需 `profile:read`。创建或测试账号只执行只读请求，写权限以实际提交时的站点鉴权结果为准。[认证实现][auth] · [路由权限][scopes]
+
+旧版控制台的 `access_token` 同样通过 Bearer 传递。对要求核对用户 ID 的站点（如 v0.13.2），在账号上填写目标站点的数字用户 ID。连接测试、查询余额、签到及结果核对都会为该账号附加 `New-Api-User` 请求头。用户 ID 留空时只使用 Bearer。[旧版鉴权](https://github.com/QuantumNous/new-api/blob/v0.13.2/middleware/auth.go#L95-L122)
 
 | 顺序 | 调用 | 解析与决策 |
 | --- | --- | --- |
@@ -147,8 +155,8 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 
 ### 到期与手动触发
 
-1. 账号有效计划取 `cron_override`，为空时继承站点 `default_cron`。cron 接受“分 时 日 月 星期”五字段，时区来自站点配置。每个账号单独持久化 `next_due_at`。新建、启用或改计划时从当前时刻计算下次到期，可用“立即执行”处理今天。
-2. 定时器扫描启用站点下的到期账号。按站点时区确定今天，检查今天是否已有计划时点到达。在同一短事务内插入或取得 `(account_id, target_day)` 对应任务，并将下次到期推进到当前时刻之后。停机多天只补今天已到期的计划。修改站点时区或默认计划时，同一事务内重算受影响账号的到期时间，历史任务保留原时区快照。
+1. 账号有效计划取 `cron_override`，为空时继承站点 `default_cron`。cron 接受“分 时 日 月 星期”五字段，时区来自站点配置。每次排期按账号独立、均匀抽取 `0..random_delay_minutes` 的整分钟延迟，含两端。基础时点 `next_scheduled_at` 和实际到期时间 `next_due_at` 一起持久化。窗口默认为 0。仅改变窗口时以原基础时点重新抽取，修改站点时区或生效的 cron 时从当前时刻重排。
+2. 定时器扫描启用站点下实际到期的账号。在同一短事务内插入或取得 `(account_id, target_day)` 对应任务，并从当前时刻之后的下一个 cron 时点排期。跨午夜的延迟按实际到期的站点当地日期签到。若已错过之前日期的任务，则从今天的首个计划时点恢复，抽取后的时间尚未到达时保存该时间，已到则补当日任务。
 3. 手动运行一个账号时，复用上述建任务操作，保留原计划。站点批量运行按启用账号逐个建任务。已完成任务直接返回已有结果，当天出现多个 cron 时点也只产生一条每日任务。
 4. 服务启动后立即扫描到期、待重试和待核对任务，之后每分钟扫描一次。同一调度器串行处理扫描批次。每批次内同站串行，不同站点最多同时处理 4 个。一个账号失败后继续处理同站其他账号。
 
@@ -182,7 +190,7 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 情况 | 处理 |
 | --- | --- |
 | 查询超时、网络失败、5xx 或 429 | 读请求默认最多尝试 3 次，可在 1 分钟、5 分钟后重试。429 带有效 `Retry-After` 时至少等待该时长。将下次时间写入数据库，跨进程重启仍有效 |
-| 明确的 401、应用层权限拒绝 | 区分 `auth_invalid` 与 `scope_denied`，记录在当前账号。站点返回 `ACCESS_TOKEN_SCOPE_DENIED` 时提示检查所需权限 |
+| 明确的 401、应用层权限拒绝 | 对旧版明确报告的用户 ID 缺失、格式错误或身份不匹配分别提示填写或核对站点用户 ID。其他 401 记为 `auth_invalid`。站点返回 `ACCESS_TOKEN_SCOPE_DENIED` 时提示检查所需权限 |
 | 提交前发现 Turnstile，或提交被已知 Turnstile 校验明确拒绝 | 记为 `needs_action / interaction_required`。可以在用户自行处理后执行只读核对 |
 | POST 后连接断开、5xx、未识别的响应、缺少关键成功字段 | 转 `verifying`，先查询目标月记录。核对最多尝试 3 次，找不到确定证据则转 `unknown`。传输层关闭自动重放和重定向 |
 | 核对期间认证失败或凭据已轮换 | 保留原提交的凭据版本和写入不确定性。转 `unknown`，操作员确认仍为同一远端账号后可显式用当前凭据核对 |
@@ -194,14 +202,15 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 
 ### Web 工作区
 
-默认运行 `signplex` 启动 HTTP 服务与调度器，首次启动自动初始化。命令行保留 `help` 与 `version`。用户从四个页面完成日常操作。
+默认运行 `signplex` 启动 HTTP 服务与调度器，首次启动自动初始化。命令行保留 `help` 与 `version`。
 
 | 页面 | 操作与数据 |
 | --- | --- |
 | 签到总览 | 显示接入站点、启用账号及今日已签数。七日活动图按各站点当地日期统计每日任务，右侧按到期时间列出最近三个账号。首次使用可直接创建站点 |
 | 站点与账号 | 从站点列表进入详情，管理站点默认计划、时区和启停。在站内添加账号、替换 PAT、测试连接，或按单个账号、整个站点执行签到 |
-| 签到计划 | 按站点列出启用状态、默认计划、账号覆盖及下一次执行时间。表单提供每天定时和五字段 Cron 两种录入方式，账号可以切回继承 |
+| 账号总览 | 跨站点查看账号的今日状态、美元余额及按站点时区显示的最近和下次运行时间，可直接签到。下次运行时间下方显示生效的计划及来源，点击可编辑每天定时、五字段 Cron 或恢复继承。暂停的账号仍可编辑计划，站点默认计划从站点详情编辑 |
 | 执行记录 | 按站点、账号及业务日期筛选、分页。任务详情显示各次查询、提交与核对的结果，提供手动只读核对入口 |
+| 全局设置 | 设置所有目标站点请求使用的 User-Agent。默认使用 Windows 桌面版 Chrome，清空后保存可恢复默认值 |
 
 桌面使用侧栏导航，手机使用底部导航。各页面共享同源管理会话。页面加载、操作失败、空列表和批量部分成功均展示对应状态。页面打开时定期刷新，手动操作完成后重新获取数据。
 
@@ -211,19 +220,22 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | --- | --- |
 | 查询管理会话、登录、退出 | `GET/POST/DELETE /api/v1/session` |
 | 获取工作区总览 | `GET /api/v1/overview`，含站点、站内账号、当天状态和七日统计 |
+| 读取、保存全局设置 | `GET/PUT /api/v1/settings`，字段为 `user_agent`，返回当前生效值 |
 | 创建、列出、编辑、停启站点 | `POST /api/v1/sites`、`GET /api/v1/sites`、`PATCH /api/v1/sites/{siteID}` |
-| 创建、列出、编辑站内账号 | `POST/GET /api/v1/sites/{siteID}/accounts`、`PATCH /api/v1/sites/{siteID}/accounts/{accountID}` |
+| 获取站点图标 | `GET /api/v1/sites/{siteID}/icon`，返回缓存的图像，暂无图标时返回 204。后端使用全局 User-Agent 匿名读取站点图标 |
+| 创建、列出、编辑站内账号 | `POST/GET /api/v1/sites/{siteID}/accounts`、`PATCH /api/v1/sites/{siteID}/accounts/{accountID}`。可选字段 `remote_user_id` 接受正整数或十进制数字字符串，响应以字符串返回已设置的 ID。PATCH 省略该字段保留原值，传 `null` 可清空 |
 | 轮换 PAT、测试账号连接 | 在账号资源下使用 `PUT .../credential`、`POST .../test` |
+| 查询账号余额 | `GET /api/v1/sites/{siteID}/accounts/{accountID}/balance`，使用具备 `profile:read` 的账号 PAT 从 `GET /api/user/self` 读取 `quota`，匿名从站点的 `GET /api/status` 读取 `quota_per_unit`。返回凭据版本、原始额度 `quota` 和换算后的美元金额 `balance_usd`，两种金额均为十进制字符串。无法换算时保留已读取的原始额度，`balance_usd` 为 null 并附原因 |
 | 触发站点或账号签到 | `POST /api/v1/sites/{siteID}/runs`、`POST /api/v1/sites/{siteID}/accounts/{accountID}/runs` |
 | 历史、单次尝试、结果核对 | `GET /api/v1/runs?site_id=...&account_id=...&day=...`、`GET /api/v1/runs/{runID}`、`POST /api/v1/runs/{runID}/verify` |
 
 所有嵌套账号操作都按 `site_id + account_id` 查找，归属不符返回 404。首次创建站点或账号返回 201。手动触发同步返回 200、逐账号任务 ID、当前状态及本次新增奖励。已存在的当日任务复用原 ID。配置冲突返回 409，参数无效返回 400。业务错误写入对应账号的任务。历史列表按 `offset` 分页，每页最多 30 条，返回 `has_more`。
 
-站点列表显示启用账号数及当日完成数。分母采用站点下当前启用的账号数，分子也限定在这些账号内。站点详情按账号列出计划、上次结果、下一次执行时间与操作入口。任务详情展示按时间排序的尝试。凭据字段在输入和更新时只写，管理 API 只返回是否已配置及凭据版本。
+站点列表显示启用账号数及当日完成数。分母采用站点下当前启用的账号数，分子也限定在这些账号内。站点详情按账号列出计划、上次结果、下一次执行时间与操作入口。任务详情展示按时间排序的尝试。管理 API 可返回站点用户 ID 与凭据版本。访问令牌仅在录入和轮换时写入。
 
 ## 7. 凭据、部署与运维
 
-- 每次请求从当前账号加载凭据，使用局部请求头。连接池可以共享，账号身份和认证头按请求隔离。公开能力请求不携带 PAT。带凭据的请求固定到该站点的规范化地址，对重定向返回协议错误，并限制响应体大小。
+- 每次请求从当前账号加载凭据，使用局部请求头。连接池可以共享，账号身份和认证头按请求隔离。公开站点状态和图标均匿名获取。带凭据的请求固定到该站点的规范化地址，对重定向返回协议错误，并限制响应体大小。
 - PAT 采用 AES-256-GCM，加密时使用新随机 nonce，将站点 ID 和账号 ID 编入附加认证数据。密文封装包含格式版本和 nonce。由主密钥派生独立密钥计算站内 HMAC 指纹。凭据轮换在同一事务内更新密文、指纹和版本。
 - 服务首次启动时初始化数据库和主密钥，密钥保存到所有者可读的独立文件，也支持挂载已有密钥。数据库已有密文而密钥丢失或不匹配时终止启动并提示恢复备份。备份使用 SQLite 在线备份机制或停机一致性快照，并单独保存密钥。
 - 部署参数保持在进程配置中，包括数据目录、密钥文件、日志级别和管理监听地址。站点及账号计划保存在 SQLite。默认以 HTTPS 连接远端，内网自托管使用明文 HTTP 时由操作员显式配置。

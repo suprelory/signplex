@@ -2,10 +2,18 @@ export interface Account {
   account_id: string
   site_id: string
   name: string
+  remote_user_id?: string
   cron_override?: string
   enabled: boolean
   credential_version: number
   next_due_at: number | null
+  last_run_at: number | null
+}
+export interface AccountBalance {
+  credential_version: number
+  quota: string | null
+  balance_usd: string | null
+  reason?: string
 }
 export interface Site {
   site_id: string
@@ -13,6 +21,7 @@ export interface Site {
   base_url: string
   timezone: string
   default_cron: string
+  random_delay_minutes: number
   enabled: boolean
 }
 export interface SiteView extends Site {
@@ -120,11 +129,15 @@ const labels: Record<string, string> = {
   expired: '已过期',
   ready: '连接正常',
   auth_invalid: '凭据无效',
+  remote_user_id_required: '请在账号设置中填写站点用户 ID',
+  remote_user_id_invalid: '请核对站点用户 ID 是否与访问令牌匹配',
   scope_denied: '权限不足',
+  quota_rate_unavailable: '美元换算比例不可用',
   feature_disabled: '站点未开启签到',
   interaction_required: '需要交互验证',
   rate_limit: '站点限流',
   remote_unavailable: '站点暂不可用',
+  settings_unavailable: '无法读取全局设置',
   network: '网络连接失败',
   date_mismatch: '站点日期不一致',
   invalid_response: '响应格式异常',
@@ -143,13 +156,14 @@ const labels: Record<string, string> = {
 export const label = (value?: string) => (value ? (labels[value] ?? value) : '—')
 export const message = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
 export const number = (value: number) => value.toLocaleString('zh-CN')
-export function clock(at: number, zone?: string, withDate = false) {
+export function clock(at: number, zone?: string, withDate: boolean | 'full' = false) {
   const options: Intl.DateTimeFormatOptions = {
     timeZone: zone,
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
     ...(withDate ? { month: '2-digit', day: '2-digit' } as const : {}),
+    ...(withDate === 'full' ? { year: 'numeric' } as const : {}),
   }
   const date = new Date(at * 1000)
   try {
@@ -166,7 +180,8 @@ export function dailyTime(cron: string) {
     ? match[2].padStart(2, '0') + ':' + match[1].padStart(2, '0')
     : ''
 }
-export function planLabel(expr: string) {
+export function planLabel(expr: string, delayMinutes = 0) {
   const time = dailyTime(expr)
-  return time ? '每天 ' + time : expr
+  const base = time ? '每天 ' + time : expr
+  return delayMinutes > 0 ? `${base} · 随机延迟 0–${delayMinutes} 分钟` : base
 }

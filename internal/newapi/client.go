@@ -6,13 +6,33 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
-type Client struct{ http *http.Client }
+type Client struct {
+	http       *http.Client
+	userAgent  func(context.Context) (string, error)
+	quotaRates sync.Map // base URL (including deployment path) -> quotaRate
+	rateLoads  singleflight.Group
+}
 
-func New(transport http.RoundTripper) *Client {
-	return &Client{&http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+type Credentials struct {
+	Token  string `json:"-"`
+	UserID int64
+}
+
+func New(transport http.RoundTripper, userAgent func(context.Context) (string, error)) *Client {
+	return &Client{
+		http: &http.Client{
+			Transport:     transport,
+			Timeout:       15 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		userAgent: userAgent,
+	}
 }
 
 type Failure struct {
@@ -23,11 +43,11 @@ type Failure struct {
 
 func (f *Failure) Error() string { return f.Code }
 func (f *Failure) Temporary() bool {
-	return f.Code == "network" || f.Code == "remote_unavailable" || f.Code == "rate_limit"
+	return f.Code == "network" || f.Code == "remote_unavailable" || f.Code == "rate_limit" || f.Code == "settings_unavailable"
 }
 func (f *Failure) NeedsAction() bool {
 	switch f.Code {
-	case "auth_invalid", "scope_denied", "feature_disabled", "interaction_required":
+	case "auth_invalid", "remote_user_id_required", "remote_user_id_invalid", "scope_denied", "feature_disabled", "interaction_required":
 		return true
 	}
 	return false
@@ -41,6 +61,31 @@ type envelope struct {
 	Data    json.RawMessage `json:"data"`
 }
 
+func (e envelope) messageKey() string {
+	if e.Key != "" {
+		return e.Key
+	}
+	return e.Message
+}
+
+// Old new-api releases return localized authentication errors without a code.
+func legacyAuthFailure(key string) string {
+	switch key {
+	case "auth.user_id_not_provided", "Unauthorized, New-Api-User header not provided",
+		"无权进行此操作，未提供 New-Api-User", "無權進行此操作，未提供 New-Api-User":
+		return "remote_user_id_required"
+	case "auth.user_id_format_error", "Unauthorized, New-Api-User header format error",
+		"无权进行此操作，New-Api-User 格式错误", "無權進行此操作，New-Api-User 格式錯誤",
+		"auth.user_id_mismatch", "Unauthorized, New-Api-User does not match logged in user",
+		"无权进行此操作，New-Api-User 与登录用户不匹配", "無權進行此操作，New-Api-User 與登入使用者不匹配":
+		return "remote_user_id_invalid"
+	case "auth.access_token_invalid", "Unauthorized, invalid access token",
+		"无权进行此操作，access token 无效", "無權進行此操作，access token 無效":
+		return "auth_invalid"
+	}
+	return ""
+}
+
 func after(header string) time.Duration {
 	if n, err := strconv.ParseUint(header, 10, 32); err == nil {
 		return time.Duration(n) * time.Second
@@ -50,14 +95,22 @@ func after(header string) time.Duration {
 	}
 	return 0
 }
-func (c *Client) request(ctx context.Context, method, url, token string, data any) (int, *Failure) {
+func (c *Client) request(ctx context.Context, method, url string, credentials Credentials, data any) (int, *Failure) {
 	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		return 0, &Failure{Code: "invalid_url"}
 	}
+	userAgent, err := c.userAgent(ctx)
+	if err != nil {
+		return 0, &Failure{Code: "settings_unavailable"}
+	}
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if credentials.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+credentials.Token)
+		if credentials.UserID > 0 {
+			req.Header.Set("New-Api-User", strconv.FormatInt(credentials.UserID, 10))
+		}
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -74,6 +127,12 @@ func (c *Client) request(ctx context.Context, method, url, token string, data an
 	case status >= 500:
 		return fail("remote_unavailable")
 	case status == 401:
+		var e envelope
+		if credentials.Token != "" && json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&e) == nil {
+			if code := legacyAuthFailure(e.messageKey()); code != "" {
+				return fail(code)
+			}
+		}
 		return fail("auth_invalid")
 	case status >= 300 && status < 400:
 		return fail("redirect")
@@ -101,9 +160,9 @@ func (c *Client) request(ctx context.Context, method, url, token string, data an
 		return fail("invalid_response")
 	}
 	if !*e.Success {
-		key := e.Key
-		if key == "" {
-			key = e.Message
+		key := e.messageKey()
+		if code := legacyAuthFailure(key); credentials.Token != "" && code != "" {
+			return fail(code)
 		}
 		switch key {
 		case "Already checked in today":
@@ -131,7 +190,7 @@ func (c *Client) Capabilities(ctx context.Context, base string) (Flags, *Failure
 		Enabled   *bool `json:"checkin_enabled"`
 		Turnstile *bool `json:"turnstile_check"`
 	}
-	status, f := c.request(ctx, "GET", base+"/api/status", "", &d)
+	status, f := c.request(ctx, "GET", base+"/api/status", Credentials{}, &d)
 	if f != nil {
 		return Flags{}, f
 	}
@@ -151,7 +210,7 @@ type Status struct {
 	HTTP  int
 }
 
-func (c *Client) Status(ctx context.Context, base, token, day string) (Status, *Failure) {
+func (c *Client) Status(ctx context.Context, base string, credentials Credentials, day string) (Status, *Failure) {
 	t, err := time.Parse(time.DateOnly, day)
 	if err != nil {
 		return Status{}, &Failure{Code: "invalid_date"}
@@ -162,7 +221,7 @@ func (c *Client) Status(ctx context.Context, base, token, day string) (Status, *
 			Records *[]Record `json:"records"`
 		} `json:"stats"`
 	}
-	code, f := c.request(ctx, "GET", base+"/api/user/checkin?month="+t.Format("2006-01"), token, &d)
+	code, f := c.request(ctx, "GET", base+"/api/user/checkin?month="+t.Format("2006-01"), credentials, &d)
 	if f != nil {
 		return Status{}, f
 	}
@@ -180,9 +239,9 @@ func (c *Client) Status(ctx context.Context, base, token, day string) (Status, *
 	}
 	return s, nil
 }
-func (c *Client) Submit(ctx context.Context, base, token string) (Record, int, *Failure) {
+func (c *Client) Submit(ctx context.Context, base string, credentials Credentials) (Record, int, *Failure) {
 	var r Record
-	code, f := c.request(ctx, "POST", base+"/api/user/checkin", token, &r)
+	code, f := c.request(ctx, "POST", base+"/api/user/checkin", credentials, &r)
 	if f != nil {
 		return r, code, f
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -40,10 +41,13 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(a.require)
 			r.Get("/overview", s.overview)
+			r.Get("/settings", s.settings)
+			r.Put("/settings", s.updateSettings)
 			r.Route("/sites", func(r chi.Router) {
 				r.Get("/", s.sites)
 				r.Post("/", s.createSite)
 				r.Patch("/{site}", s.editSite)
+				r.Get("/{site}/icon", s.siteIconHandler())
 				r.Post("/{site}/runs", s.run)
 				r.Route("/{site}/accounts", func(r chi.Router) {
 					r.Get("/", s.accounts)
@@ -52,6 +56,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 						r.Use(s.accountScope)
 						r.Patch("/", s.editAccount)
 						r.Put("/credential", s.rotate)
+						r.Get("/balance", s.accountBalance)
 						r.Post("/test", s.test)
 						r.Post("/runs", s.run)
 					})
@@ -114,7 +119,7 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts):
 		fail(w, 409, err.Error())
 	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
-		fail(w, 409, "站点地址、站内账号名或 PAT 已存在")
+		fail(w, 409, "站点地址、站内账号名或访问令牌已存在")
 	case errors.As(err, &invalid):
 		fail(w, 400, invalid.Error())
 	default:
@@ -128,6 +133,30 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 func siteID(r *http.Request) string    { return chi.URLParam(r, "site") }
 func accountID(r *http.Request) string { return chi.URLParam(r, "account") }
 
+type settings struct {
+	UserAgent string `json:"user_agent"`
+}
+
+func (s server) settings(w http.ResponseWriter, r *http.Request) {
+	value, err := s.runner.UserAgent(r.Context())
+	s.result(w, r, http.StatusOK, settings{UserAgent: value}, err)
+}
+
+func (s server) updateSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		UserAgent *string `json:"user_agent"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.UserAgent == nil {
+		fail(w, http.StatusBadRequest, "请提供 user_agent 字段")
+		return
+	}
+	value, err := s.runner.SetUserAgent(r.Context(), *body.UserAgent)
+	s.result(w, r, http.StatusOK, settings{UserAgent: value}, err)
+}
+
 func (s server) sites(w http.ResponseWriter, r *http.Request) {
 	v, e := service.Sites(r.Context(), s.runner.DB)
 	s.result(w, r, 200, v, e)
@@ -135,32 +164,37 @@ func (s server) sites(w http.ResponseWriter, r *http.Request) {
 
 func (s server) createSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Name      string `json:"name"`
-		URL       string `json:"base_url"`
-		Zone      string `json:"timezone"`
-		Cron      string `json:"default_cron"`
-		AllowHTTP bool   `json:"allow_http"`
+		Name               string `json:"name"`
+		URL                string `json:"base_url"`
+		Zone               string `json:"timezone"`
+		Cron               string `json:"default_cron"`
+		RandomDelayMinutes int    `json:"random_delay_minutes"`
+		AllowHTTP          bool   `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	v, e := s.runner.AddSite(r.Context(), b.Name, b.URL, b.Zone, b.Cron, b.AllowHTTP)
+	v, e := s.runner.AddSite(r.Context(), b.Name, b.URL, b.Zone, b.Cron, b.RandomDelayMinutes, b.AllowHTTP)
 	s.result(w, r, 201, v, e)
 }
 
 func (s server) editSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Name      *string `json:"name"`
-		URL       *string `json:"base_url"`
-		Zone      *string `json:"timezone"`
-		Cron      *string `json:"default_cron"`
-		Enabled   *bool   `json:"enabled"`
-		AllowHTTP bool    `json:"allow_http"`
+		Name               *string `json:"name"`
+		URL                *string `json:"base_url"`
+		Zone               *string `json:"timezone"`
+		Cron               *string `json:"default_cron"`
+		RandomDelayMinutes *int    `json:"random_delay_minutes"`
+		Enabled            *bool   `json:"enabled"`
+		AllowHTTP          bool    `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	v, e := s.runner.EditSite(r.Context(), siteID(r), service.SiteEdit{Name: b.Name, URL: b.URL, Timezone: b.Zone, Cron: b.Cron, Enabled: b.Enabled, AllowHTTP: b.AllowHTTP})
+	v, e := s.runner.EditSite(r.Context(), siteID(r), service.SiteEdit{
+		Name: b.Name, URL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes,
+		Enabled: b.Enabled, AllowHTTP: b.AllowHTTP,
+	})
 	s.result(w, r, 200, v, e)
 }
 
@@ -174,40 +208,108 @@ func (s server) accounts(w http.ResponseWriter, r *http.Request) {
 	s.result(w, r, 200, v, e)
 }
 
+// Accept decimal strings so browser clients can round-trip int64 IDs exactly.
+func parseRemoteUserID(raw json.RawMessage) (int64, error) {
+	if raw == nil || string(raw) == "null" {
+		return 0, nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(raw, &n); err == nil {
+		if id, err := n.Int64(); err == nil && id > 0 {
+			return id, nil
+		}
+	}
+	return 0, service.InvalidInput("站点用户 ID 必须是 1 至 9223372036854775807 之间的整数")
+}
+
 func (s server) createAccount(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Name  string `json:"name"`
-		Token string `json:"token"`
-		Cron  string `json:"cron_override"`
+		Name         string          `json:"name"`
+		Token        string          `json:"token"`
+		Cron         string          `json:"cron_override"`
+		RemoteUserID json.RawMessage `json:"remote_user_id"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	v, e := s.runner.AddAccount(r.Context(), siteID(r), b.Name, b.Token, b.Cron)
+	id, err := parseRemoteUserID(b.RemoteUserID)
+	if err != nil {
+		s.result(w, r, 201, nil, err)
+		return
+	}
+	v, e := s.runner.AddAccount(r.Context(), siteID(r), b.Name, b.Token, b.Cron, id)
 	s.result(w, r, 201, v, e)
 }
+
+type scopedAccountKey struct{}
 
 // Account ownership is immutable. Check both path IDs before every nested operation.
 func (s server) accountScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, e := service.AccountInSite(r.Context(), s.runner.DB, siteID(r), accountID(r)); e != nil {
+		account, e := service.AccountInSite(r.Context(), s.runner.DB, siteID(r), accountID(r))
+		if e != nil {
 			s.result(w, r, 200, nil, e)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), scopedAccountKey{}, account)))
 	})
+}
+
+type accountBalance struct {
+	Quota   *int64  `json:"quota,string"`
+	USD     *string `json:"balance_usd"`
+	Reason  string  `json:"reason,omitempty"`
+	Version int     `json:"credential_version"`
+}
+
+func (s server) accountBalance(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a := ctx.Value(scopedAccountKey{}).(service.Account)
+	site, err := service.SiteByID(ctx, s.runner.DB, a.SiteID)
+	if err != nil {
+		s.result(w, r, http.StatusOK, nil, err)
+		return
+	}
+	credentials, err := s.runner.Credential(a)
+	if err != nil {
+		s.result(w, r, http.StatusOK, nil, err)
+		return
+	}
+	result := accountBalance{Version: a.Version}
+	quota, failure := s.runner.Client.Balance(ctx, site.BaseURL, credentials)
+	if failure != nil {
+		result.Reason = failure.Code
+	} else {
+		result.Quota = &quota
+		if usd, ok := s.runner.Client.BalanceUSD(ctx, site.BaseURL, quota); ok {
+			result.USD = &usd
+		} else {
+			result.Reason = "quota_rate_unavailable"
+		}
+	}
+	jsonResponse(w, http.StatusOK, result)
 }
 
 func (s server) editAccount(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Name    *string `json:"name"`
-		Cron    *string `json:"cron_override"`
-		Enabled *bool   `json:"enabled"`
+		Name         *string         `json:"name"`
+		Cron         *string         `json:"cron_override"`
+		Enabled      *bool           `json:"enabled"`
+		RemoteUserID json.RawMessage `json:"remote_user_id"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	v, e := s.runner.EditAccount(r.Context(), accountID(r), service.AccountEdit{Name: b.Name, Override: b.Cron, Enabled: b.Enabled})
+	edit := service.AccountEdit{Name: b.Name, Override: b.Cron, Enabled: b.Enabled}
+	if b.RemoteUserID != nil {
+		id, err := parseRemoteUserID(b.RemoteUserID)
+		if err != nil {
+			s.result(w, r, 200, nil, err)
+			return
+		}
+		edit.RemoteUserID = &id
+	}
+	v, e := s.runner.EditAccount(r.Context(), accountID(r), edit)
 	s.result(w, r, 200, v, e)
 }
 

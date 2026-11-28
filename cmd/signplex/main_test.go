@@ -86,15 +86,24 @@ func TestWebProcessesShareOneDailyRunAndRecoverKey(t *testing.T) {
 	t.Setenv("SIGNPLEX_LOG_LEVEL", "WARN")
 
 	const token = "test-only-personal-token"
+	const remoteID = "9007199254740993"
 	entered, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	var posts atomic.Int32
+	var expectedAgent atomic.Value
+	expectedAgent.Store(service.DefaultUserAgent)
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if want := expectedAgent.Load().(string); r.UserAgent() != want {
+			t.Errorf("%s %s User-Agent = %q, want %q", r.Method, r.URL.Path, r.UserAgent(), want)
+		}
 		if r.URL.Path == "/api/status" {
+			if r.Header.Get("New-Api-User") != "" || r.Header.Get("Authorization") != "" {
+				t.Error("public status received account headers")
+			}
 			fmt.Fprint(w, `{"success":true,"data":{"checkin_enabled":true,"turnstile_check":false}}`)
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer "+token {
+		if r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("New-Api-User") != remoteID {
 			w.WriteHeader(401)
 			return
 		}
@@ -146,7 +155,7 @@ func TestWebProcessesShareOneDailyRunAndRecoverKey(t *testing.T) {
 	call("POST", "/sites", map[string]any{"name": "主站", "base_url": remote.URL, "timezone": "UTC", "default_cron": "* * * * *", "allow_http": true}, 201, &site)
 	accounts := "/sites/" + site.ID + "/accounts"
 	var account service.Account
-	payload := map[string]any{"name": "工作", "token": token}
+	payload := map[string]any{"name": "工作", "token": token, "remote_user_id": remoteID}
 	call("POST", accounts, payload, 201, &account)
 	payload["name"] = "重复"
 	call("POST", accounts, payload, 409, nil)
@@ -156,6 +165,10 @@ func TestWebProcessesShareOneDailyRunAndRecoverKey(t *testing.T) {
 	if test.Status != "ready" || posts.Load() != 0 {
 		t.Fatal("read-only test did not stay read-only")
 	}
+	const customAgent = "Global Test Agent/1.0"
+	call("PUT", "/settings", map[string]string{"user_agent": customAgent}, 200, nil)
+	expectedAgent.Store(customAgent)
+	call("POST", path+"/test", nil, 200, &test)
 	call("GET", "/overview", nil, 200, nil)
 	call("PATCH", "/sites/"+site.ID, map[string]string{"base_url": "https://other.invalid"}, 409, nil)
 	call("POST", "/sites/other/accounts/"+account.ID+"/runs", nil, 404, nil)

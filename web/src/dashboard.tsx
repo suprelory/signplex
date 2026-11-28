@@ -51,7 +51,7 @@ export function SiteTable({ sites }: { sites: SiteView[] }) {
                   {accounts.filter((a) => completed(site.today[a.account_id])).length}{' '}
                   <span className="muted">/ {accounts.length}</span>
                 </td>
-                <td>{planLabel(site.default_cron)}</td>
+                <td>{planLabel(site.default_cron, site.random_delay_minutes)}</td>
                 <td>
                   <a
                     className="icon-button"
@@ -197,7 +197,7 @@ export function Dashboard({ data, ui }: { data: Overview; ui: Controls }) {
         <ActivityChart days={data.activity} />
         <section className="panel upcoming">
           <PanelHead title="即将执行" icon={CalendarClock}>
-            <TextLink href="#/schedule">全部计划</TextLink>
+            <TextLink href="#/accounts">查看账号计划</TextLink>
           </PanelHead>
           {next.length ? (
             <ol className="agenda">
@@ -241,7 +241,7 @@ export function Dashboard({ data, ui }: { data: Overview; ui: Controls }) {
             </div>
             <div>
               <h3>接入第一个站点</h3>
-              <p>填入 new-api 站点地址，再为每个账号绑定自己的 PAT。</p>
+              <p>填入 new-api 站点地址，再为每个账号绑定自己的控制台访问令牌。</p>
             </div>
             <button className="secondary" onClick={() => ui.open({ kind: 'site' })}>
               创建站点

@@ -55,7 +55,10 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 
 	const session = "/api/v1/session"
 	const overview = "/api/v1/overview"
+	const globalSettings = "/api/v1/settings"
 	request("GET", overview, "", "", nil, 401)
+	request("GET", globalSettings, "", "", nil, 401)
+	request("PUT", globalSettings, `{"user_agent":"custom"}`, "", nil, 401)
 	request("POST", session, `{"token":"test-admin"}`, "https://different.example", nil, 403)
 	request("POST", session, `{"token":"incorrect"}`, "https://panel.example", nil, 401)
 	login := request("POST", session, `{"token":"test-admin"}`, "https://panel.example", nil, 200)
@@ -67,6 +70,21 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 	if private.Header().Get("Cache-Control") != "no-store" || strings.Contains(private.Body.String(), "test-admin") {
 		t.Fatal("management response exposed credentials or allowed caching")
 	}
+	checkSettings := func(method, body, want string) {
+		t.Helper()
+		resp := request(method, globalSettings, body, "https://panel.example", cookies[0], 200)
+		var got settings
+		if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil || got.UserAgent != want {
+			t.Fatalf("unexpected settings response %q", resp.Body.String())
+		}
+	}
+	checkSettings("GET", "", service.DefaultUserAgent)
+	checkSettings("PUT", `{"user_agent":" Custom/1.0 "}`, "Custom/1.0")
+	for _, invalid := range []string{`{}`, `{"user_agent":null}`, `{"user_agent":"foo\r\nbar"}`, `{"user_agent":"a\u0000b"}`} {
+		request("PUT", globalSettings, invalid, "", cookies[0], 400)
+	}
+	checkSettings("GET", "", "Custom/1.0")
+	checkSettings("PUT", `{"user_agent":""}`, service.DefaultUserAgent)
 	request("DELETE", session, "", "https://panel.example", cookies[0], 204)
 	request("GET", overview, "", "", cookies[0], 401)
 }
@@ -93,6 +111,59 @@ func TestLocalWorkspaceChecksHostAndPeer(t *testing.T) {
 	}
 }
 
+func TestAccountRemoteUserIDEdits(t *testing.T) {
+	runner := testRunner(t)
+	site, err := runner.AddSite(t.Context(), "test", "https://example.invalid", "UTC", "20 8 * * *", 20, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(runner, "")
+	path := "/api/v1/sites/" + site.ID + "/accounts"
+	request := func(method, body string, want int) service.Account {
+		t.Helper()
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:3000"
+		r.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, r)
+		if response.Code != want {
+			t.Fatalf("%s: HTTP %d, want %d", method, response.Code, want)
+		}
+		var a service.Account
+		if want < 300 {
+			if err := json.Unmarshal(response.Body.Bytes(), &a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return a
+	}
+	request("POST", `{"name":"account","token":"fixture","remote_user_id":0}`, 400)
+	created := request("POST", `{"name":"account","token":"fixture","remote_user_id":"9007199254740993"}`, 201)
+	if created.RemoteUserID != 9007199254740993 || created.Version != 1 || created.NextDue == nil {
+		t.Fatalf("unexpected created account ID or version: %d v%d", created.RemoteUserID, created.Version)
+	}
+	path += "/" + created.ID
+	for _, bad := range []string{`-1`, `0`, `1.5`, `"1e2"`, `"9223372036854775808"`, `"name"`, `true`} {
+		request("PATCH", `{"remote_user_id":`+bad+`}`, 400)
+	}
+	for _, tc := range []struct {
+		body    string
+		id      int64
+		version int
+	}{
+		{`{"name":"renamed"}`, 9007199254740993, 1},
+		{`{"remote_user_id":9007199254740993}`, 9007199254740993, 1},
+		{`{"remote_user_id":42}`, 42, 2},
+		{`{"remote_user_id":null}`, 0, 3},
+		{`{"remote_user_id":null}`, 0, 3},
+	} {
+		a := request("PATCH", tc.body, 200)
+		if a.RemoteUserID != tc.id || a.Version != tc.version || a.NextDue == nil || *a.NextDue != *created.NextDue {
+			t.Fatalf("unexpected edited account ID, version or schedule: %d v%d %v", a.RemoteUserID, a.Version, a.NextDue)
+		}
+	}
+}
+
 func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	w := testRunner(t)
 	now := time.Date(2026, 10, 3, 20, 0, 0, 0, time.UTC)
@@ -101,11 +172,11 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	ctx := t.Context()
 	seed := func(name, zone string) (service.Site, service.Account) {
 		t.Helper()
-		site, err := w.AddSite(ctx, name, "https://"+name+".invalid", zone, "0 8 * * *", false)
+		site, err := w.AddSite(ctx, name, "https://"+name+".invalid", zone, "0 8 * * *", 0, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		account, err := w.AddAccount(ctx, site.ID, "primary", "synthetic-"+name, "")
+		account, err := w.AddAccount(ctx, site.ID, "primary", "synthetic-"+name, "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,12 +196,24 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	for d := 1; d <= 35; d++ {
 		insert(b, now.AddDate(0, 0, -d).Format(time.DateOnly), "confirmed", west.Timezone)
 	}
+	old := now.AddDate(0, 0, -35)
+	for _, offset := range []int64{0, 120, 60} {
+		_, err := w.DB.ExecContext(ctx, `INSERT INTO attempts(run_id,step,credential_version,started_at)
+			SELECT id,'verify',1,? FROM runs WHERE account_id=? AND target_day=?`, old.Unix()+offset, b.ID, old.Format(time.DateOnly))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	snapshot, err := s.snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if snapshot.Activity[6] != (activity{2, 1}) || snapshot.Activity[0] != (activity{1, 1}) || snapshot.Sites[0].Today[a.ID] != "signed" || snapshot.Sites[1].Today[b.ID] != "failed" {
 		t.Fatalf("unexpected overview %+v", snapshot.Activity)
+	}
+	lastRunAt := snapshot.Sites[1].Accounts[0].LastRunAt
+	if snapshot.Sites[0].Accounts[0].LastRunAt != nil || lastRunAt == nil || *lastRunAt != old.Unix()+120 {
+		t.Fatal("last run must reflect the latest actual attempt across all dates")
 	}
 	h := New(w, "")
 	read := func(query string) (ids []int64, more bool) {

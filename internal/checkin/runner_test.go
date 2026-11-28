@@ -3,6 +3,7 @@ package checkin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -36,8 +37,9 @@ func setup(t *testing.T, handler http.HandlerFunc) *fixture {
 	clock := new(atomic.Int64)
 	clock.Store(time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC).Unix())
 	db.Now = func() time.Time { return time.Unix(clock.Load(), 0).UTC() }
-	w := Runner{Config: service.Config{Store: db}, Client: newapi.New(nil)}
-	s, err := w.AddSite(t.Context(), "test", srv.URL+"/prefix", "UTC", "0 8 * * *", true)
+	config := service.Config{Store: db}
+	w := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}
+	s, err := w.AddSite(t.Context(), "test", srv.URL+"/prefix", "UTC", "0 8 * * *", 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +47,7 @@ func setup(t *testing.T, handler http.HandlerFunc) *fixture {
 }
 func (f *fixture) account(t *testing.T, name, token string) service.Account {
 	t.Helper()
-	a, err := f.AddAccount(t.Context(), f.site.ID, name, token, "")
+	a, err := f.AddAccount(t.Context(), f.site.ID, name, token, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,12 +89,19 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 		auth := r.Header.Get("Authorization")
 		switch r.URL.Path {
 		case "/prefix/api/status":
-			if auth != "" {
+			if auth != "" || r.Header.Get("New-Api-User") != "" {
 				t.Error("credential leaked to public endpoint")
 			}
 			probes.Add(1)
 			flags(w, true, false)
 		case "/prefix/api/user/checkin":
+			wantID := ""
+			if auth == "Bearer work" {
+				wantID = "41"
+			}
+			if r.Header.Get("New-Api-User") != wantID {
+				t.Error("check-in used another account's user ID")
+			}
 			if auth == "Bearer expired" {
 				w.WriteHeader(401)
 				return
@@ -115,7 +124,10 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	a := f.account(t, "work", "work")
+	a, err := f.AddAccount(t.Context(), f.site.ID, "work", "work", "", 41)
+	if err != nil {
+		t.Fatal(err)
+	}
 	b := f.account(t, "personal", "expired")
 	first, err := f.Execute(t.Context(), f.site.ID, "", false)
 	if err != nil || first.Completed != 1 || first.Total != 2 || first.NewQuota != 12 || posts.Load() != 1 || probes.Load() != 1 {
@@ -140,6 +152,97 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 	h, err := f.History(t.Context(), f.site.ID, b.ID, today, r.ID)
 	if err != nil || len(h) != 1 || len(h[0].Attempts) != 3 || h[0].Attempts[2].Version != 2 {
 		t.Fatalf("attempt history %+v %v", h, err)
+	}
+}
+
+func TestLegacyAccountRecoversAfterSettingUserID(t *testing.T) {
+	var posts atomic.Int32
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/prefix/api/status" {
+			flags(w, true, false)
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer expired" {
+			w.Write([]byte(`{"success":false,"message":"无权进行此操作，access token 无效"}`))
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer legacy" {
+			t.Error("missing account token")
+		}
+		switch r.Header.Get("New-Api-User") {
+		case "":
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"success":false,"message":"无权进行此操作，未提供 New-Api-User"}`))
+		case "57":
+			if r.Method == http.MethodGet {
+				status(w, false)
+				return
+			}
+			posts.Add(1)
+			receipt(w, today, 3)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"success":false,"message":"Unauthorized, New-Api-User does not match logged in user"}`))
+		}
+	})
+	a := f.account(t, "legacy", "legacy")
+	missing := runOne(t, f.Runner, a)
+	if missing.State != "needs_action" || missing.Reason != "remote_user_id_required" {
+		t.Fatalf("missing ID: %s %s", missing.State, missing.Reason)
+	}
+	setID := func(id int64) {
+		t.Helper()
+		if _, err := f.EditAccount(t.Context(), a.ID, service.AccountEdit{RemoteUserID: &id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setID(58)
+	if test, err := f.TestAccount(t.Context(), a.ID); err != nil || test.Status != "remote_user_id_invalid" {
+		t.Fatalf("mismatched ID: %+v %v", test, err)
+	}
+	setID(57)
+	if test, err := f.TestAccount(t.Context(), a.ID); err != nil || test.Status != "ready" {
+		t.Fatalf("correct ID: %+v %v", test, err)
+	}
+	if run := runOne(t, f.Runner, a); run.ID != missing.ID || run.State != "signed" || posts.Load() != 1 {
+		t.Fatalf("expected recovery of the same daily run: %+v", run)
+	}
+	if err := f.Rotate(t.Context(), a.ID, "expired"); err != nil {
+		t.Fatal(err)
+	}
+	if test, err := f.TestAccount(t.Context(), a.ID); err != nil || test.Status != "auth_invalid" {
+		t.Fatalf("legacy HTTP 200 invalid token: %+v %v", test, err)
+	}
+}
+
+func TestSettingsReadFailureBeforeSubmitCanRetry(t *testing.T) {
+	var posts atomic.Int32
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/prefix/api/status":
+			flags(w, true, false)
+		case r.Method == "GET":
+			status(w, false)
+		default:
+			posts.Add(1)
+			receipt(w, today, 1)
+		}
+	})
+	var reads atomic.Int32
+	f.Client = newapi.New(nil, func(ctx context.Context) (string, error) {
+		if reads.Add(1) == 3 {
+			return "", errors.New("settings read interrupted")
+		}
+		return f.UserAgent(ctx)
+	})
+	account := f.account(t, "test", "test-token")
+	run := runOne(t, f.Runner, account)
+	if run.State != "pending" || run.Reason != "settings_unavailable" || run.NextTry == nil || posts.Load() != 0 {
+		t.Fatalf("unexpected result before retry: %+v, POSTs %d", run, posts.Load())
+	}
+	f.clock.Store(*run.NextTry)
+	if run = runOne(t, f.Runner, account); run.State != "signed" || posts.Load() != 1 {
+		t.Fatalf("unexpected result after retry: %+v, POSTs %d", run, posts.Load())
 	}
 }
 
@@ -270,7 +373,8 @@ func TestIndependentConnectionsClaimOneDailyRun(t *testing.T) {
 	}
 	defer other.DB.Close()
 	other.Now = f.Now
-	scheduled := Runner{Config: service.Config{Store: other}, Client: newapi.New(nil)}
+	config := service.Config{Store: other}
+	scheduled := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}
 	type outcome struct {
 		b Batch
 		e error
@@ -326,7 +430,8 @@ func TestRestartReconcilesOriginalMonthAndCredentialVersion(t *testing.T) {
 	}
 	defer db.DB.Close()
 	db.Now = f.Now
-	w := Runner{Config: service.Config{Store: db}, Client: newapi.New(nil)}
+	config := service.Config{Store: db}
+	w := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}
 	b, err := w.Execute(t.Context(), "", "", true)
 	if err != nil || len(b.Accounts) != 1 || b.Accounts[0].State != "unknown" || b.Accounts[0].Reason != "credential_changed" {
 		t.Fatalf("recovery %+v %v", b, err)
@@ -376,7 +481,7 @@ func TestRateLimitAndMissingStatusFields(t *testing.T) {
 }
 
 func TestConfigurationAndLocalMidnightAreRecheckedAtSubmit(t *testing.T) {
-	for _, change := range []string{"rotate", "pause", "midnight"} {
+	for _, change := range []string{"rotate", "remote_user_id", "pause", "midnight"} {
 		t.Run(change, func(t *testing.T) {
 			checked := make(chan struct{})
 			release := make(chan struct{})
@@ -423,6 +528,9 @@ func TestConfigurationAndLocalMidnightAreRecheckedAtSubmit(t *testing.T) {
 			switch change {
 			case "rotate":
 				err = f.Rotate(t.Context(), a.ID, "replacement")
+			case "remote_user_id":
+				userID := int64(123)
+				_, err = f.EditAccount(t.Context(), a.ID, service.AccountEdit{RemoteUserID: &userID})
 			case "pause":
 				enabled := false
 				_, err = f.EditSite(t.Context(), f.site.ID, service.SiteEdit{Enabled: &enabled})
@@ -465,7 +573,7 @@ func TestStopAtRedirect(t *testing.T) {
 func TestScheduleInheritanceAndPause(t *testing.T) {
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("configuration issued remote request") })
 	a := f.account(t, "default", "one")
-	b, err := f.AddAccount(t.Context(), f.site.ID, "override", "two", "0 11 * * *")
+	b, err := f.AddAccount(t.Context(), f.site.ID, "override", "two", "0 11 * * *", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,16 +599,101 @@ func TestScheduleInheritanceAndPause(t *testing.T) {
 	if err = f.Rotate(t.Context(), a.ID, "two"); err == nil {
 		t.Fatal("duplicate PAT allowed")
 	}
-	s, err := f.AddSite(t.Context(), "other", "https://example.invalid", "UTC", expr, false)
+	s, err := f.AddSite(t.Context(), "other", "https://example.invalid", "UTC", expr, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.AddAccount(t.Context(), s.ID, "default", "one", ""); err != nil {
+	if _, err = f.AddAccount(t.Context(), s.ID, "default", "one", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.Store(time.Date(2026, 12, 1, 11, 59, 0, 0, time.UTC).Unix())
 	batch, err := f.Execute(context.Background(), "", "", true)
 	if err != nil || batch.Total != 0 {
 		t.Fatalf("caught up a past day %+v %v", batch, err)
+	}
+}
+
+func TestDelayedAccountRunsAtStoredTimeAfterRestart(t *testing.T) {
+	var posts atomic.Int32
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/prefix/api/status":
+			flags(w, true, false)
+		case r.Method == http.MethodPost:
+			posts.Add(1)
+			receipt(w, today, 1)
+		default:
+			status(w, false)
+		}
+	})
+	ctx := t.Context()
+	expr, window := "20 8 * * *", 20
+	if _, err := f.EditSite(ctx, f.site.ID, service.SiteEdit{Cron: &expr, RandomDelayMinutes: &window}); err != nil {
+		t.Fatal(err)
+	}
+	a := f.account(t, "inherited", "one")
+	b, err := f.AddAccount(ctx, f.site.ID, "override", "two", "0 12 * * *", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 11, 27, 8, 20, 0, 0, time.UTC).Unix()
+	noon := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC).Unix()
+	checkWindow := func(due *int64, start int64) {
+		t.Helper()
+		if due == nil || *due < start || *due > start+20*60 || (*due-start)%60 != 0 {
+			t.Fatalf("invalid drawn time %v for base %d", due, start)
+		}
+	}
+	checkWindow(a.NextDue, base)
+	checkWindow(b.NextDue, noon)
+	// Pin a valid draw to exercise the entire delay window without wall-clock waits.
+	const delay = 20 * 60
+	if _, err := f.DB.Exec("UPDATE accounts SET next_due_at=? WHERE id=?", base+delay, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, f.dir, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.DB.Close()
+	db.Now = f.Now
+	config := service.Config{Store: db}
+	runner := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}
+	f.clock.Store(base + delay - 1)
+	name := "renamed"
+	if _, err = runner.EditSite(ctx, f.site.ID, service.SiteEdit{Name: &name, RandomDelayMinutes: &window}); err != nil {
+		t.Fatal(err)
+	}
+	if batch, err := runner.Execute(ctx, "", "", true); err != nil || batch.Total != 0 || posts.Load() != 0 {
+		t.Fatalf("early scheduled submission: %+v %v", batch, err)
+	}
+	if r := runOne(t, runner, b); !r.NewlySigned {
+		t.Fatal("manual check-in did not run immediately")
+	}
+	f.clock.Store(base + delay)
+	if batch, err := runner.Execute(ctx, "", "", true); err != nil || batch.NewlySigned != 1 || batch.Accounts[0].AccountID != a.ID || posts.Load() != 2 {
+		t.Fatalf("scheduled run: %+v %v", batch, err)
+	}
+	next, err := service.AccountByID(ctx, db.DB, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWindow(next.NextDue, base+86400)
+	// Changing just the window preserves the pending cron occurrence, including
+	// an overridden account whose base time has already passed.
+	f.clock.Store(noon + 5*60)
+	off := 0
+	if _, err = runner.EditSite(ctx, f.site.ID, service.SiteEdit{RandomDelayMinutes: &off}); err != nil {
+		t.Fatal(err)
+	}
+	next, err = service.AccountByID(ctx, db.DB, b.ID)
+	if err != nil || next.NextDue == nil || *next.NextDue != noon {
+		t.Fatalf("updating the window skipped the pending override: %+v %v", next, err)
+	}
+	if batch, err := runner.Execute(ctx, "", "", true); err != nil || batch.NewlySigned != 0 || posts.Load() != 2 {
+		t.Fatalf("manual and delayed triggers submitted twice: %+v %v", batch, err)
 	}
 }

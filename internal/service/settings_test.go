@@ -1,0 +1,73 @@
+package service
+
+import (
+	"testing"
+
+	"signplex/internal/store"
+)
+
+func TestV1SettingsMigrationPreservesAccount(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db, err := store.Open(ctx, dir, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Close() })
+	c := Config{Store: db}
+	site, err := c.AddSite(ctx, "original", "https://example.invalid", "UTC", "0 8 * * *", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := c.AddAccount(ctx, site.ID, "first", "fixture-token", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the v0.0.1 schema with its existing data and matching master key.
+	if _, err = db.DB.Exec(`ALTER TABLE accounts DROP COLUMN remote_user_id;
+		ALTER TABLE accounts DROP COLUMN next_scheduled_at; ALTER TABLE sites DROP COLUMN random_delay_minutes;
+		DROP TRIGGER account_attempt_started; ALTER TABLE accounts DROP COLUMN last_run_at;
+		DROP TABLE site_icons; DROP TABLE settings; PRAGMA user_version=1`); err != nil {
+		t.Fatal(err)
+	}
+	run, err := db.DB.Exec(`INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,created_at,updated_at)
+		VALUES (?,'2024-02-01','UTC','manual','confirmed',1706745600,1706745670)`, account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, err := run.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.DB.Exec(`INSERT INTO attempts(run_id,step,credential_version,started_at)
+		VALUES (?,'submit',1,1706745600),(?,'verify',1,1706745660)`, runID, runID); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := store.Open(ctx, dir, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.DB.Close()
+	c = Config{Store: upgraded}
+	if ua, err := c.UserAgent(ctx); err != nil || ua != DefaultUserAgent {
+		t.Fatalf("upgraded User-Agent = %q, error %v", ua, err)
+	}
+	existing, err := AccountInSite(ctx, c.DB, site.ID, account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cred, err := c.Credential(existing); err != nil || cred.Token != "fixture-token" || cred.UserID != 0 || existing.Version != account.Version {
+		t.Fatal("existing account credential did not survive upgrade")
+	}
+	if existing.LastRunAt == nil || *existing.LastRunAt != 1706745660 {
+		t.Fatalf("last historical attempt was not restored: %v", existing.LastRunAt)
+	}
+	original, err := SiteByID(ctx, c.DB, site.ID)
+	if err != nil || original.RandomDelayMinutes != 0 || existing.nextScheduledAt == nil || existing.NextDue == nil ||
+		*existing.nextScheduledAt != *account.NextDue || *existing.NextDue != *account.NextDue {
+		t.Fatal("upgrade changed the existing fixed schedule")
+	}
+}

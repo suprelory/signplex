@@ -270,7 +270,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	if err != nil || j.lease == "" {
 		return j.Run, err
 	}
-	token, err := w.Credential(j.account)
+	credentials, err := w.Credential(j.account)
 	if err != nil {
 		state := "needs_action"
 		if j.verify {
@@ -289,7 +289,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 			return w.finish(ctx, j, result{state: "needs_action", reason: "feature_disabled"})
 		}
 	}
-	status, f := w.Client.Status(ctx, j.site.BaseURL, token, j.Day)
+	status, f := w.Client.Status(ctx, j.site.BaseURL, credentials, j.Day)
 	if f != nil {
 		return w.finish(ctx, j, w.readFailure(j, f))
 	}
@@ -319,7 +319,13 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	if blocked.state != "" {
 		return w.finish(ctx, j, blocked)
 	}
-	record, code, f := w.Client.Submit(ctx, j.site.BaseURL, token)
+	record, code, f := w.Client.Submit(ctx, j.site.BaseURL, credentials)
+	if f != nil && f.Code == "settings_unavailable" {
+		// The local settings read failed before the POST reached the transport.
+		o := w.readFailure(j, f)
+		o.clearSubmit = true
+		return w.finish(ctx, j, o)
+	}
 	o := result{state: "signed", http: code, record: &record}
 	if f != nil {
 		o = result{state: "verifying", reason: f.Code, http: code}
@@ -356,7 +362,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	if err != nil {
 		return r, err
 	}
-	token, err := w.Credential(a)
+	credentials, err := w.Credential(a)
 	if err != nil {
 		return r, err
 	}
@@ -373,7 +379,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	if err != nil {
 		return r, err
 	}
-	state, f := w.Client.Status(ctx, s.BaseURL, token, w.Now().In(loc).Format(time.DateOnly))
+	state, f := w.Client.Status(ctx, s.BaseURL, credentials, w.Now().In(loc).Format(time.DateOnly))
 	switch {
 	case f != nil:
 		r.Status = f.Code
