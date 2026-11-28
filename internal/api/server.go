@@ -18,6 +18,7 @@ import (
 
 	"signplex/internal/checkin"
 	"signplex/internal/service"
+	"signplex/internal/sub2api"
 	webui "signplex/web"
 )
 
@@ -126,7 +127,7 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
 		fail(w, 400, "引用的配置不存在，请刷新后重新选择")
 	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
-		fail(w, 409, "站点地址、站内账号名或访问令牌已存在")
+		fail(w, 409, "站点地址、站内账号名或令牌已存在")
 	case errors.As(err, &invalid):
 		fail(w, 400, invalid.Error())
 	default:
@@ -210,36 +211,41 @@ func (s server) sites(w http.ResponseWriter, r *http.Request) {
 
 func (s server) createSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Name               string `json:"name"`
-		URL                string `json:"base_url"`
-		Zone               string `json:"timezone"`
-		Cron               string `json:"default_cron"`
-		RandomDelayMinutes int    `json:"random_delay_minutes"`
-		ProxyID            string `json:"proxy_id"`
-		AllowHTTP          bool   `json:"allow_http"`
+		Kind               string          `json:"kind"`
+		Sub2API            *sub2api.Config `json:"sub2api"`
+		Name               string          `json:"name"`
+		URL                string          `json:"base_url"`
+		Zone               string          `json:"timezone"`
+		Cron               string          `json:"default_cron"`
+		RandomDelayMinutes int             `json:"random_delay_minutes"`
+		ProxyID            string          `json:"proxy_id"`
+		AllowHTTP          bool            `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	v, e := s.runner.AddSite(r.Context(), b.Name, b.URL, b.Zone, b.Cron, b.RandomDelayMinutes, b.AllowHTTP, b.ProxyID)
+	v, e := s.runner.CreateSite(r.Context(), service.Site{Kind: b.Kind, Sub2API: b.Sub2API, Name: b.Name, BaseURL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes, ProxyID: b.ProxyID}, b.AllowHTTP)
 	s.result(w, r, 201, v, e)
 }
 
 func (s server) editSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Name               *string        `json:"name"`
-		URL                *string        `json:"base_url"`
-		Zone               *string        `json:"timezone"`
-		Cron               *string        `json:"default_cron"`
-		RandomDelayMinutes *int           `json:"random_delay_minutes"`
-		ProxyID            proxyReference `json:"proxy_id"`
-		Enabled            *bool          `json:"enabled"`
-		AllowHTTP          bool           `json:"allow_http"`
+		Kind               *string         `json:"kind"`
+		Sub2API            *sub2api.Config `json:"sub2api"`
+		Name               *string         `json:"name"`
+		URL                *string         `json:"base_url"`
+		Zone               *string         `json:"timezone"`
+		Cron               *string         `json:"default_cron"`
+		RandomDelayMinutes *int            `json:"random_delay_minutes"`
+		ProxyID            proxyReference  `json:"proxy_id"`
+		Enabled            *bool           `json:"enabled"`
+		AllowHTTP          bool            `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	v, e := s.runner.EditSite(r.Context(), siteID(r), service.SiteEdit{
+		Kind: b.Kind, Sub2API: b.Sub2API,
 		Name: b.Name, URL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes,
 		Enabled: b.Enabled, AllowHTTP: b.AllowHTTP, ProxyID: b.ProxyID.value,
 	})
@@ -270,10 +276,33 @@ func parseRemoteUserID(raw json.RawMessage) (int64, error) {
 	return 0, service.InvalidInput("站点用户 ID 必须是 1 至 9223372036854775807 之间的整数")
 }
 
+type credentialsInput struct {
+	Token     string          `json:"token"`
+	AuthToken string          `json:"auth_token"`
+	Refresh   string          `json:"refresh_token"`
+	Expires   json.RawMessage `json:"token_expires_at"`
+}
+
+func (b credentialsInput) tokens() (service.AccountTokens, error) {
+	t := service.AccountTokens{Token: b.Token, AuthToken: b.AuthToken, Refresh: b.Refresh}
+	if b.Expires != nil && string(b.Expires) != "null" {
+		var n json.Number
+		if err := json.Unmarshal(b.Expires, &n); err != nil {
+			return t, service.InvalidInput("token_expires_at 应为 Unix 毫秒时间戳")
+		}
+		ms, err := n.Int64()
+		if err != nil {
+			return t, service.InvalidInput("token_expires_at 应为 Unix 毫秒整数")
+		}
+		t.ExpiresAt = &ms
+	}
+	return t, nil
+}
+
 func (s server) createAccount(w http.ResponseWriter, r *http.Request) {
 	var b struct {
+		credentialsInput
 		Name         string          `json:"name"`
-		Token        string          `json:"token"`
 		Cron         string          `json:"cron_override"`
 		RemoteUserID json.RawMessage `json:"remote_user_id"`
 		ProxyID      string          `json:"proxy_id"`
@@ -286,7 +315,12 @@ func (s server) createAccount(w http.ResponseWriter, r *http.Request) {
 		s.result(w, r, 201, nil, err)
 		return
 	}
-	v, e := s.runner.AddAccount(r.Context(), siteID(r), b.Name, b.Token, b.Cron, id, b.ProxyID)
+	tokens, err := b.tokens()
+	if err != nil {
+		s.result(w, r, 201, nil, err)
+		return
+	}
+	v, e := s.runner.CreateAccount(r.Context(), siteID(r), b.Name, b.Cron, id, b.ProxyID, tokens)
 	s.result(w, r, 201, v, e)
 }
 
@@ -319,11 +353,6 @@ func (s server) accountBalance(w http.ResponseWriter, r *http.Request) {
 		s.result(w, r, http.StatusOK, nil, err)
 		return
 	}
-	credentials, err := s.runner.Credential(a)
-	if err != nil {
-		s.result(w, r, http.StatusOK, nil, err)
-		return
-	}
 	result := accountBalance{Version: a.Version}
 	route, err := s.runner.ProxyRoute(ctx, a.EffectiveProxyID(site))
 	if err != nil {
@@ -332,6 +361,21 @@ func (s server) accountBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer route.Close()
+	if site.Kind == sub2api.Kind {
+		usd, f := s.runner.Panel(site, a, route).Balance(ctx)
+		if f != nil {
+			result.Reason = f.Code
+		} else {
+			result.USD = &usd
+		}
+		jsonResponse(w, http.StatusOK, result)
+		return
+	}
+	credentials, err := s.runner.Credential(a)
+	if err != nil {
+		s.result(w, r, http.StatusOK, nil, err)
+		return
+	}
 	client := s.runner.Client.Via(route)
 	quota, failure := client.Balance(ctx, site.BaseURL, credentials)
 	if failure != nil {
@@ -372,13 +416,14 @@ func (s server) editAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) rotate(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		Token string `json:"token"`
-	}
+	var b credentialsInput
 	if !decode(w, r, &b) {
 		return
 	}
-	e := s.runner.Rotate(r.Context(), accountID(r), b.Token)
+	tokens, e := b.tokens()
+	if e == nil {
+		e = s.runner.SetCredentials(r.Context(), accountID(r), tokens)
+	}
 	s.result(w, r, 200, struct{}{}, e)
 }
 

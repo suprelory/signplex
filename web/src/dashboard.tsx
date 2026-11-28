@@ -241,7 +241,7 @@ export function Dashboard({ data, ui }: { data: Overview; ui: Controls }) {
             </div>
             <div>
               <h3>接入第一个站点</h3>
-              <p>填入 new-api 站点地址，再为每个账号绑定自己的控制台访问令牌。</p>
+              <p>选择站点类型并填入地址，再为每个账号配置凭据。</p>
             </div>
             <button className="secondary" onClick={() => ui.open({ kind: 'site' })}>
               创建站点

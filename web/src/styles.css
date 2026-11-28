@@ -1114,6 +1114,22 @@ legend,
   resize: vertical;
   line-height: 1.5;
 }
+.checkin-fields,
+.checkin-rules[open] > div {
+  display: grid;
+  gap: 12px;
+}
+.checkin-rules summary {
+  padding: 6px 0;
+  color: var(--violet);
+  cursor: pointer;
+  font-size: 13px;
+}
+.rule-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 10px;
+}
 .proxy-panel {
   margin-top: 18px;
 }

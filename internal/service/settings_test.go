@@ -24,7 +24,9 @@ func TestV1SettingsMigrationPreservesAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Recreate the v0.0.1 schema with its existing data and matching master key.
-	if _, err = db.DB.Exec(`ALTER TABLE accounts DROP COLUMN proxy_id; ALTER TABLE sites DROP COLUMN proxy_id;
+	if _, err = db.DB.Exec(`DROP TABLE sub2api_sessions; DROP TABLE sub2api_checkin_configs;
+		ALTER TABLE runs DROP COLUMN verify_config; ALTER TABLE runs DROP COLUMN submit_ack; ALTER TABLE runs DROP COLUMN reward_value;
+		ALTER TABLE accounts DROP COLUMN proxy_id; ALTER TABLE sites DROP COLUMN proxy_id;
 		DROP TABLE proxies; ALTER TABLE accounts DROP COLUMN remote_user_id;
 		ALTER TABLE accounts DROP COLUMN next_scheduled_at; ALTER TABLE sites DROP COLUMN random_delay_minutes;
 		DROP TRIGGER account_attempt_started; ALTER TABLE accounts DROP COLUMN last_run_at;

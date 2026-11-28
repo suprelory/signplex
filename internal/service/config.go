@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -15,32 +16,41 @@ import (
 	"signplex/internal/schedule"
 	"signplex/internal/secret"
 	"signplex/internal/store"
+	"signplex/internal/sub2api"
 )
 
 type Site struct {
-	ID                 string `json:"site_id"`
-	Name               string `json:"name"`
-	BaseURL            string `json:"base_url"`
-	Timezone           string `json:"timezone"`
-	Cron               string `json:"default_cron"`
-	RandomDelayMinutes int    `json:"random_delay_minutes"`
-	ProxyID            string `json:"proxy_id"`
-	ProxyRevision      int    `json:"-"`
-	Enabled            bool   `json:"enabled"`
+	Kind               string          `json:"kind"`
+	Sub2API            *sub2api.Config `json:"sub2api,omitempty"`
+	ConfigRevision     int             `json:"config_revision,omitempty"`
+	ID                 string          `json:"site_id"`
+	Name               string          `json:"name"`
+	BaseURL            string          `json:"base_url"`
+	Timezone           string          `json:"timezone"`
+	Cron               string          `json:"default_cron"`
+	RandomDelayMinutes int             `json:"random_delay_minutes"`
+	ProxyID            string          `json:"proxy_id"`
+	ProxyRevision      int             `json:"-"`
+	Enabled            bool            `json:"enabled"`
 }
 type Account struct {
-	ID              string `json:"account_id"`
-	SiteID          string `json:"site_id"`
-	Name            string `json:"name"`
-	RemoteUserID    int64  `json:"remote_user_id,string,omitempty"`
-	ProxyID         string `json:"proxy_id"`
-	Override        string `json:"cron_override,omitempty"`
-	Enabled         bool   `json:"enabled"`
-	Version         int    `json:"credential_version"`
-	NextDue         *int64 `json:"next_due_at"`
-	nextScheduledAt *int64
-	LastRunAt       *int64 `json:"last_run_at"`
-	Box             []byte `json:"-"`
+	NeedsCredentials bool   `json:"needs_credentials,omitempty"`
+	HasRefresh       bool   `json:"has_refresh_token,omitempty"`
+	ExpiresAt        *int64 `json:"token_expires_at,omitempty"`
+	RefreshResult    string `json:"refresh_result,omitempty"`
+	LastRefresh      *int64 `json:"last_refresh_at,omitempty"`
+	ID               string `json:"account_id"`
+	SiteID           string `json:"site_id"`
+	Name             string `json:"name"`
+	RemoteUserID     int64  `json:"remote_user_id,string,omitempty"`
+	ProxyID          string `json:"proxy_id"`
+	Override         string `json:"cron_override,omitempty"`
+	Enabled          bool   `json:"enabled"`
+	Version          int    `json:"credential_version"`
+	NextDue          *int64 `json:"next_due_at"`
+	nextScheduledAt  *int64
+	LastRunAt        *int64 `json:"last_run_at"`
+	Box              []byte `json:"-"`
 }
 type Config struct{ *store.Store }
 
@@ -49,9 +59,11 @@ type InvalidInput string
 
 func (e InvalidInput) Error() string { return string(e) }
 
-var ErrSiteHasAccounts = errors.New("已绑定账号，迁移地址请建立新站点")
+var ErrSiteHasAccounts = errors.New("站点已绑定账号，更换地址或类型请建立新站点")
 
 type SiteEdit struct {
+	Kind                      *string
+	Sub2API                   *sub2api.Config
 	Name, URL, Timezone, Cron *string
 	ProxyID                   *string
 	RandomDelayMinutes        *int
@@ -104,29 +116,49 @@ func validName(name string) error {
 }
 
 func (c Config) AddSite(ctx context.Context, name, raw, zone, expr string, delayMinutes int, allowHTTP bool, proxyID string) (Site, error) {
-	s := Site{ID: secret.ID(), Name: strings.TrimSpace(name), Timezone: zone, Cron: expr, RandomDelayMinutes: delayMinutes, Enabled: true, ProxyID: proxyID}
+	return c.CreateSite(ctx, Site{Name: name, BaseURL: raw, Timezone: zone, Cron: expr, RandomDelayMinutes: delayMinutes, ProxyID: proxyID}, allowHTTP)
+}
+
+func (c Config) CreateSite(ctx context.Context, s Site, allowHTTP bool) (Site, error) {
+	s.ID, s.Name, s.Enabled = secret.ID(), strings.TrimSpace(s.Name), true
+	if s.Kind == "" {
+		s.Kind = "new-api"
+	}
 	if err := validName(s.Name); err != nil {
 		return s, err
 	}
 	var err error
-	s.BaseURL, err = NormalizeURL(raw, allowHTTP)
+	s.BaseURL, err = NormalizeURL(s.BaseURL, allowHTTP)
 	if err != nil {
 		return s, err
 	}
 	if _, _, err = nextPlan(s, Account{}, c.Now()); err != nil {
 		return s, err
 	}
-	_, err = c.DB.ExecContext(ctx, "INSERT INTO sites(id,name,base_url,timezone,default_cron,random_delay_minutes,proxy_id) VALUES (?,?,?,?,?,?,NULLIF(?,''))", s.ID, s.Name, s.BaseURL, zone, expr, delayMinutes, proxyID)
+	err = c.Write(ctx, func(tx *sql.Tx) error {
+		if e := s.validateKind(); e != nil {
+			return e
+		}
+		if _, e := tx.ExecContext(ctx, "INSERT INTO sites(id,name,base_url,timezone,default_cron,random_delay_minutes,proxy_id,kind) VALUES (?,?,?,?,?,?,NULLIF(?,''),?)", s.ID, s.Name, s.BaseURL, s.Timezone, s.Cron, s.RandomDelayMinutes, s.ProxyID, s.Kind); e != nil {
+			return e
+		}
+		return s.saveRules(ctx, tx)
+	})
 	return s, err
 }
 
 const siteSelect = `SELECT id,name,base_url,timezone,default_cron,random_delay_minutes,enabled,COALESCE(proxy_id,''),
-	COALESCE((SELECT revision FROM proxies WHERE id=sites.proxy_id),0) FROM sites`
+	COALESCE((SELECT revision FROM proxies WHERE id=sites.proxy_id),0),kind,c.config,COALESCE(c.revision,0)
+	FROM sites LEFT JOIN sub2api_checkin_configs c ON c.site_id=sites.id`
 
 type scanner interface{ Scan(...any) error }
 
 func scanSite(r scanner) (s Site, err error) {
-	err = r.Scan(&s.ID, &s.Name, &s.BaseURL, &s.Timezone, &s.Cron, &s.RandomDelayMinutes, &s.Enabled, &s.ProxyID, &s.ProxyRevision)
+	var rules []byte
+	err = r.Scan(&s.ID, &s.Name, &s.BaseURL, &s.Timezone, &s.Cron, &s.RandomDelayMinutes, &s.Enabled, &s.ProxyID, &s.ProxyRevision, &s.Kind, &rules, &s.ConfigRevision)
+	if err == nil && s.Kind == sub2api.Kind {
+		err = json.Unmarshal(rules, &s.Sub2API)
+	}
 	return
 }
 func SiteByID(ctx context.Context, q store.Queryer, id string) (Site, error) {
@@ -149,10 +181,11 @@ func Sites(ctx context.Context, q store.Queryer) ([]Site, error) {
 	return out, rows.Err()
 }
 
-const accountSelect = "SELECT id,site_id,name,COALESCE(remote_user_id,0),COALESCE(cron_override,''),enabled,credential_version,next_scheduled_at,next_due_at,last_run_at,token_box,COALESCE(proxy_id,'') FROM accounts"
+const accountSelect = `SELECT id,site_id,name,COALESCE(remote_user_id,0),COALESCE(cron_override,''),enabled,credential_version,next_scheduled_at,next_due_at,last_run_at,token_box,COALESCE(proxy_id,''),
+	s.refresh_box IS NOT NULL,s.expires_at_ms,COALESCE(s.refresh_result,''),s.last_refresh_ms,COALESCE(s.needs_credentials,0) FROM accounts LEFT JOIN sub2api_sessions s ON s.account_id=accounts.id`
 
 func scanAccount(r scanner) (a Account, err error) {
-	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box, &a.ProxyID)
+	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box, &a.ProxyID, &a.HasRefresh, &a.ExpiresAt, &a.RefreshResult, &a.LastRefresh, &a.NeedsCredentials)
 	return
 }
 func AccountByID(ctx context.Context, q store.Queryer, id string) (Account, error) {
@@ -233,14 +266,31 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 			if x != nil {
 				return x
 			}
-			if old.BaseURL != s.BaseURL {
-				var exists bool
-				if x = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM accounts WHERE site_id=?)", id).Scan(&exists); x != nil {
-					return x
-				}
-				if exists {
-					return ErrSiteHasAccounts
-				}
+		}
+		if e.Kind != nil {
+			s.Kind = *e.Kind
+		}
+		if old.Kind != s.Kind || old.BaseURL != s.BaseURL {
+			var exists bool
+			if x = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM accounts WHERE site_id=?)", id).Scan(&exists); x != nil {
+				return x
+			}
+			if exists {
+				return ErrSiteHasAccounts
+			}
+		}
+		if old.Kind != s.Kind {
+			s.Sub2API = nil
+		}
+		if e.Sub2API != nil {
+			s.Sub2API = e.Sub2API
+		}
+		if e.Sub2API != nil || old.Kind != s.Kind {
+			if x = s.validateKind(); x != nil {
+				return x
+			}
+			if x = s.saveRules(ctx, tx); x != nil {
+				return x
 			}
 		}
 		if e.Timezone != nil {
@@ -262,10 +312,10 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 		if _, _, x = nextPlan(s, Account{}, now); x != nil {
 			return x
 		}
-		if _, x = tx.ExecContext(ctx, "UPDATE sites SET name=?,base_url=?,timezone=?,default_cron=?,random_delay_minutes=?,enabled=?,proxy_id=NULLIF(?,'') WHERE id=?", s.Name, s.BaseURL, s.Timezone, s.Cron, s.RandomDelayMinutes, s.Enabled, s.ProxyID, id); x != nil {
+		if _, x = tx.ExecContext(ctx, "UPDATE sites SET name=?,base_url=?,timezone=?,default_cron=?,random_delay_minutes=?,enabled=?,proxy_id=NULLIF(?,''),kind=? WHERE id=?", s.Name, s.BaseURL, s.Timezone, s.Cron, s.RandomDelayMinutes, s.Enabled, s.ProxyID, s.Kind, id); x != nil {
 			return x
 		}
-		if s.ProxyID != old.ProxyID {
+		if s.ProxyID != old.ProxyID || s.Kind != old.Kind {
 			if _, x = tx.ExecContext(ctx, "UPDATE site_icons SET refresh_at=0 WHERE site_id=?", id); x != nil {
 				return x
 			}
@@ -298,14 +348,14 @@ func tokenOK(token string) error {
 	return nil
 }
 func (c Config) AddAccount(ctx context.Context, siteID, name, token, override string, remoteUserID int64, proxyID string) (a Account, err error) {
+	return c.CreateAccount(ctx, siteID, name, override, remoteUserID, proxyID, AccountTokens{Token: token})
+}
+func (c Config) CreateAccount(ctx context.Context, siteID, name, override string, remoteUserID int64, proxyID string, input AccountTokens) (a Account, err error) {
 	a = Account{ID: secret.ID(), SiteID: siteID, Name: strings.TrimSpace(name), RemoteUserID: remoteUserID, ProxyID: proxyID, Override: override, Enabled: true, Version: 1}
 	if remoteUserID < 0 {
 		return a, InvalidInput("站点用户 ID 必须是正整数")
 	}
 	if err = validName(a.Name); err != nil {
-		return
-	}
-	if err = tokenOK(token); err != nil {
 		return
 	}
 	err = c.Write(ctx, func(tx *sql.Tx) error {
@@ -316,19 +366,43 @@ func (c Config) AddAccount(ctx context.Context, siteID, name, token, override st
 		if x = a.reschedule(s, c.Now(), false); x != nil {
 			return x
 		}
+		token, x := input.access(s.Kind)
+		if x != nil {
+			return x
+		}
+		if s.Kind == sub2api.Kind && remoteUserID != 0 {
+			return InvalidInput("Sub2API 账号使用面板会话")
+		}
 		_, x = tx.ExecContext(ctx, "INSERT INTO accounts(id,site_id,name,token_box,token_fingerprint,remote_user_id,cron_override,next_scheduled_at,next_due_at,proxy_id) VALUES (?,?,?,?,?,NULLIF(?,0),NULLIF(?,''),?,?,NULLIF(?,''))", a.ID, siteID, a.Name, c.Vault.Seal(siteID, a.ID, token), c.Vault.Fingerprint(siteID, token), a.RemoteUserID, override, a.nextScheduledAt, a.NextDue, proxyID)
-		return x
+		if x != nil || s.Kind != sub2api.Kind {
+			return x
+		}
+		a.HasRefresh, a.ExpiresAt = input.Refresh != "", input.ExpiresAt
+		return c.importSession(ctx, tx, a, input)
 	})
 	return
 }
 func (c Config) Rotate(ctx context.Context, id, token string) error {
-	if err := tokenOK(token); err != nil {
-		return err
-	}
+	return c.SetCredentials(ctx, id, AccountTokens{Token: token})
+}
+func (c Config) SetCredentials(ctx context.Context, id string, input AccountTokens) error {
 	return c.Write(ctx, func(tx *sql.Tx) error {
 		a, err := AccountByID(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		s, err := SiteByID(ctx, tx, a.SiteID)
+		if err != nil {
+			return err
+		}
+		token, err := input.access(s.Kind)
+		if err != nil {
+			return err
+		}
+		if s.Kind == sub2api.Kind {
+			if err = c.importSession(ctx, tx, a, input); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE accounts SET token_box=?,token_fingerprint=?,credential_version=credential_version+1 WHERE id=?", c.Vault.Seal(a.SiteID, id, token), c.Vault.Fingerprint(a.SiteID, token), id)
 		return err
@@ -359,6 +433,9 @@ func (c Config) EditAccount(ctx context.Context, id string, e AccountEdit) (a Ac
 			a.ProxyID = *e.ProxyID
 		}
 		if e.RemoteUserID != nil && *e.RemoteUserID != a.RemoteUserID {
+			if s.Kind == sub2api.Kind {
+				return InvalidInput("Sub2API 账号使用面板会话")
+			}
 			if *e.RemoteUserID < 0 {
 				return InvalidInput("站点用户 ID 必须是正整数")
 			}

@@ -13,6 +13,11 @@ import type { Batch, Page, Run, SiteView } from './api'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import type { Controls } from './ui'
 
+function reward(run: Run) {
+  if (run.site_kind === 'sub2api') return run.reward_value ?? '—'
+  return run.reward_quota === null ? '—' : number(run.reward_quota) + ' quota'
+}
+
 export function History({ sites, revision, ui }: { sites: SiteView[]; revision: number; ui: Controls }) {
   const [site, setSite] = useState('')
   const [account, setAccount] = useState('')
@@ -131,7 +136,7 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
                   <th>站点 / 账号</th>
                   <th>签到状态</th>
                   <th>触发方式</th>
-                  <th>奖励额度</th>
+                  <th>签到奖励</th>
                   <th aria-label="详情" />
                 </tr>
               </thead>
@@ -148,7 +153,7 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
                     </td>
                     <td>{run.first_trigger === 'manual' ? '手动' : '定时'}</td>
                     <td className="numeric">
-                      {run.reward_quota === null ? '—' : number(run.reward_quota)}
+                      {reward(run)}
                     </td>
                     <td>
                       <button className="quiet" onClick={() => ui.open({ kind: 'run', id: run.run_id })}>
@@ -261,8 +266,8 @@ export function RunDetail({
                 </div>
               )}
               <div>
-                <dt>奖励额度</dt>
-                <dd>{run.reward_quota === null ? '—' : number(run.reward_quota) + ' quota'}</dd>
+                <dt>签到奖励</dt>
+                <dd>{reward(run)}</dd>
               </div>
               {run.next_try_at && (
                 <div>
@@ -327,7 +332,7 @@ export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => v
   return (
     <Modal
       title="签到结果"
-      sub={`完成 ${batch.completed} / ${batch.total} 个账号 · 本次新领 ${number(batch.new_quota)} quota`}
+      sub={`完成 ${batch.completed} / ${batch.total} 个账号` + (batch.accounts.some(r => r.site_kind === 'new-api') ? ` · 本次新领 ${number(batch.new_quota)} quota` : '')}
       close={close}
     >
       <div className="form-body batch-list">
@@ -336,6 +341,7 @@ export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => v
             <span>
               <strong>{r.account_name}</strong>
               <small>{r.reason ? label(r.reason) : r.target_day}</small>
+              {r.site_kind === 'sub2api' && completed(r.state) && <small>签到奖励 · {reward(r)}</small>}
             </span>
             <StateTag value={r.state} />
             <ChevronRight size={15} />

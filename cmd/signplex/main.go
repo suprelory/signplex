@@ -111,19 +111,26 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 	go func() { served <- srv.Serve(ln) }()
 	scheduled := make(chan struct{})
 	go func() { defer close(scheduled); scheduleDue(lifetime, runner) }()
+	refreshed := make(chan struct{})
+	go func() {
+		defer close(refreshed)
+		scanEveryMinute(lifetime, func() error { return config.RefreshDue(lifetime) }, runner.Logger, "scheduled session refresh failed")
+	}()
 	fmt.Fprintf(out, "SignPlex · http://%s\n", ln.Addr())
 	select {
 	case err = <-served:
 	case <-ctx.Done():
 	}
 	cancel()
-	shutdown, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	// Allow an already accepted token rotation to finish its bounded local commit.
+	shutdown, stop := context.WithTimeout(context.Background(), 35*time.Second)
 	defer stop()
 	if e := srv.Shutdown(shutdown); e != nil {
 		_ = srv.Close()
 		err = e
 	}
 	<-scheduled
+	<-refreshed
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -132,11 +139,15 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 
 // Scan on startup to recover due work, then once a minute. Batches never overlap here.
 func scheduleDue(ctx context.Context, runner checkin.Runner) {
+	scanEveryMinute(ctx, func() error { _, err := runner.Execute(ctx, "", "", true); return err }, runner.Logger, "scheduled check-in failed")
+}
+
+func scanEveryMinute(ctx context.Context, scan func() error, logger *slog.Logger, message string) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		if _, err := runner.Execute(ctx, "", "", true); err != nil && ctx.Err() == nil {
-			runner.Logger.ErrorContext(ctx, "scheduled check-in failed", "error", err)
+		if err := scan(); err != nil && ctx.Err() == nil {
+			logger.ErrorContext(ctx, message, "error", err)
 		}
 		select {
 		case <-ctx.Done():

@@ -12,7 +12,7 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { accountPath, api, clock, eligible, label, planLabel, sitePath } from './api'
-import type { Account, Batch, SiteView } from './api'
+import type { Account, AccountTest, Batch, SiteView } from './api'
 import { SiteTable } from './dashboard'
 import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag, useProxy } from './ui'
 import type { Controls } from './ui'
@@ -23,7 +23,7 @@ export function Sites({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
   const matches = sites.filter((s) => (s.name + ' ' + s.base_url).toLowerCase().includes(query))
   return (
     <>
-      <PageHead title="站点与账号" sub="管理 new-api 站点，以及各站点下的独立账号">
+      <PageHead title="站点与账号" sub="管理站点、账号凭据和签到计划">
         <button className="primary" onClick={() => ui.open({ kind: 'site' })}>
           <Plus />
           添加站点
@@ -91,6 +91,11 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
         <Enabled on={account.enabled} />
       </div>
       <dl className="account-info">
+        {site.kind === 'sub2api' && <>
+          <div><dt>会话续期</dt><dd>{account.needs_credentials ? '需更换凭据' : account.has_refresh_token ? '自动刷新' : '手动续期'}</dd></div>
+          <div><dt>令牌到期</dt><dd>{account.token_expires_at ? clock(account.token_expires_at / 1000, site.timezone, 'full') : '未知'}</dd></div>
+          {account.refresh_result && <div><dt>会话状态</dt><dd>{label(account.refresh_result)}{account.last_refresh_at && <small> · 上次刷新 {clock(account.last_refresh_at / 1000, site.timezone, true)}</small>}</dd></div>}
+        </>}
         <div><dt>代理配置</dt><dd>{proxy?.name ?? '默认网络'}{!account.proxy_id && <small> · 继承</small>}</dd></div>
         <div>
           <dt>今日状态</dt>
@@ -126,9 +131,10 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
           disabled={!!ui.busy}
           onClick={() =>
             ui.act(path + '/test', async () => {
-              const { status } = await api<{ status: string }>(path + '/test', 'POST')
+              const { status, http_status, field, value, day } = await api<AccountTest>(path + '/test', 'POST')
+              const matched = field && (value === undefined ? field : field + ' = ' + JSON.stringify(value))
               ui.notify(
-                account.name + ' · ' + label(status),
+                [account.name, label(status), http_status && 'HTTP ' + http_status, matched, day].filter(Boolean).join(' · '),
                 !['ready', 'already_signed'].includes(status),
               )
             })
@@ -190,7 +196,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         <div><span>代理配置</span><strong>{proxy?.name ?? '默认网络'}</strong></div>
         <div>
           <span>站点类型</span>
-          <strong>new-api</strong>
+          <strong>{site.kind === 'sub2api' ? 'Sub2API' : 'new-api'}</strong>
         </div>
         <div>
           <span>站点时区</span>
@@ -227,7 +233,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
           <Empty
             icon={UsersRound}
             title="添加第一个账号"
-            detail="每个账号使用独立的控制台访问令牌，可继承站点计划或单独设置时间。"
+            detail="每个账号使用独立凭据，可继承站点计划或单独设置时间。"
           />
         )}
       </section>

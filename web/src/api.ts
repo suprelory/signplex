@@ -1,4 +1,9 @@
 export interface Account {
+  has_refresh_token?: boolean
+  needs_credentials?: boolean
+  token_expires_at?: number
+  last_refresh_at?: number
+  refresh_result?: string
   account_id: string
   site_id: string
   proxy_id: string
@@ -17,6 +22,8 @@ export interface AccountBalance {
   reason?: string
 }
 export interface Site {
+  kind: 'new-api' | 'sub2api'
+  sub2api?: Sub2APIConfig
   site_id: string
   proxy_id: string
   name: string
@@ -25,6 +32,27 @@ export interface Site {
   default_cron: string
   random_delay_minutes: number
   enabled: boolean
+}
+export type Scalar = string | number | boolean
+export interface ResponseRule { field: string; value?: Scalar }
+export interface Sub2APIConfig {
+  status_path: string
+  submit_path: string
+  status_rule: { field: string; signed_value: Scalar; unsigned_value: Scalar }
+  status_success?: ResponseRule
+  submit_success?: ResponseRule
+  duplicate_rule?: ResponseRule
+  date_field?: string
+  reward_field?: string
+  status_reward_field?: string
+  empty_json?: boolean
+}
+export interface AccountTest {
+  status: string
+  http_status?: number
+  field?: string
+  value?: Scalar
+  day?: string
 }
 export interface SiteView extends Site {
   accounts: Account[]
@@ -56,6 +84,8 @@ export interface Attempt {
   result_code?: string
 }
 export interface Run {
+  site_kind: Site['kind']
+  reward_value: string | null
   run_id: number
   site_id: string
   account_id: string
@@ -126,6 +156,17 @@ export function upcoming(sites: SiteView[]) {
 }
 
 const labels: Record<string, string> = {
+  status_mapping: '响应内容与签到规则不匹配',
+  submit_unconfirmed: '提交回执待核对',
+  endpoint_missing: '接口路径不存在',
+  refresh_invalid: '刷新令牌已失效，请更换凭据',
+  session_binding: '会话绑定的 IP 或 User-Agent 不匹配，请重新授权',
+  session_revoked: '会话已撤销或远端账号已停用',
+  identity_changed: '会话属于其他账号，请更换凭据',
+  credential_unreadable: '凭据无法解密',
+  session_busy: '会话刷新进行中',
+  refreshed: '刷新成功',
+  config_changed: '签到配置已修改，等待重新查询',
   signed: '签到成功',
   already_signed: '已签到',
   confirmed: '已核实',

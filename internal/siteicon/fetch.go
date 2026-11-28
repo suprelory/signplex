@@ -37,7 +37,7 @@ type lookup struct {
 	seen      map[string]bool
 }
 
-func Fetch(ctx context.Context, baseURL string, userAgent func(context.Context) (string, error), route outbound.Route) Image {
+func Fetch(ctx context.Context, kind, baseURL string, userAgent func(context.Context) (string, error), route outbound.Route) Image {
 	base, err := url.Parse(strings.TrimRight(baseURL, "/") + "/")
 	if err != nil {
 		return Image{}
@@ -61,7 +61,7 @@ func Fetch(ctx context.Context, baseURL string, userAgent func(context.Context) 
 		userAgent: userAgent,
 		seen:      make(map[string]bool),
 	}
-	if img := l.image(ctx, base, l.logo(ctx, base)); img.Data != nil {
+	if img := l.image(ctx, base, l.logo(ctx, base, kind)); img.Data != nil {
 		return img
 	}
 	if page, err := l.get(ctx, base, "text/html"); err == nil {
@@ -103,17 +103,34 @@ func (l *lookup) get(ctx context.Context, u *url.URL, accept string) (*http.Resp
 	return resp, nil
 }
 
-func (l *lookup) logo(ctx context.Context, base *url.URL) string {
-	resp, err := l.get(ctx, base.JoinPath("api/status"), "application/json")
+func (l *lookup) logo(ctx context.Context, base *url.URL, kind string) string {
+	path := "api/status"
+	if kind == "sub2api" {
+		path = "api/v1/settings/public"
+	}
+	resp, err := l.get(ctx, base.JoinPath(path), "application/json")
 	if err != nil {
 		return ""
 	}
 	defer resp.Body.Close()
+	decoder := json.NewDecoder(io.LimitReader(resp.Body, 2<<20))
+	if kind == "sub2api" {
+		var settings struct {
+			Code *int
+			Data struct {
+				SiteLogo string `json:"site_logo"`
+			}
+		}
+		if decoder.Decode(&settings) == nil && settings.Code != nil && *settings.Code == 0 {
+			return settings.Data.SiteLogo
+		}
+		return ""
+	}
 	var status struct {
 		Success bool
 		Data    struct{ Logo string }
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&status) != nil || !status.Success {
+	if decoder.Decode(&status) != nil || !status.Success {
 		return ""
 	}
 	return status.Data.Logo

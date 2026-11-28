@@ -48,7 +48,7 @@ func TestDiscoverPageIconsRelativeToFinalDocument(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	img := Fetch(t.Context(), srv.URL+"/app", func(context.Context) (string, error) { return "Test-UA", nil }, outbound.Route{})
+	img := Fetch(t.Context(), "new-api", srv.URL+"/app", func(context.Context) (string, error) { return "Test-UA", nil }, outbound.Route{})
 	if img.Type != "image/svg+xml" || string(img.Data) != sampleSVG || external.Load() != 0 {
 		t.Fatalf("icon type %q, size %d, cross-origin private requests %d", img.Type, len(img.Data), external.Load())
 	}
@@ -83,7 +83,7 @@ func TestInlineLogoAndConventionalFallback(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			img := Fetch(t.Context(), srv.URL+"/prefix", func(context.Context) (string, error) { return "Test-UA", nil }, outbound.Route{})
+			img := Fetch(t.Context(), "new-api", srv.URL+"/prefix", func(context.Context) (string, error) { return "Test-UA", nil }, outbound.Route{})
 			if img.Type != "image/svg+xml" || string(img.Data) != sampleSVG || (fallback.Load() == 0) != (tc.name == "inline") {
 				t.Fatalf("icon type %q, size %d, fallback requests %d", img.Type, len(img.Data), fallback.Load())
 			}

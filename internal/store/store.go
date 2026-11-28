@@ -38,6 +38,9 @@ var accountRemoteUserIDMigration string
 //go:embed migrations/008_proxies.sql
 var proxiesMigration string
 
+//go:embed migrations/009_sub2api.sql
+var sub2apiMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -152,7 +155,12 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 				return nil, fmt.Errorf("迁移代理配置失败: %w", err)
 			}
 		}
+		fallthrough
 	case 8:
+		if _, err = tx.ExecContext(ctx, sub2apiMigration); err != nil {
+			return nil, err
+		}
+	case 9:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

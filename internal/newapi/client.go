@@ -3,7 +3,6 @@ package newapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -34,11 +33,7 @@ type Credentials struct {
 
 func New(transport http.RoundTripper, userAgent func(context.Context) (string, error)) *Client {
 	return &Client{
-		http: &http.Client{
-			Transport:     transport,
-			Timeout:       15 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		http:      outbound.NewHTTPClient(transport),
 		userAgent: userAgent,
 		rateCache: &rateCache{},
 	}
@@ -54,23 +49,7 @@ func (c *Client) Via(r outbound.Route) *Client {
 	}
 }
 
-type Failure struct {
-	Code       string
-	HTTP       int
-	RetryAfter time.Duration
-}
-
-func (f *Failure) Error() string { return f.Code }
-func (f *Failure) Temporary() bool {
-	return f.Code == "network" || f.Code == "proxy_unavailable" || f.Code == "remote_unavailable" || f.Code == "rate_limit" || f.Code == "settings_unavailable"
-}
-func (f *Failure) NeedsAction() bool {
-	switch f.Code {
-	case "auth_invalid", "remote_user_id_required", "remote_user_id_invalid", "scope_denied", "proxy_auth", "feature_disabled", "interaction_required":
-		return true
-	}
-	return false
-}
+type Failure = outbound.Failure
 
 type envelope struct {
 	Success *bool           `json:"success"`
@@ -105,46 +84,25 @@ func legacyAuthFailure(key string) string {
 	return ""
 }
 
-func after(header string) time.Duration {
-	if n, err := strconv.ParseUint(header, 10, 32); err == nil {
-		return time.Duration(n) * time.Second
-	}
-	if t, err := http.ParseTime(header); err == nil {
-		return max(0, time.Until(t))
-	}
-	return 0
-}
 func (c *Client) request(ctx context.Context, method, url string, credentials Credentials, data any) (int, *Failure) {
 	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		return 0, &Failure{Code: "invalid_url"}
 	}
-	userAgent, err := c.userAgent(ctx)
-	if err != nil {
-		return 0, &Failure{Code: "settings_unavailable"}
-	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "application/json")
 	if credentials.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+credentials.Token)
 		if credentials.UserID > 0 {
 			req.Header.Set("New-Api-User", strconv.FormatInt(credentials.UserID, 10))
 		}
 	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		if errors.Is(err, outbound.ErrAuth) {
-			return http.StatusProxyAuthRequired, &Failure{Code: "proxy_auth", HTTP: http.StatusProxyAuthRequired}
-		}
-		if c.routeKey != "" {
-			return 0, &Failure{Code: "proxy_unavailable"}
-		}
-		return 0, &Failure{Code: "network"}
+	resp, failure := outbound.Send(c.http, c.userAgent, c.routeKey != "", req)
+	if failure != nil {
+		return failure.HTTP, failure
 	}
 	defer resp.Body.Close()
 	status := resp.StatusCode
 	fail := func(code string) (int, *Failure) {
-		return status, &Failure{Code: code, HTTP: status, RetryAfter: after(resp.Header.Get("Retry-After"))}
+		return status, &Failure{Code: code, HTTP: status, RetryAfter: outbound.RetryAfter(resp.Header.Get("Retry-After"))}
 	}
 	switch {
 	case status == http.StatusProxyAuthRequired && c.routeKey != "":

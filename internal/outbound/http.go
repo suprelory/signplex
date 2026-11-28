@@ -1,0 +1,66 @@
+package outbound
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+)
+
+type Failure struct {
+	Code       string
+	HTTP       int
+	RetryAfter time.Duration
+}
+
+func (f *Failure) Error() string { return f.Code }
+func (f *Failure) Temporary() bool {
+	switch f.Code {
+	case "network", "proxy_unavailable", "remote_unavailable", "rate_limit", "settings_unavailable", "session_busy":
+		return true
+	}
+	return false
+}
+func (f *Failure) NeedsAction() bool {
+	switch f.Code {
+	case "auth_invalid", "remote_user_id_required", "remote_user_id_invalid", "scope_denied", "proxy_auth", "feature_disabled", "interaction_required",
+		"refresh_invalid", "session_binding", "identity_changed", "credential_changed", "status_mapping", "endpoint_missing", "session_revoked":
+		return true
+	}
+	return false
+}
+
+func RetryAfter(header string) time.Duration {
+	if n, err := strconv.ParseUint(header, 10, 32); err == nil {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(header); err == nil {
+		return max(0, time.Until(t))
+	}
+	return 0
+}
+func NewHTTPClient(transport http.RoundTripper) *http.Client {
+	return &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// Send applies the current global User-Agent and returns only sanitized transport errors.
+func Send(client *http.Client, userAgent func(context.Context) (string, error), proxied bool, req *http.Request) (*http.Response, *Failure) {
+	ua, err := userAgent(req.Context())
+	if err != nil {
+		return nil, &Failure{Code: "settings_unavailable"}
+	}
+	req.Header.Set("User-Agent", ua)
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		if errors.Is(err, ErrAuth) {
+			return nil, &Failure{Code: "proxy_auth", HTTP: http.StatusProxyAuthRequired}
+		}
+		if proxied {
+			return nil, &Failure{Code: "proxy_unavailable"}
+		}
+		return nil, &Failure{Code: "network"}
+	}
+	return resp, nil
+}

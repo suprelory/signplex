@@ -21,6 +21,8 @@ type Runner struct {
 	Logger *slog.Logger
 }
 type Run struct {
+	SiteKind    string    `json:"site_kind"`
+	RewardValue *string   `json:"reward_value"`
 	ID          int64     `json:"run_id"`
 	SiteID      string    `json:"site_id"`
 	AccountID   string    `json:"account_id"`
@@ -38,6 +40,7 @@ type Run struct {
 	retries     int
 	version     *int
 	duplicate   bool
+	accepted    bool
 	leaseUntil  *int64
 }
 type Attempt struct {
@@ -49,11 +52,12 @@ type Attempt struct {
 	Code    string `json:"result_code,omitempty"`
 }
 
-const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.first_trigger,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.next_try_at,r.retry_count,r.submit_version,r.duplicate_reply,r.lease_until
-FROM runs r JOIN accounts a ON a.id=r.account_id`
+const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.first_trigger,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.next_try_at,r.retry_count,r.submit_version,r.duplicate_reply,r.lease_until,
+s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack
+FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
-	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil)
+	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted)
 	return
 }
 func get(ctx context.Context, q store.Queryer, id int64) (Run, error) {

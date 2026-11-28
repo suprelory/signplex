@@ -117,6 +117,7 @@ export function SiteIcon({ site }: { site: SiteView }) {
   const tone = (site.name.codePointAt(0) ?? 0) % 4
   const proxy = useProxy(site.proxy_id)
   const src = '/api/v1' + sitePath(site) + '/icon?v=' + encodeURIComponent(site.base_url) +
+    '&kind=' + site.kind +
     (proxy ? '&proxy=' + proxy.proxy_id + '.' + proxy.revision : '')
   const [loaded, setLoaded] = useState('')
   return (

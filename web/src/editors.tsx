@@ -4,6 +4,7 @@ import { KeyRound, LoaderCircle } from 'lucide-react'
 import { accountPath, api, dailyTime, message, planLabel, sitePath } from './api'
 import type { Account, Site, SiteView } from './api'
 import { Modal, Problem, ProxiesContext } from './ui'
+import { CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
 
 type Saved = (text: string, newSite?: string) => void
 
@@ -168,12 +169,16 @@ export function SiteEditor({
 }) {
   const form = useSave(close)
   const [url, setURL] = useState(site?.base_url || '')
+  const [kind, setKind] = useState<Site['kind']>(site?.kind ?? 'new-api')
+  const [rulesChanged, setRulesChanged] = useState(false)
   const [cron, setCron] = useState(site?.default_cron ?? '0 8 * * *')
   const locked = !!site?.accounts.length
   function submit(e: FormEvent<HTMLFormElement>) {
     const fields = new FormData(e.currentTarget)
     void form.submit(e, async () => {
       const data = {
+        kind,
+        ...(kind === 'sub2api' && (rulesChanged || !site?.sub2api) ? { sub2api: checkinConfig(fields) } : {}),
         name: fields.get('name'),
         timezone: fields.get('zone'),
         default_cron: cron,
@@ -187,7 +192,7 @@ export function SiteEditor({
     })
   }
   return (
-    <Modal title={site ? '编辑站点' : '添加站点'} sub="new-api" close={form.close}>
+    <Modal title={site ? '编辑站点' : '添加站点'} close={form.close}>
       <form onSubmit={submit}>
         <div className="form-body">
           <label className="field">
@@ -200,6 +205,13 @@ export function SiteEditor({
               placeholder="例如：我的主站"
               autoFocus
             />
+          </label>
+          <label className="field">
+            站点类型
+            <select value={kind} disabled={locked} onChange={e => setKind(e.target.value as Site['kind'])}>
+              <option value="new-api">new-api</option>
+              <option value="sub2api">Sub2API</option>
+            </select>
           </label>
           <label className="field">
             站点地址
@@ -224,6 +236,7 @@ export function SiteEditor({
               允许通过明文 HTTP 发送账号凭据
             </label>
           )}
+          {kind === 'sub2api' && <CheckinFields config={site?.sub2api} changed={() => setRulesChanged(true)} />}
           <label className="field">
             站点时区
             <input name="zone" required list="zones" defaultValue={site?.timezone ?? 'Asia/Shanghai'} />
@@ -299,11 +312,17 @@ export function AccountEditor({
 }) {
   const form = useSave(close)
   const [cron, setCron] = useState(account?.cron_override ?? '')
+  const panel = site.kind === 'sub2api'
   function submit(e: FormEvent<HTMLFormElement>) {
     const fields = new FormData(e.currentTarget)
     void form.submit(e, async () => {
+      const credentials = panel ? {
+        auth_token: fields.get('auth_token'),
+        refresh_token: fields.get('refresh_token') || undefined,
+        token_expires_at: fields.get('token_expires_at') || undefined,
+      } : { token: fields.get('token') }
       if (rotate && account) {
-        await api(accountPath(site, account) + '/credential', 'PUT', { token: fields.get('token') })
+        await api(accountPath(site, account) + '/credential', 'PUT', credentials)
         saved('账号凭据已更新')
       } else {
         const path = account ? accountPath(site, account) : sitePath(site) + '/accounts'
@@ -312,8 +331,8 @@ export function AccountEditor({
           name: fields.get('name'),
           cron_override: cron,
           ...(fields.get('proxy_id') !== (account?.proxy_id ?? '') ? { proxy_id: fields.get('proxy_id') } : {}),
-          ...(remoteUserID !== (account?.remote_user_id ?? '') ? { remote_user_id: remoteUserID || null } : {}),
-          ...(!account ? { token: fields.get('token') } : {}),
+          ...(!panel && remoteUserID !== (account?.remote_user_id ?? '') ? { remote_user_id: remoteUserID || null } : {}),
+          ...(!account ? credentials : {}),
         })
         saved(account ? '账号设置已保存' : '账号已添加')
       }
@@ -340,9 +359,9 @@ export function AccountEditor({
               />
             </label>
           )}
-          {(!account || rotate) && <TokenField rotate={rotate} />}
+          {(!account || rotate) && (panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
           {!rotate && <ProxySelect value={account?.proxy_id} site={site} />}
-          {!rotate && (
+          {!rotate && !panel && (
             <label className="field">
               站点用户 ID（可选）
               <input

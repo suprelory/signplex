@@ -3,6 +3,7 @@ package checkin
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"signplex/internal/outbound"
 	"signplex/internal/secret"
 	"signplex/internal/service"
+	"signplex/internal/sub2api"
 )
 
 type probeCache struct {
@@ -70,6 +72,17 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		}
 		past := now.In(loc).Format(time.DateOnly) != j.Day
 		j.verify = mode == "verify" || j.State == "submitting" || j.State == "verifying" || j.State == "unknown" || j.State == "expired" || j.version != nil
+		if j.site.Kind == sub2api.Kind && j.version != nil {
+			var snapshot []byte
+			if x = tx.QueryRowContext(ctx, "SELECT verify_config FROM runs WHERE id=?", id).Scan(&snapshot); x != nil {
+				return x
+			}
+			var cfg sub2api.Config
+			if x = json.Unmarshal(snapshot, &cfg); x != nil {
+				return x
+			}
+			j.site.Sub2API = &cfg
+		}
 		if _, x = tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,result_code='interrupted' WHERE run_id=? AND finished_at IS NULL", now.Unix(), id); x != nil {
 			return x
 		}
@@ -133,6 +146,9 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 }
 
 type result struct {
+	day           string
+	accepted      bool
+	rewardValue   *string
 	state, reason string
 	http          int
 	record        *newapi.Record
@@ -165,9 +181,13 @@ func (w Runner) finish(ctx context.Context, j claim, o result) (Run, error) {
 			day = o.record.Day
 			reward = o.record.Reward
 		}
+		if o.day != "" {
+			day = o.day
+		}
 		x := requireChange(tx.ExecContext(ctx, `UPDATE runs SET state=?,reason=NULLIF(?,''),remote_day=COALESCE(?,remote_day),reward_quota=CASE WHEN ? THEN ? ELSE reward_quota END,next_try_at=?,retry_count=?,updated_at=?,lease_id=NULL,lease_until=NULL,
-submit_version=CASE WHEN ? THEN NULL ELSE submit_version END,duplicate_reply=CASE WHEN ?='duplicate' THEN 1 ELSE duplicate_reply END WHERE id=? AND lease_id=? AND lease_until>?`,
-			o.state, o.reason, day, o.record != nil, reward, o.next, o.tries, now, o.clearSubmit, o.reason, j.ID, j.lease, now))
+submit_version=CASE WHEN ? THEN NULL ELSE submit_version END,duplicate_reply=CASE WHEN ?='duplicate' THEN 1 ELSE duplicate_reply END,
+submit_ack=MAX(submit_ack,?),reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>?`,
+			o.state, o.reason, day, o.record != nil, reward, o.next, o.tries, now, o.clearSubmit, o.reason, o.accepted, o.rewardValue, j.ID, j.lease, now))
 		if x != nil {
 			return x
 		}
@@ -250,7 +270,24 @@ func (w Runner) beginSubmit(ctx context.Context, j *claim, statusHTTP int) (bloc
 			blocked = result{state: "expired", reason: "past_day"}
 			return nil
 		}
-		x = requireChange(tx.ExecContext(ctx, "UPDATE runs SET state='submitting',submit_version=?,retry_count=0,lease_until=?,updated_at=? WHERE id=? AND state='checking' AND lease_id=? AND lease_until>?", a.Version, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, j.lease, now.Unix()))
+		var verifyConfig *string
+		if s.Kind == sub2api.Kind {
+			if a.NeedsCredentials {
+				blocked = result{state: "needs_action", reason: a.RefreshResult}
+				return nil
+			}
+			if s.ConfigRevision != j.site.ConfigRevision {
+				blocked = result{state: "pending", reason: "config_changed"}
+				return nil
+			}
+			raw, err := json.Marshal(j.site.Sub2API)
+			if err != nil {
+				return err
+			}
+			value := string(raw)
+			verifyConfig = &value
+		}
+		x = requireChange(tx.ExecContext(ctx, "UPDATE runs SET state='submitting',submit_version=?,verify_config=?,retry_count=0,lease_until=?,updated_at=? WHERE id=? AND state='checking' AND lease_id=? AND lease_until>?", a.Version, verifyConfig, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, j.lease, now.Unix()))
 		if x != nil {
 			return x
 		}
@@ -273,14 +310,6 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	if err != nil || j.lease == "" {
 		return j.Run, err
 	}
-	credentials, err := w.Credential(j.account)
-	if err != nil {
-		state := "needs_action"
-		if j.verify {
-			state = "unknown"
-		}
-		return w.finish(ctx, j, result{state: state, reason: "credential_unreadable"})
-	}
 	if route == nil {
 		selected, err := w.ProxyRoute(ctx, j.account.EffectiveProxyID(j.site))
 		if err != nil {
@@ -288,6 +317,17 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		}
 		defer selected.Close()
 		route = &selected
+	}
+	if j.site.Kind == sub2api.Kind {
+		return w.processSub2API(ctx, j, *route)
+	}
+	credentials, err := w.Credential(j.account)
+	if err != nil {
+		state := "needs_action"
+		if j.verify {
+			state = "unknown"
+		}
+		return w.finish(ctx, j, result{state: state, reason: "credential_unreadable"})
 	}
 	client := w.Client.Via(*route)
 	var flags newapi.Flags
@@ -360,8 +400,12 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 }
 
 type AccountTest struct {
-	AccountID string `json:"account_id"`
-	Status    string `json:"status"`
+	HTTP      int             `json:"http_status,omitempty"`
+	Field     string          `json:"field,omitempty"`
+	Value     json.RawMessage `json:"value,omitempty"`
+	Day       string          `json:"day,omitempty"`
+	AccountID string          `json:"account_id"`
+	Status    string          `json:"status"`
 }
 
 func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error) {
@@ -374,16 +418,33 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	if err != nil {
 		return r, err
 	}
-	credentials, err := w.Credential(a)
-	if err != nil {
-		return r, err
-	}
 	route, err := w.ProxyRoute(ctx, a.EffectiveProxyID(s))
 	if err != nil {
 		r.Status = "proxy_unavailable"
 		return r, nil
 	}
 	defer route.Close()
+	if s.Kind == sub2api.Kind {
+		loc, err := time.LoadLocation(s.Timezone)
+		if err != nil {
+			return r, err
+		}
+		state, f := w.Panel(s, a, route).Status(ctx, *s.Sub2API, w.Now().In(loc).Format(time.DateOnly), loc)
+		r.HTTP, r.Field, r.Value, r.Day = state.HTTP, state.Field, state.Value, state.Day
+		switch {
+		case f != nil:
+			r.Status = f.Code
+		case state.Signed:
+			r.Status = "already_signed"
+		default:
+			r.Status = "ready"
+		}
+		return r, nil
+	}
+	credentials, err := w.Credential(a)
+	if err != nil {
+		return r, err
+	}
 	client := w.Client.Via(route)
 	flags, f := client.Capabilities(ctx, s.BaseURL)
 	if f != nil {
