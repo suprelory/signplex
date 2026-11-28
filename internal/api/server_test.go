@@ -216,18 +216,23 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 		t.Fatal("last run must reflect the latest actual attempt across all dates")
 	}
 	h := New(w, "")
-	read := func(query string) (ids []int64, more bool) {
+	type historyPage struct {
+		Items []checkin.Run `json:"items"`
+		Total int           `json:"total"`
+		More  bool          `json:"has_more"`
+	}
+	read := func(query string, wantStatus int) historyPage {
 		t.Helper()
 		r := httptest.NewRequest("GET", "http://localhost/api/v1/runs?site_id="+west.ID+query, nil)
 		r.RemoteAddr = "127.0.0.1:3000"
 		res := httptest.NewRecorder()
 		h.ServeHTTP(res, r)
-		var p struct {
-			Items []checkin.Run `json:"items"`
-			More  bool          `json:"has_more"`
+		var p historyPage
+		if res.Code != wantStatus {
+			t.Fatalf("runs query %q returned HTTP %d, want %d", query, res.Code, wantStatus)
 		}
-		if res.Code != 200 {
-			t.Fatal(res.Code)
+		if wantStatus != 200 {
+			return p
 		}
 		if err := json.NewDecoder(res.Body).Decode(&p); err != nil {
 			t.Fatal(err)
@@ -236,13 +241,30 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 			if row.SiteID != west.ID {
 				t.Fatal("incorrect site filter")
 			}
-			ids = append(ids, row.ID)
 		}
-		return ids, p.More
+		return p
 	}
-	first, more := read("")
-	last, tail := read("&offset=30")
-	if len(first) != 30 || !more || len(last) != 6 || tail || first[29] == last[0] {
+	first := read("", 200)
+	last := read("&offset=30", 200)
+	if first.Total != 36 || len(first.Items) != 30 || !first.More || last.Total != 36 || len(last.Items) != 6 || last.More || first.Items[29].ID == last.Items[0].ID {
 		t.Fatalf("invalid history pages %v %v", first, last)
+	}
+	for _, tc := range []struct {
+		query       string
+		total, size int
+		more        bool
+	}{
+		{"&limit=10&offset=10", 36, 10, true},
+		{"&limit=10&offset=36", 36, 0, false},
+		{"&limit=100&account_id=" + b.ID + "&day=2026-10-03", 1, 1, false},
+		{"&account_id=" + a.ID, 0, 0, false},
+	} {
+		p := read(tc.query, 200)
+		if p.Total != tc.total || len(p.Items) != tc.size || p.More != tc.more || p.Items == nil {
+			t.Fatalf("query %q returned %+v", tc.query, p)
+		}
+	}
+	for _, query := range []string{"&limit=0", "&limit=-1", "&limit=101", "&limit=ten", "&offset=-1", "&day=bad"} {
+		read(query, 400)
 	}
 }

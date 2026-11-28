@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import {
-  ChevronLeft,
   ChevronRight,
   ClipboardList,
   ListFilter,
@@ -10,6 +9,7 @@ import {
 } from 'lucide-react'
 import { api, clock, completed, formatUSD, label, message, resultLabel } from './api'
 import type { Attempt, Batch, Page, Run, SiteView } from './api'
+import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import type { Controls } from './ui'
 
@@ -29,31 +29,29 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
   const [site, setSite] = useState('')
   const [account, setAccount] = useState('')
   const [day, setDay] = useState('')
-  const [offset, setOffset] = useState(0)
-  const [page, setPage] = useState<Page | null>(null)
+  const [result, setResult] = useState<{ query: string; data: Page } | null>(null)
   const [error, setError] = useState('')
   const selected = sites.find((s) => s.site_id === site)
+  const paging = usePagination(result?.data.total)
+  const query = new URLSearchParams({
+    site_id: site, account_id: account, day, offset: String(paging.offset), limit: String(paging.pageSize),
+  }).toString()
+  const page = result?.query === query ? result.data : null
   useEffect(() => {
     const ctrl = new AbortController()
-    const query = new URLSearchParams({
-      site_id: site,
-      account_id: account,
-      day,
-      offset: String(offset),
-    })
     setError('')
     api<Page>('/runs?' + query, 'GET', undefined, ctrl.signal)
       .then((data) => {
-        if (!ctrl.signal.aborted) setPage(data)
+        if (!ctrl.signal.aborted) setResult({ query, data })
       })
       .catch((err) => {
         if (!ctrl.signal.aborted) setError(message(err))
       })
     return () => ctrl.abort()
-  }, [site, account, day, offset, revision])
+  }, [query, revision])
   function filter(change: () => void) {
-    setPage(null)
-    setOffset(0)
+    setResult(null)
+    paging.setPage(1)
     change()
   }
   return (
@@ -174,33 +172,7 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
             </table>
           </div>
         )}
-        {page && (offset > 0 || page.has_more) && (
-          <div className="pager">
-            <button
-              className="secondary compact"
-              disabled={offset === 0}
-              onClick={() => {
-                setPage(null)
-                setOffset(offset - 30)
-              }}
-            >
-              <ChevronLeft />
-              上一页
-            </button>
-            <span>第 {offset / 30 + 1} 页</span>
-            <button
-              className="secondary compact"
-              disabled={!page.has_more}
-              onClick={() => {
-                setPage(null)
-                setOffset(offset + 30)
-              }}
-            >
-              下一页
-              <ChevronRight />
-            </button>
-          </div>
-        )}
+        <Pagination {...paging} />
       </section>
     </>
   )

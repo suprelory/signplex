@@ -163,6 +163,7 @@ export interface Session {
 }
 export interface Page {
   items: Run[]
+  total: number
   has_more: boolean
 }
 

@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math/big"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -89,59 +89,92 @@ func (r Run) Complete() bool {
 	return r.State == "signed" || r.State == "already_signed" || r.State == "confirmed"
 }
 
-func (w Runner) History(ctx context.Context, site, account, day string, id int64) ([]Run, error) {
-	return w.history(ctx, site, account, day, id, 0, 0)
-}
-
-// HistoryPage lists a bounded portion of the history without loading attempt details.
-func (w Runner) HistoryPage(ctx context.Context, site, account, day string, limit, offset int) ([]Run, error) {
-	return w.history(ctx, site, account, day, 0, limit, offset)
-}
-
-func (w Runner) history(ctx context.Context, site, account, day string, id int64, limit, offset int) ([]Run, error) {
-	if day != "" {
-		if _, err := time.Parse(time.DateOnly, day); err != nil {
-			return nil, fmt.Errorf("日期格式应为 YYYY-MM-DD")
-		}
-	}
-	query := selectRun + " WHERE 1=1"
-	args := []any{}
+func historyWhere(site, account, day string, id int64) (string, []any, error) {
+	var conditions []string
+	var args []any
 	if site != "" {
-		query += " AND a.site_id=?"
+		conditions = append(conditions, "r.account_id IN (SELECT id FROM accounts WHERE site_id=?)")
 		args = append(args, site)
 	}
 	if account != "" {
-		query += " AND a.id=?"
+		conditions = append(conditions, "r.account_id=?")
 		args = append(args, account)
 	}
 	if day != "" {
-		query += " AND r.target_day=?"
+		if _, err := time.Parse(time.DateOnly, day); err != nil {
+			return "", nil, service.InvalidInput("日期格式应为 YYYY-MM-DD")
+		}
+		conditions = append(conditions, "r.target_day=?")
 		args = append(args, day)
 	}
 	if id != 0 {
-		query += " AND r.id=?"
+		conditions = append(conditions, "r.id=?")
 		args = append(args, id)
 	}
-	query += " ORDER BY r.target_day DESC,r.id DESC"
-	if limit > 0 {
-		query += " LIMIT ? OFFSET ?"
-		args = append(args, limit, offset)
+	if len(conditions) == 0 {
+		return "", nil, nil
 	}
-	rows, err := w.DB.QueryContext(ctx, query, args...)
+	return " WHERE " + strings.Join(conditions, " AND "), args, nil
+}
+
+const historyOrder = " ORDER BY r.target_day DESC,r.id DESC"
+
+func readHistoryRows(ctx context.Context, db store.Queryer, suffix string, args []any) ([]Run, error) {
+	rows, err := db.QueryContext(ctx, selectRun+suffix, args...)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	out := []Run{}
 	for rows.Next() {
 		r, e := scanRun(rows)
 		if e != nil {
-			rows.Close()
 			return nil, e
 		}
 		out = append(out, r)
 	}
-	err = rows.Err()
-	rows.Close()
+	return out, rows.Err()
+}
+
+type RunPage struct {
+	Items   []Run `json:"items"`
+	Total   int   `json:"total"`
+	HasMore bool  `json:"has_more"`
+}
+
+func (w Runner) HistoryPage(ctx context.Context, site, account, day string, limit, offset int) (RunPage, error) {
+	var page RunPage
+	where, args, err := historyWhere(site, account, day, 0)
+	if err != nil {
+		return page, err
+	}
+	// Count and read the page from the same snapshot while the scheduler can add runs.
+	tx, err := w.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM runs r"+where, args...).Scan(&page.Total); err != nil {
+		return page, err
+	}
+	page.Items, err = readHistoryRows(ctx, tx, where+historyOrder+" LIMIT ? OFFSET ?", append(args, limit, offset))
+	if err != nil {
+		return page, err
+	}
+	if err = tx.Commit(); err != nil {
+		return page, err
+	}
+	page.HasMore = offset < page.Total-len(page.Items)
+	w.priceHistoricalRewards(ctx, page.Items)
+	return page, nil
+}
+
+func (w Runner) History(ctx context.Context, site, account, day string, id int64) ([]Run, error) {
+	where, args, err := historyWhere(site, account, day, id)
+	if err != nil {
+		return nil, err
+	}
+	out, err := readHistoryRows(ctx, w.DB, where+historyOrder, args)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +182,7 @@ func (w Runner) history(ctx context.Context, site, account, day string, id int64
 		if len(out) == 0 {
 			return nil, sql.ErrNoRows
 		}
-		rows, err = w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,''),COALESCE(response_detail,'') FROM attempts WHERE run_id=? ORDER BY id", id)
+		rows, err := w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,''),COALESCE(response_detail,'') FROM attempts WHERE run_id=? ORDER BY id", id)
 		if err != nil {
 			return nil, err
 		}
@@ -161,12 +194,12 @@ func (w Runner) history(ctx context.Context, site, account, day string, id int64
 			}
 			out[0].Attempts = append(out[0].Attempts, a)
 		}
-		err = rows.Err()
+		if err = rows.Err(); err != nil {
+			return nil, err
+		}
 	}
-	if err == nil {
-		w.priceHistoricalRewards(ctx, out)
-	}
-	return out, err
+	w.priceHistoricalRewards(ctx, out)
+	return out, nil
 }
 
 const quotaUSD = "quota_usd"

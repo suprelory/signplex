@@ -12,18 +12,19 @@ import {
   UsersRound,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { clock, completed, eligible, number, planLabel, upcoming } from './api'
+import { clock, completed, eligible, number, planLabel, siteKindLabels, upcoming } from './api'
 import type { DayActivity, Overview, SiteView } from './api'
 import { Empty, Enabled, PageHead, PanelHead, SiteIcon, TextLink } from './ui'
 import type { Controls } from './ui'
 
-export function SiteTable({ sites }: { sites: SiteView[] }) {
+export function SiteTable({ sites, showKind = false }: { sites: SiteView[]; showKind?: boolean }) {
   return (
     <div className="table-scroll">
       <table>
         <thead>
           <tr>
             <th>站点名称</th>
+            {showKind && <th>站点类型</th>}
             <th>状态</th>
             <th>今日完成 / 启用账号</th>
             <th>默认计划</th>
@@ -44,6 +45,7 @@ export function SiteTable({ sites }: { sites: SiteView[] }) {
                     </span>
                   </a>
                 </td>
+                {showKind && <td>{siteKindLabels[site.kind]}</td>}
                 <td>
                   <Enabled on={site.enabled} />
                 </td>

@@ -465,20 +465,16 @@ func (s server) history(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	day := q.Get("day")
-	if day != "" {
-		if _, err := time.Parse(time.DateOnly, day); err != nil {
-			fail(w, 400, "日期格式应为 YYYY-MM-DD")
+	size := 30
+	if q.Has("limit") {
+		size, err = strconv.Atoi(q.Get("limit"))
+		if err != nil || size < 1 || size > 100 {
+			fail(w, 400, "每页条数应为 1 至 100 的整数")
 			return
 		}
 	}
-	const size = 30
-	items, e := s.runner.HistoryPage(r.Context(), q.Get("site_id"), q.Get("account_id"), day, size+1, offset)
-	more := len(items) > size
-	if more {
-		items = items[:size]
-	}
-	s.result(w, r, 200, map[string]any{"items": items, "has_more": more}, e)
+	page, err := s.runner.HistoryPage(r.Context(), q.Get("site_id"), q.Get("account_id"), q.Get("day"), size, offset)
+	s.result(w, r, 200, page, err)
 }
 
 func runID(w http.ResponseWriter, r *http.Request) (int64, bool) {

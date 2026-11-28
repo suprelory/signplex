@@ -1022,6 +1022,7 @@ a.identity:hover strong {
 }
 .filters input,
 .filters select,
+.pager select,
 .search {
   border: 1px solid #dcdbe5;
   border-radius: 6px;
@@ -1049,6 +1050,21 @@ a.identity:hover strong {
   justify-content: flex-end;
   font-size: 12px;
   border-top: 1px solid var(--line);
+}
+.pager-total {
+  margin-right: auto;
+  color: var(--muted);
+}
+.pager label,
+.pager-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.pager-controls {
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .modal {
   border: 1px solid #e2dfe9;
@@ -1686,7 +1702,8 @@ form > .problem,
   .search input {
     width: 104px;
   }
-  .filters {
+  .filters,
+  .pager {
     padding: 12px;
   }
 }

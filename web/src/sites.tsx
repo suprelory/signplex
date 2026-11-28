@@ -6,7 +6,6 @@ import {
   Pencil,
   Play,
   Plus,
-  Search,
   Unplug,
   UserRound,
   UsersRound,
@@ -14,13 +13,15 @@ import {
 import { accountPath, api, clock, eligible, label, planLabel, resultLabel, siteKindLabels, sitePath } from './api'
 import type { Account, AccountTest, Batch, SiteView } from './api'
 import { SiteTable } from './dashboard'
-import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag, useProxy } from './ui'
+import { Pagination, usePagination } from './pagination'
+import { Empty, Enabled, ListSearch, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag, useProxy } from './ui'
 import type { Controls } from './ui'
 
 export function Sites({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
   const [search, setSearch] = useState('')
   const query = search.trim().toLowerCase()
   const matches = sites.filter((s) => (s.name + ' ' + s.base_url).toLowerCase().includes(query))
+  const paging = usePagination(matches.length)
   return (
     <>
       <PageHead title="站点与账号" sub="管理站点、账号凭据和签到计划">
@@ -32,27 +33,22 @@ export function Sites({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
       <section className="panel">
         <PanelHead title={'全部站点 · ' + sites.length} icon={Globe2}>
           {sites.length > 0 && (
-            <label className="search">
-              <Search size={16} />
-              <input
-                aria-label="搜索站点"
-                type="search"
-                placeholder="搜索名称或地址"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
+            <ListSearch label="搜索站点" placeholder="搜索名称或地址" value={search} onChange={(value) => {
+              setSearch(value)
+              paging.setPage(1)
+            }} />
           )}
         </PanelHead>
         {matches.length ? (
-          <SiteTable sites={matches} />
+          <SiteTable sites={matches.slice(paging.offset, paging.offset + paging.pageSize)} showKind />
         ) : (
           <Empty
             icon={Globe2}
-            title={search ? '没有匹配的站点' : '还没有站点'}
-            detail={search ? '试试其他名称或站点地址。' : '添加站点地址后，即可在站点下配置多个账号。'}
+            title={query ? '没有匹配的站点' : '还没有站点'}
+            detail={query ? '试试其他名称或站点地址。' : '添加站点地址后，即可在站点下配置多个账号。'}
           />
         )}
+        <Pagination {...paging} />
       </section>
     </>
   )
@@ -176,6 +172,7 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
 
 export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
   const proxy = useProxy(site.proxy_id)
+  const paging = usePagination(site.accounts.length)
   return (
     <>
       <a className="back" href="#/sites">
@@ -238,7 +235,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         {!site.enabled && <div className="inline-note">站点已暂停，所属账号的签到计划已暂停执行。</div>}
         {site.accounts.length ? (
           <div className="account-grid">
-            {site.accounts.map((account) => (
+            {site.accounts.slice(paging.offset, paging.offset + paging.pageSize).map((account) => (
               <AccountCard key={account.account_id} {...{ site, account, ui }} />
             ))}
           </div>
@@ -249,6 +246,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
             detail="每个账号使用独立凭据，可继承站点计划或单独设置时间。"
           />
         )}
+        <Pagination {...paging} />
       </section>
     </>
   )

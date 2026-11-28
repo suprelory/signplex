@@ -1,9 +1,10 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Check, LoaderCircle, Pencil, Play, UsersRound } from 'lucide-react'
 import { accountPath, clock, completed, formatUSD, label, planLabel, sitePath } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
 import { execute } from './sites'
-import { Empty, PageHead, SiteIcon, StateTag, TextLink } from './ui'
+import { Pagination, usePagination } from './pagination'
+import { Empty, ListSearch, PageHead, SiteIcon, StateTag, TextLink } from './ui'
 import type { Controls } from './ui'
 
 interface AccountRow {
@@ -101,6 +102,7 @@ export function Accounts({ sites, balances, ui }: {
   balances: Record<string, AccountBalance>
   ui: Controls
 }) {
+  const [search, setSearch] = useState('')
   const rows = useMemo(() => {
     const accounts = sites.flatMap((site) => site.accounts.map((account) => {
       const state = site.today[account.account_id]
@@ -108,14 +110,28 @@ export function Accounts({ sites, balances, ui }: {
     }))
     return accounts.sort((a, b) => a.account.name.localeCompare(b.account.name, 'zh-CN'))
   }, [sites])
+  const query = search.trim().toLowerCase()
+  const matches = query ? rows.filter(({ account, site }) =>
+    [account.name, site.name, site.base_url].some((field) => field.toLowerCase().includes(query)),
+  ) : rows
+  const paging = usePagination(matches.length)
   return (
     <>
-      <PageHead title="账号总览" sub={`共 ${rows.length} 个账号 · 今日状态和运行时间按各站点时区显示`} />
+      <PageHead title="账号总览" sub={`共 ${rows.length} 个账号 · 今日状态和运行时间按各站点时区显示`}>
+        {rows.length > 0 && (
+          <ListSearch label="搜索账号" placeholder="账号名、站点名或地址" value={search} onChange={(value) => {
+            setSearch(value)
+            paging.setPage(1)
+          }} />
+        )}
+      </PageHead>
       <section className="panel accounts-panel">
         {!rows.length ? (
           <Empty icon={UsersRound} title="还没有账号" detail="进入站点详情即可添加账号。">
             <TextLink href="#/sites">前往站点与账号</TextLink>
           </Empty>
+        ) : matches.length === 0 ? (
+          <Empty icon={UsersRound} title="没有匹配的账号" detail="试试其他账号名、站点名或地址。" />
         ) : (
           <div className="table-scroll">
             <table className="accounts-table" aria-label="全部账号">
@@ -131,13 +147,14 @@ export function Accounts({ sites, balances, ui }: {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row) => (
+                {matches.slice(paging.offset, paging.offset + paging.pageSize).map((row) => (
                   <AccountListRow key={row.account.account_id} row={row} reading={balances[row.account.account_id]} ui={ui} />
                 ))}
               </tbody>
             </table>
           </div>
         )}
+        <Pagination {...paging} />
       </section>
     </>
   )

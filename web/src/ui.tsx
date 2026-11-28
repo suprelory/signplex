@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowUpRight, Box, Check, CircleAlert, OctagonPause, X } from 'lucide-react'
+import { ArrowUpRight, Box, Check, CircleAlert, OctagonPause, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { completed, label, sitePath } from './api'
 import type { Account, Batch, ProxyConfig, SiteView } from './api'
@@ -66,6 +66,19 @@ export function PanelHead({
       </h2>
       {children}
     </div>
+  )
+}
+export function ListSearch({ label, placeholder, value, onChange }: {
+  label: string
+  placeholder: string
+  value: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <label className="search">
+      <Search size={16} />
+      <input type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+    </label>
   )
 }
 export function Empty({

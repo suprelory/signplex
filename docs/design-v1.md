@@ -246,7 +246,7 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 触发站点或账号签到 | `POST /api/v1/sites/{siteID}/runs`、`POST /api/v1/sites/{siteID}/accounts/{accountID}/runs` |
 | 历史、单次尝试、结果核对 | `GET /api/v1/runs?site_id=...&account_id=...&day=...`、`GET /api/v1/runs/{runID}`、`POST /api/v1/runs/{runID}/verify` |
 
-所有嵌套账号操作都按 `site_id + account_id` 查找，归属不符返回 404。首次创建站点或账号返回 201。手动触发同步返回 200、逐账号任务 ID、当前状态及本次新增奖励。已存在的当日任务复用原 ID。配置冲突返回 409，参数无效返回 400。业务错误写入对应账号的任务。历史列表按 `offset` 分页，每页最多 30 条，返回 `has_more`。
+所有嵌套账号操作都按 `site_id + account_id` 查找，归属不符返回 404。首次创建站点或账号返回 201。手动触发同步返回 200、逐账号任务 ID、当前状态及本次新增奖励。已存在的当日任务复用原 ID。配置冲突返回 409，参数无效返回 400。业务错误写入对应账号的任务。历史列表按 `offset` 和 `limit` 分页。接口默认每页 30 条，`limit` 可设为 1 至 100。响应包含本页的 `items`、筛选后的总条数 `total` 和是否还有下一页 `has_more`。
 
 New API 保留原始 `reward_quota`。已确认记录的 `reward_value` 为十进制字符串，`reward_source` 为 `quota_usd` 时表示确认时的美元金额，`current_rate_usd` 表示按当前比例换算的金额，`quota` 表示缺少可靠比例时的原始额度。批量结果的 `new_reward_usd` 汇总本次新签的 New API 美元奖励，任一笔新领奖励无法换算时返回 `null`。
 

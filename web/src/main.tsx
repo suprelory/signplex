@@ -286,7 +286,7 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
           ) : route === '/accounts' ? (
             <Accounts sites={data.sites} balances={data.balances} ui={ui} />
           ) : site ? (
-            <SiteDetail {...{ site, ui }} />
+            <SiteDetail key={site.site_id} {...{ site, ui }} />
           ) : route === '/runs' ? (
             <History sites={data.sites} {...{ revision, ui }} />
           ) : route === '/settings' ? (
