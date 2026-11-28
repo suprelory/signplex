@@ -24,6 +24,7 @@ func (c *Client) Balance(ctx context.Context, base string, credentials Credentia
 }
 
 type quotaRate struct {
+	routeKey  string
 	perUSD    *big.Rat
 	decimals  int
 	expiresAt time.Time
@@ -31,7 +32,7 @@ type quotaRate struct {
 
 func (c *Client) quotaRate(ctx context.Context, base string) (quotaRate, error) {
 	if cached, ok := c.quotaRates.Load(base); ok {
-		if rate := cached.(quotaRate); time.Now().Before(rate.expiresAt) {
+		if rate := cached.(quotaRate); rate.routeKey == c.routeKey && time.Now().Before(rate.expiresAt) {
 			return rate, nil
 		}
 	}
@@ -50,6 +51,7 @@ func (c *Client) quotaRate(ctx context.Context, base string) (quotaRate, error) 
 	perUSD, _ := new(big.Rat).SetString(strconv.FormatFloat(status.QuotaPerUnit, 'g', -1, 64))
 	// Keep at least one quota visible even on sites with sub-microdollar units.
 	rate := quotaRate{
+		routeKey:  c.routeKey,
 		perUSD:    perUSD,
 		decimals:  max(6, int(math.Ceil(math.Log10(status.QuotaPerUnit)))),
 		expiresAt: time.Now().Add(time.Minute),
@@ -59,7 +61,7 @@ func (c *Client) quotaRate(ctx context.Context, base string) (quotaRate, error) 
 }
 
 func (c *Client) BalanceUSD(ctx context.Context, base string, quota int64) (string, bool) {
-	lookup := c.rateLoads.DoChan(base, func() (any, error) {
+	lookup := c.rateLoads.DoChan(c.routeKey+"\x00"+base, func() (any, error) {
 		// Several accounts share the public rate, even if one request is canceled.
 		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.http.Timeout)
 		defer cancel()

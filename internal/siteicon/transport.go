@@ -1,6 +1,7 @@
 package siteicon
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -9,9 +10,30 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"signplex/internal/outbound"
 )
 
-type iconTransport struct{ site *url.URL }
+type iconTransport struct {
+	site             *url.URL
+	origin, external http.RoundTripper
+}
+
+func iconTransports(site *url.URL, route outbound.Route) (iconTransport, func()) {
+	t := iconTransport{site: site, origin: http.DefaultTransport, external: publicTransport}
+	if route.Transport == nil {
+		return t, func() {}
+	}
+	external := publicTransport.Clone()
+	external.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return outbound.DialResolved(ctx, network, address, func(ip net.IP) bool {
+			addr, ok := netip.AddrFromSlice(ip)
+			return ok && publicIP(addr)
+		}, route.DialPinned)
+	}
+	t.origin, t.external = route.Transport, external
+	return t, external.CloseIdleConnections
+}
 
 func (t iconTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	u := req.URL
@@ -20,9 +42,9 @@ func (t iconTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if u.Scheme == t.site.Scheme && strings.EqualFold(u.Hostname(), t.site.Hostname()) && port(u) == port(t.site) {
 		// The administrator may explicitly configure an internal site.
-		return http.DefaultTransport.RoundTrip(req)
+		return t.origin.RoundTrip(req)
 	}
-	return publicTransport.RoundTrip(req)
+	return t.external.RoundTrip(req)
 }
 
 func port(u *url.URL) string {

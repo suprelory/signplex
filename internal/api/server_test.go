@@ -113,7 +113,7 @@ func TestLocalWorkspaceChecksHostAndPeer(t *testing.T) {
 
 func TestAccountRemoteUserIDEdits(t *testing.T) {
 	runner := testRunner(t)
-	site, err := runner.AddSite(t.Context(), "test", "https://example.invalid", "UTC", "20 8 * * *", 20, false)
+	site, err := runner.AddSite(t.Context(), "test", "https://example.invalid", "UTC", "20 8 * * *", 20, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,11 +172,11 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	ctx := t.Context()
 	seed := func(name, zone string) (service.Site, service.Account) {
 		t.Helper()
-		site, err := w.AddSite(ctx, name, "https://"+name+".invalid", zone, "0 8 * * *", 0, false)
+		site, err := w.AddSite(ctx, name, "https://"+name+".invalid", zone, "0 8 * * *", 0, false, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		account, err := w.AddAccount(ctx, site.ID, "primary", "synthetic-"+name, "", 0)
+		account, err := w.AddAccount(ctx, site.ID, "primary", "synthetic-"+name, "", 0, "")
 		if err != nil {
 			t.Fatal(err)
 		}

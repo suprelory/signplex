@@ -1,6 +1,7 @@
 export interface Account {
   account_id: string
   site_id: string
+  proxy_id: string
   name: string
   remote_user_id?: string
   cron_override?: string
@@ -17,6 +18,7 @@ export interface AccountBalance {
 }
 export interface Site {
   site_id: string
+  proxy_id: string
   name: string
   base_url: string
   timezone: string
@@ -33,9 +35,17 @@ export interface DayActivity {
   completed: number
 }
 export interface Overview {
+  proxies: ProxyConfig[]
   as_of: number
   sites: SiteView[]
   activity: DayActivity[]
+}
+export interface ProxyConfig {
+  proxy_id: string
+  name: string
+  revision: number
+  address: string
+  authenticated: boolean
 }
 export interface Attempt {
   step: string
@@ -129,6 +139,8 @@ const labels: Record<string, string> = {
   expired: '已过期',
   ready: '连接正常',
   auth_invalid: '凭据无效',
+  proxy_unavailable: '通过代理连接站点失败',
+  proxy_auth: '代理认证失败',
   remote_user_id_required: '请在账号设置中填写站点用户 ID',
   remote_user_id_invalid: '请核对站点用户 ID 是否与访问令牌匹配',
   scope_denied: '权限不足',

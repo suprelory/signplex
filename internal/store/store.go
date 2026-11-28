@@ -35,6 +35,9 @@ var siteRandomDelayMigration string
 //go:embed migrations/006_account_remote_user_id.sql
 var accountRemoteUserIDMigration string
 
+//go:embed migrations/008_proxies.sql
+var proxiesMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -86,15 +89,35 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		return nil, err
 	}
 	fresh := version == 0
-	switch version {
-	case 0:
+	if fresh {
 		if !initialize {
 			return nil, errors.New("数据库尚未初始化")
 		}
 		if _, err = tx.ExecContext(ctx, schema); err != nil {
 			return nil, err
 		}
-		fallthrough
+		version = 1
+	}
+	if keyPath == "" {
+		keyPath = filepath.Join(abs, "master.key")
+	}
+	vault, err := secret.Open(keyPath, fresh)
+	if err != nil {
+		return nil, err
+	}
+	if fresh {
+		_, err = tx.ExecContext(ctx, "INSERT INTO key_check(value) VALUES (?)", vault.Check())
+	} else {
+		var check []byte
+		err = tx.QueryRowContext(ctx, "SELECT value FROM key_check").Scan(&check)
+		if err == nil && !bytes.Equal(check, vault.Check()) {
+			err = errors.New("主密钥与数据库不匹配，请恢复备份")
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch version {
 	case 1:
 		if _, err = tx.ExecContext(ctx, settingsMigration); err != nil {
 			return nil, err
@@ -119,28 +142,19 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, accountRemoteUserIDMigration); err != nil {
 			return nil, err
 		}
-	case 6:
+		fallthrough
+	case 6, 7:
+		if _, err = tx.ExecContext(ctx, proxiesMigration); err != nil {
+			return nil, err
+		}
+		if version == 7 {
+			if err = migrateProxyPools(ctx, tx, vault); err != nil {
+				return nil, fmt.Errorf("迁移代理配置失败: %w", err)
+			}
+		}
+	case 8:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
-	}
-	if keyPath == "" {
-		keyPath = filepath.Join(abs, "master.key")
-	}
-	vault, err := secret.Open(keyPath, fresh)
-	if err != nil {
-		return nil, err
-	}
-	if fresh {
-		_, err = tx.ExecContext(ctx, "INSERT INTO key_check(value) VALUES (?)", vault.Check())
-	} else {
-		var check []byte
-		err = tx.QueryRowContext(ctx, "SELECT value FROM key_check").Scan(&check)
-		if err == nil && !bytes.Equal(check, vault.Check()) {
-			err = errors.New("主密钥与数据库不匹配，请恢复备份")
-		}
-	}
-	if err != nil {
-		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err

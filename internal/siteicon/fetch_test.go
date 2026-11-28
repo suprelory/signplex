@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"signplex/internal/outbound"
 )
 
 const sampleSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle r="8" cx="16" cy="16"/></svg>`
@@ -46,7 +48,7 @@ func TestDiscoverPageIconsRelativeToFinalDocument(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	img := Fetch(t.Context(), srv.URL+"/app", func(context.Context) (string, error) { return "Test-UA", nil })
+	img := Fetch(t.Context(), srv.URL+"/app", func(context.Context) (string, error) { return "Test-UA", nil }, outbound.Route{})
 	if img.Type != "image/svg+xml" || string(img.Data) != sampleSVG || external.Load() != 0 {
 		t.Fatalf("icon type %q, size %d, cross-origin private requests %d", img.Type, len(img.Data), external.Load())
 	}
@@ -81,7 +83,7 @@ func TestInlineLogoAndConventionalFallback(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			img := Fetch(t.Context(), srv.URL+"/prefix", func(context.Context) (string, error) { return "Test-UA", nil })
+			img := Fetch(t.Context(), srv.URL+"/prefix", func(context.Context) (string, error) { return "Test-UA", nil }, outbound.Route{})
 			if img.Type != "image/svg+xml" || string(img.Data) != sampleSVG || (fallback.Load() == 0) != (tc.name == "inline") {
 				t.Fatalf("icon type %q, size %d, fallback requests %d", img.Type, len(img.Data), fallback.Load())
 			}

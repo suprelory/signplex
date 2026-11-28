@@ -41,6 +41,10 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(a.require)
 			r.Get("/overview", s.overview)
+			r.Get("/proxies", s.proxies)
+			r.Post("/proxies", s.saveProxy)
+			r.Put("/proxies/{proxy}", s.saveProxy)
+			r.Delete("/proxies/{proxy}", s.deleteProxy)
 			r.Get("/settings", s.settings)
 			r.Put("/settings", s.updateSettings)
 			r.Route("/sites", func(r chi.Router) {
@@ -115,9 +119,12 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 	var invalid service.InvalidInput
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		fail(w, 404, "找不到指定的站点、账号或任务")
-	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts):
+		fail(w, 404, "找不到指定的资源")
+	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts),
+		errors.Is(err, service.ErrProxyInUse), errors.Is(err, service.ErrProxyChanged), errors.Is(err, service.ErrProxyName):
 		fail(w, 409, err.Error())
+	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
+		fail(w, 400, "引用的配置不存在，请刷新后重新选择")
 	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
 		fail(w, 409, "站点地址、站内账号名或访问令牌已存在")
 	case errors.As(err, &invalid):
@@ -132,6 +139,45 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 
 func siteID(r *http.Request) string    { return chi.URLParam(r, "site") }
 func accountID(r *http.Request) string { return chi.URLParam(r, "account") }
+
+// An omitted reference leaves the selection alone; null and "" reset it.
+type proxyReference struct{ value *string }
+
+func (p *proxyReference) UnmarshalJSON(raw []byte) error {
+	var id string
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return err
+	}
+	p.value = &id
+	return nil
+}
+
+func (s server) proxies(w http.ResponseWriter, r *http.Request) {
+	proxies, err := service.Proxies(r.Context(), s.runner.DB)
+	s.result(w, r, http.StatusOK, proxies, err)
+}
+
+func (s server) saveProxy(w http.ResponseWriter, r *http.Request) {
+	var input service.ProxyInput
+	if !decode(w, r, &input) {
+		return
+	}
+	id := chi.URLParam(r, "proxy")
+	status := http.StatusOK
+	if id == "" {
+		status = http.StatusCreated
+	}
+	proxy, err := s.runner.SaveProxy(r.Context(), id, input)
+	s.result(w, r, status, proxy, err)
+}
+
+func (s server) deleteProxy(w http.ResponseWriter, r *http.Request) {
+	if err := s.runner.DeleteProxy(r.Context(), chi.URLParam(r, "proxy")); err != nil {
+		s.result(w, r, http.StatusNoContent, nil, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
 
 type settings struct {
 	UserAgent string `json:"user_agent"`
@@ -169,31 +215,33 @@ func (s server) createSite(w http.ResponseWriter, r *http.Request) {
 		Zone               string `json:"timezone"`
 		Cron               string `json:"default_cron"`
 		RandomDelayMinutes int    `json:"random_delay_minutes"`
+		ProxyID            string `json:"proxy_id"`
 		AllowHTTP          bool   `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	v, e := s.runner.AddSite(r.Context(), b.Name, b.URL, b.Zone, b.Cron, b.RandomDelayMinutes, b.AllowHTTP)
+	v, e := s.runner.AddSite(r.Context(), b.Name, b.URL, b.Zone, b.Cron, b.RandomDelayMinutes, b.AllowHTTP, b.ProxyID)
 	s.result(w, r, 201, v, e)
 }
 
 func (s server) editSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Name               *string `json:"name"`
-		URL                *string `json:"base_url"`
-		Zone               *string `json:"timezone"`
-		Cron               *string `json:"default_cron"`
-		RandomDelayMinutes *int    `json:"random_delay_minutes"`
-		Enabled            *bool   `json:"enabled"`
-		AllowHTTP          bool    `json:"allow_http"`
+		Name               *string        `json:"name"`
+		URL                *string        `json:"base_url"`
+		Zone               *string        `json:"timezone"`
+		Cron               *string        `json:"default_cron"`
+		RandomDelayMinutes *int           `json:"random_delay_minutes"`
+		ProxyID            proxyReference `json:"proxy_id"`
+		Enabled            *bool          `json:"enabled"`
+		AllowHTTP          bool           `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	v, e := s.runner.EditSite(r.Context(), siteID(r), service.SiteEdit{
 		Name: b.Name, URL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes,
-		Enabled: b.Enabled, AllowHTTP: b.AllowHTTP,
+		Enabled: b.Enabled, AllowHTTP: b.AllowHTTP, ProxyID: b.ProxyID.value,
 	})
 	s.result(w, r, 200, v, e)
 }
@@ -228,6 +276,7 @@ func (s server) createAccount(w http.ResponseWriter, r *http.Request) {
 		Token        string          `json:"token"`
 		Cron         string          `json:"cron_override"`
 		RemoteUserID json.RawMessage `json:"remote_user_id"`
+		ProxyID      string          `json:"proxy_id"`
 	}
 	if !decode(w, r, &b) {
 		return
@@ -237,7 +286,7 @@ func (s server) createAccount(w http.ResponseWriter, r *http.Request) {
 		s.result(w, r, 201, nil, err)
 		return
 	}
-	v, e := s.runner.AddAccount(r.Context(), siteID(r), b.Name, b.Token, b.Cron, id)
+	v, e := s.runner.AddAccount(r.Context(), siteID(r), b.Name, b.Token, b.Cron, id, b.ProxyID)
 	s.result(w, r, 201, v, e)
 }
 
@@ -276,12 +325,20 @@ func (s server) accountBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := accountBalance{Version: a.Version}
-	quota, failure := s.runner.Client.Balance(ctx, site.BaseURL, credentials)
+	route, err := s.runner.ProxyRoute(ctx, a.EffectiveProxyID(site))
+	if err != nil {
+		result.Reason = "proxy_unavailable"
+		jsonResponse(w, http.StatusOK, result)
+		return
+	}
+	defer route.Close()
+	client := s.runner.Client.Via(route)
+	quota, failure := client.Balance(ctx, site.BaseURL, credentials)
 	if failure != nil {
 		result.Reason = failure.Code
 	} else {
 		result.Quota = &quota
-		if usd, ok := s.runner.Client.BalanceUSD(ctx, site.BaseURL, quota); ok {
+		if usd, ok := client.BalanceUSD(ctx, site.BaseURL, quota); ok {
 			result.USD = &usd
 		} else {
 			result.Reason = "quota_rate_unavailable"
@@ -296,11 +353,12 @@ func (s server) editAccount(w http.ResponseWriter, r *http.Request) {
 		Cron         *string         `json:"cron_override"`
 		Enabled      *bool           `json:"enabled"`
 		RemoteUserID json.RawMessage `json:"remote_user_id"`
+		ProxyID      proxyReference  `json:"proxy_id"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	edit := service.AccountEdit{Name: b.Name, Override: b.Cron, Enabled: b.Enabled}
+	edit := service.AccountEdit{Name: b.Name, Override: b.Cron, Enabled: b.Enabled, ProxyID: b.ProxyID.value}
 	if b.RemoteUserID != nil {
 		id, err := parseRemoteUserID(b.RemoteUserID)
 		if err != nil {

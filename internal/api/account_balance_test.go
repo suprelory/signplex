@@ -59,11 +59,11 @@ func TestAccountBalanceScopeAndCredentials(t *testing.T) {
 	}
 	add := func(name, token string, userID int64) (string, string) {
 		t.Helper()
-		s, err := runner.AddSite(ctx, name, upstream.URL+"/"+name, "UTC", "0 7 * * *", 0, true)
+		s, err := runner.AddSite(ctx, name, upstream.URL+"/"+name, "UTC", "0 7 * * *", 0, true, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := runner.AddAccount(ctx, s.ID, "same name", token, "", userID)
+		a, err := runner.AddAccount(ctx, s.ID, "same name", token, "", userID, "")
 		if err != nil {
 			t.Fatal(err)
 		}

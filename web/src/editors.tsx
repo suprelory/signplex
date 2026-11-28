@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import type { FormEvent } from 'react'
 import { KeyRound, LoaderCircle } from 'lucide-react'
 import { accountPath, api, dailyTime, message, planLabel, sitePath } from './api'
 import type { Account, Site, SiteView } from './api'
-import { Modal, Problem } from './ui'
+import { Modal, Problem, ProxiesContext } from './ui'
 
 type Saved = (text: string, newSite?: string) => void
 
@@ -89,7 +89,7 @@ function PlanField({
   )
 }
 
-function useSave(close: () => void) {
+export function useSave(close: () => void) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function submit(event: FormEvent, work: () => Promise<void>) {
@@ -115,7 +115,7 @@ function useSave(close: () => void) {
   }
 }
 
-function FormEnd({
+export function FormEnd({
   busy,
   error,
   close,
@@ -142,6 +142,21 @@ function FormEnd({
   )
 }
 
+function ProxySelect({ value, site }: { value?: string; site?: SiteView }) {
+  const proxies = useContext(ProxiesContext)
+  const inherited = proxies.find(p => p.proxy_id === site?.proxy_id)?.name ?? '默认网络'
+  return (
+    <label className="field">
+      代理配置
+      <select name="proxy_id" defaultValue={value || ''}>
+        <option value="">{site ? '继承站点 · ' + inherited : '默认网络'}</option>
+        {proxies.map(proxy => <option key={proxy.proxy_id} value={proxy.proxy_id}>{proxy.name}</option>)}
+      </select>
+      {!proxies.length && <small>可在「全局设置」中添加代理。</small>}
+    </label>
+  )
+}
+
 export function SiteEditor({
   site,
   close,
@@ -163,6 +178,7 @@ export function SiteEditor({
         timezone: fields.get('zone'),
         default_cron: cron,
         random_delay_minutes: Number(fields.get('random_delay_minutes')),
+        ...(fields.get('proxy_id') !== (site?.proxy_id ?? '') ? { proxy_id: fields.get('proxy_id') } : {}),
         ...(url !== site?.base_url ? { base_url: url.trim() } : {}),
         allow_http: fields.has('allow'),
       }
@@ -226,6 +242,7 @@ export function SiteEditor({
               <option key={z}>{z}</option>
             ))}
           </datalist>
+          <ProxySelect value={site?.proxy_id} />
           <PlanField value={cron} change={setCron} />
           <label className="field">
             随机延迟窗口（分钟）
@@ -294,6 +311,7 @@ export function AccountEditor({
         await api(path, account ? 'PATCH' : 'POST', {
           name: fields.get('name'),
           cron_override: cron,
+          ...(fields.get('proxy_id') !== (account?.proxy_id ?? '') ? { proxy_id: fields.get('proxy_id') } : {}),
           ...(remoteUserID !== (account?.remote_user_id ?? '') ? { remote_user_id: remoteUserID || null } : {}),
           ...(!account ? { token: fields.get('token') } : {}),
         })
@@ -323,6 +341,7 @@ export function AccountEditor({
             </label>
           )}
           {(!account || rotate) && <TokenField rotate={rotate} />}
+          {!rotate && <ProxySelect value={account?.proxy_id} site={site} />}
           {!rotate && (
             <label className="field">
               站点用户 ID（可选）

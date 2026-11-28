@@ -20,9 +20,10 @@ type activity struct {
 	Completed int `json:"completed"`
 }
 type overview struct {
-	AsOf     int64       `json:"as_of"`
-	Sites    []siteView  `json:"sites"`
-	Activity [7]activity `json:"activity"`
+	AsOf     int64           `json:"as_of"`
+	Sites    []siteView      `json:"sites"`
+	Activity [7]activity     `json:"activity"`
+	Proxies  []service.Proxy `json:"proxies"`
 }
 
 func (s server) overview(w http.ResponseWriter, r *http.Request) {
@@ -38,6 +39,10 @@ func (s server) snapshot(ctx context.Context) (overview, error) {
 		return result, err
 	}
 	defer tx.Rollback()
+	result.Proxies, err = service.Proxies(ctx, tx)
+	if err != nil {
+		return result, err
+	}
 	sites, err := service.Sites(ctx, tx)
 	if err != nil {
 		return result, err

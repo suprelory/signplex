@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -22,7 +23,8 @@ func (s server) siteIconHandler() http.HandlerFunc {
 			s.result(w, r, http.StatusOK, nil, err)
 			return
 		}
-		result := loads.DoChan(site.ID+"\n"+site.BaseURL, func() (any, error) {
+		key := site.ID + "\n" + site.BaseURL + "\n" + site.ProxyID + "\n" + strconv.Itoa(site.ProxyRevision)
+		result := loads.DoChan(key, func() (any, error) {
 			// Other viewers can finish the same bounded fetch if the first one leaves.
 			shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 			defer cancel()
@@ -70,18 +72,22 @@ func (s server) loadIcon(ctx context.Context, site service.Site) (siteicon.Image
 		return img, err
 	}
 	ttl := 15 * time.Minute
-	if updated := siteicon.Fetch(ctx, site.BaseURL, s.runner.UserAgent); updated.Data != nil {
-		img = updated
-		ttl = 24 * time.Hour
+	if route, e := s.runner.ProxyRoute(ctx, site.ProxyID); e == nil {
+		defer route.Close()
+		if updated := siteicon.Fetch(ctx, site.BaseURL, s.runner.UserAgent, route); updated.Data != nil {
+			img = updated
+			ttl = 24 * time.Hour
+		}
 	}
 	// Save only for the address we fetched. A concurrent refresh may already have won.
 	result, err := s.runner.DB.ExecContext(ctx, `INSERT INTO site_icons(site_id,base_url,content_type,image,refresh_at)
-		SELECT id,base_url,?,?,? FROM sites WHERE id=? AND base_url=?
+		SELECT id,base_url,?,?,? FROM sites WHERE id=? AND base_url=? AND COALESCE(proxy_id,'')=?
+			AND COALESCE((SELECT revision FROM proxies WHERE id=sites.proxy_id),0)=?
 		ON CONFLICT(site_id) DO UPDATE SET base_url=excluded.base_url,content_type=excluded.content_type,
 		image=excluded.image,refresh_at=excluded.refresh_at
 		WHERE site_icons.base_url<>excluded.base_url OR site_icons.refresh_at<=?
 		   OR (site_icons.image IS NULL AND excluded.image IS NOT NULL)`,
-		img.Type, img.Data, now.Add(ttl).Unix(), site.ID, site.BaseURL, now.Unix())
+		img.Type, img.Data, now.Add(ttl).Unix(), site.ID, site.BaseURL, site.ProxyID, site.ProxyRevision, now.Unix())
 	if err != nil {
 		return siteicon.Image{}, err
 	}

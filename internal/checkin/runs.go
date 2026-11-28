@@ -338,7 +338,7 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 			defer func() { <-sem }()
 			cache := probeCache{}
 			for _, i := range group {
-				r, x := w.process(ctx, i.id, mode, &cache)
+				r, x := w.process(ctx, i.id, mode, &cache, nil)
 				mu.Lock()
 				if x != nil {
 					err = errors.Join(err, x)
@@ -357,5 +357,5 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 	return summarize(out), err
 }
 func (w Runner) Verify(ctx context.Context, id int64) (Run, error) {
-	return w.process(ctx, id, "verify", &probeCache{})
+	return w.process(ctx, id, "verify", &probeCache{}, nil)
 }

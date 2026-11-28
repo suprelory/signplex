@@ -7,20 +7,23 @@ import (
 	"time"
 
 	"signplex/internal/newapi"
+	"signplex/internal/outbound"
 	"signplex/internal/secret"
 	"signplex/internal/service"
 )
 
 type probeCache struct {
-	loaded  bool
-	flags   newapi.Flags
-	failure *newapi.Failure
+	loaded   bool
+	routeKey string
+	flags    newapi.Flags
+	failure  *newapi.Failure
 }
 
-func (c *probeCache) read(ctx context.Context, client *newapi.Client, url string) (newapi.Flags, *newapi.Failure) {
-	if !c.loaded {
+func (c *probeCache) read(ctx context.Context, client *newapi.Client, url, routeKey string) (newapi.Flags, *newapi.Failure) {
+	if !c.loaded || c.routeKey != routeKey {
 		c.flags, c.failure = client.Capabilities(ctx, url)
 		c.loaded = true
+		c.routeKey = routeKey
 	}
 	return c.flags, c.failure
 }
@@ -265,7 +268,7 @@ func (w Runner) beginSubmit(ctx context.Context, j *claim, statusHTTP int) (bloc
 	return
 }
 
-func (w Runner) process(ctx context.Context, id int64, mode string, cache *probeCache) (Run, error) {
+func (w Runner) process(ctx context.Context, id int64, mode string, cache *probeCache, route *outbound.Route) (Run, error) {
 	j, err := w.claim(ctx, id, mode)
 	if err != nil || j.lease == "" {
 		return j.Run, err
@@ -278,10 +281,19 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		}
 		return w.finish(ctx, j, result{state: state, reason: "credential_unreadable"})
 	}
+	if route == nil {
+		selected, err := w.ProxyRoute(ctx, j.account.EffectiveProxyID(j.site))
+		if err != nil {
+			return w.finish(ctx, j, w.readFailure(j, &newapi.Failure{Code: "proxy_unavailable"}))
+		}
+		defer selected.Close()
+		route = &selected
+	}
+	client := w.Client.Via(*route)
 	var flags newapi.Flags
 	if !j.verify {
 		var f *newapi.Failure
-		flags, f = cache.read(ctx, w.Client, j.site.BaseURL)
+		flags, f = cache.read(ctx, client, j.site.BaseURL, route.Key)
 		if f != nil {
 			return w.finish(ctx, j, w.readFailure(j, f))
 		}
@@ -289,7 +301,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 			return w.finish(ctx, j, result{state: "needs_action", reason: "feature_disabled"})
 		}
 	}
-	status, f := w.Client.Status(ctx, j.site.BaseURL, credentials, j.Day)
+	status, f := client.Status(ctx, j.site.BaseURL, credentials, j.Day)
 	if f != nil {
 		return w.finish(ctx, j, w.readFailure(j, f))
 	}
@@ -319,7 +331,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	if blocked.state != "" {
 		return w.finish(ctx, j, blocked)
 	}
-	record, code, f := w.Client.Submit(ctx, j.site.BaseURL, credentials)
+	record, code, f := client.Submit(ctx, j.site.BaseURL, credentials)
 	if f != nil && f.Code == "settings_unavailable" {
 		// The local settings read failed before the POST reached the transport.
 		o := w.readFailure(j, f)
@@ -344,7 +356,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	if err != nil || o.state != "verifying" || r.State != "verifying" {
 		return r, err
 	}
-	return w.process(ctx, id, "auto", cache)
+	return w.process(ctx, id, "auto", cache, route)
 }
 
 type AccountTest struct {
@@ -366,7 +378,14 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	if err != nil {
 		return r, err
 	}
-	flags, f := w.Client.Capabilities(ctx, s.BaseURL)
+	route, err := w.ProxyRoute(ctx, a.EffectiveProxyID(s))
+	if err != nil {
+		r.Status = "proxy_unavailable"
+		return r, nil
+	}
+	defer route.Close()
+	client := w.Client.Via(route)
+	flags, f := client.Capabilities(ctx, s.BaseURL)
 	if f != nil {
 		r.Status = f.Code
 		return r, nil
@@ -379,7 +398,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	if err != nil {
 		return r, err
 	}
-	state, f := w.Client.Status(ctx, s.BaseURL, credentials, w.Now().In(loc).Format(time.DateOnly))
+	state, f := client.Status(ctx, s.BaseURL, credentials, w.Now().In(loc).Format(time.DateOnly))
 	switch {
 	case f != nil:
 		r.Status = f.Code

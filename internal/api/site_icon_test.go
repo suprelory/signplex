@@ -42,7 +42,7 @@ func TestSiteIconCacheAndAddressChange(t *testing.T) {
 	if _, err := runner.SetUserAgent(ctx, "Icon-Test/1"); err != nil {
 		t.Fatal(err)
 	}
-	site, err := runner.AddSite(ctx, "Brand", upstream.URL+"/first", "UTC", "0 7 * * *", 0, true)
+	site, err := runner.AddSite(ctx, "Brand", upstream.URL+"/first", "UTC", "0 7 * * *", 0, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}

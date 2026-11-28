@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import { api, clock, message } from './api'
 import type { Overview, Session } from './api'
-import { Brand, Empty, Problem } from './ui'
+import { Brand, Empty, Problem, ProxiesContext } from './ui'
 import type { Controls, DialogState } from './ui'
 import { Dashboard } from './dashboard'
 import { SiteDetail, Sites } from './sites'
@@ -30,6 +30,7 @@ import { Accounts } from './accounts'
 import { AccountEditor, AccountPlanEditor, SiteEditor } from './editors'
 import { BatchResult, History, RunDetail } from './history'
 import { GlobalSettings } from './settings'
+import { ProxyEditor } from './proxies'
 import './styles.css'
 
 const nav = [
@@ -189,7 +190,7 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
       <span>{label}</span>
     </a>
   ))
-  return (
+  const workspace = (
     <div className="shell">
       <aside className="sidebar">
         <a className="brand-link" href="#/" aria-label="SignPlex 首页">
@@ -309,6 +310,9 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
       {dialog?.kind === 'site' && (
         <SiteEditor site={dialog.site} close={() => setDialog(null)} saved={saved} />
       )}
+      {dialog?.kind === 'proxy' && (
+        <ProxyEditor proxy={dialog.proxy} close={() => setDialog(null)} saved={saved} />
+      )}
       {dialog?.kind === 'plan' && (
         <AccountPlanEditor
           site={dialog.site}
@@ -351,6 +355,7 @@ function Workspace({ session, setSession }: { session: Session; setSession: (s: 
       )}
     </div>
   )
+  return <ProxiesContext.Provider value={data?.proxies ?? []}>{workspace}</ProxiesContext.Provider>
 }
 
 function App() {

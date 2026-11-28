@@ -80,6 +80,12 @@ func Open(path string, create bool) (*Vault, error) {
 }
 
 func (v *Vault) Check() []byte { return mac(v.macKey, []byte("signplex/key-check/v1")) }
+func (v *Vault) SealProxy(id, endpoint string) []byte {
+	return v.Seal("proxy", id, endpoint)
+}
+func (v *Vault) ProxyURL(id string, box []byte) (string, error) {
+	return v.Token("proxy", id, box)
+}
 func (v *Vault) Fingerprint(site, token string) []byte {
 	return mac(v.macKey, []byte(site+"\x00"+token))
 }

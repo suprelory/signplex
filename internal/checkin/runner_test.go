@@ -39,7 +39,7 @@ func setup(t *testing.T, handler http.HandlerFunc) *fixture {
 	db.Now = func() time.Time { return time.Unix(clock.Load(), 0).UTC() }
 	config := service.Config{Store: db}
 	w := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}
-	s, err := w.AddSite(t.Context(), "test", srv.URL+"/prefix", "UTC", "0 8 * * *", 0, true)
+	s, err := w.AddSite(t.Context(), "test", srv.URL+"/prefix", "UTC", "0 8 * * *", 0, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func setup(t *testing.T, handler http.HandlerFunc) *fixture {
 }
 func (f *fixture) account(t *testing.T, name, token string) service.Account {
 	t.Helper()
-	a, err := f.AddAccount(t.Context(), f.site.ID, name, token, "", 0)
+	a, err := f.AddAccount(t.Context(), f.site.ID, name, token, "", 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	a, err := f.AddAccount(t.Context(), f.site.ID, "work", "work", "", 41)
+	a, err := f.AddAccount(t.Context(), f.site.ID, "work", "work", "", 41, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestStopAtRedirect(t *testing.T) {
 func TestScheduleInheritanceAndPause(t *testing.T) {
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("configuration issued remote request") })
 	a := f.account(t, "default", "one")
-	b, err := f.AddAccount(t.Context(), f.site.ID, "override", "two", "0 11 * * *", 0)
+	b, err := f.AddAccount(t.Context(), f.site.ID, "override", "two", "0 11 * * *", 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,11 +599,11 @@ func TestScheduleInheritanceAndPause(t *testing.T) {
 	if err = f.Rotate(t.Context(), a.ID, "two"); err == nil {
 		t.Fatal("duplicate PAT allowed")
 	}
-	s, err := f.AddSite(t.Context(), "other", "https://example.invalid", "UTC", expr, 0, false)
+	s, err := f.AddSite(t.Context(), "other", "https://example.invalid", "UTC", expr, 0, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.AddAccount(t.Context(), s.ID, "default", "one", "", 0); err != nil {
+	if _, err = f.AddAccount(t.Context(), s.ID, "default", "one", "", 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.Store(time.Date(2026, 12, 1, 11, 59, 0, 0, time.UTC).Unix())
@@ -632,7 +632,7 @@ func TestDelayedAccountRunsAtStoredTimeAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := f.account(t, "inherited", "one")
-	b, err := f.AddAccount(ctx, f.site.ID, "override", "two", "0 12 * * *", 0)
+	b, err := f.AddAccount(ctx, f.site.ID, "override", "two", "0 12 * * *", 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}

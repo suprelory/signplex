@@ -1,9 +1,9 @@
-import { useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { Check, LoaderCircle, Pencil, Play, UsersRound } from 'lucide-react'
 import { accountPath, api, clock, completed, label, planLabel, sitePath } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
 import { execute } from './sites'
-import { Empty, PageHead, SiteIcon, StateTag, TextLink } from './ui'
+import { Empty, PageHead, ProxiesContext, SiteIcon, StateTag, TextLink } from './ui'
 import type { Controls } from './ui'
 
 interface AccountRow {
@@ -157,14 +157,16 @@ export function Accounts({ sites, manualRefresh, ui }: {
   manualRefresh: number
   ui: Controls
 }) {
+  const proxies = useContext(ProxiesContext)
   const rows = useMemo(() => {
     const accounts = sites.flatMap((site) => site.accounts.map((account) => {
       const state = site.today[account.account_id]
-      const balanceKey = [account.credential_version, account.last_run_at, state].join('/')
+      const proxy = proxies.find(p => p.proxy_id === (account.proxy_id || site.proxy_id))
+      const balanceKey = [account.credential_version, account.last_run_at, state, proxy?.proxy_id, proxy?.revision].join('/')
       return { site, account, state, balanceKey }
     }))
     return accounts.sort((a, b) => a.account.name.localeCompare(b.account.name, 'zh-CN'))
-  }, [sites])
+  }, [sites, proxies])
   const readings = useBalances(rows, manualRefresh)
   return (
     <>

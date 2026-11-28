@@ -24,6 +24,8 @@ type Site struct {
 	Timezone           string `json:"timezone"`
 	Cron               string `json:"default_cron"`
 	RandomDelayMinutes int    `json:"random_delay_minutes"`
+	ProxyID            string `json:"proxy_id"`
+	ProxyRevision      int    `json:"-"`
 	Enabled            bool   `json:"enabled"`
 }
 type Account struct {
@@ -31,6 +33,7 @@ type Account struct {
 	SiteID          string `json:"site_id"`
 	Name            string `json:"name"`
 	RemoteUserID    int64  `json:"remote_user_id,string,omitempty"`
+	ProxyID         string `json:"proxy_id"`
 	Override        string `json:"cron_override,omitempty"`
 	Enabled         bool   `json:"enabled"`
 	Version         int    `json:"credential_version"`
@@ -50,12 +53,14 @@ var ErrSiteHasAccounts = errors.New("已绑定账号，迁移地址请建立新�
 
 type SiteEdit struct {
 	Name, URL, Timezone, Cron *string
+	ProxyID                   *string
 	RandomDelayMinutes        *int
 	Enabled                   *bool
 	AllowHTTP                 bool
 }
 type AccountEdit struct {
 	Name, Override *string
+	ProxyID        *string
 	RemoteUserID   *int64
 	Enabled        *bool
 }
@@ -98,8 +103,8 @@ func validName(name string) error {
 	return nil
 }
 
-func (c Config) AddSite(ctx context.Context, name, raw, zone, expr string, delayMinutes int, allowHTTP bool) (Site, error) {
-	s := Site{ID: secret.ID(), Name: strings.TrimSpace(name), Timezone: zone, Cron: expr, RandomDelayMinutes: delayMinutes, Enabled: true}
+func (c Config) AddSite(ctx context.Context, name, raw, zone, expr string, delayMinutes int, allowHTTP bool, proxyID string) (Site, error) {
+	s := Site{ID: secret.ID(), Name: strings.TrimSpace(name), Timezone: zone, Cron: expr, RandomDelayMinutes: delayMinutes, Enabled: true, ProxyID: proxyID}
 	if err := validName(s.Name); err != nil {
 		return s, err
 	}
@@ -111,16 +116,17 @@ func (c Config) AddSite(ctx context.Context, name, raw, zone, expr string, delay
 	if _, _, err = nextPlan(s, Account{}, c.Now()); err != nil {
 		return s, err
 	}
-	_, err = c.DB.ExecContext(ctx, "INSERT INTO sites(id,name,base_url,timezone,default_cron,random_delay_minutes) VALUES (?,?,?,?,?,?)", s.ID, s.Name, s.BaseURL, zone, expr, delayMinutes)
+	_, err = c.DB.ExecContext(ctx, "INSERT INTO sites(id,name,base_url,timezone,default_cron,random_delay_minutes,proxy_id) VALUES (?,?,?,?,?,?,NULLIF(?,''))", s.ID, s.Name, s.BaseURL, zone, expr, delayMinutes, proxyID)
 	return s, err
 }
 
-const siteSelect = "SELECT id,name,base_url,timezone,default_cron,random_delay_minutes,enabled FROM sites"
+const siteSelect = `SELECT id,name,base_url,timezone,default_cron,random_delay_minutes,enabled,COALESCE(proxy_id,''),
+	COALESCE((SELECT revision FROM proxies WHERE id=sites.proxy_id),0) FROM sites`
 
 type scanner interface{ Scan(...any) error }
 
 func scanSite(r scanner) (s Site, err error) {
-	err = r.Scan(&s.ID, &s.Name, &s.BaseURL, &s.Timezone, &s.Cron, &s.RandomDelayMinutes, &s.Enabled)
+	err = r.Scan(&s.ID, &s.Name, &s.BaseURL, &s.Timezone, &s.Cron, &s.RandomDelayMinutes, &s.Enabled, &s.ProxyID, &s.ProxyRevision)
 	return
 }
 func SiteByID(ctx context.Context, q store.Queryer, id string) (Site, error) {
@@ -143,10 +149,10 @@ func Sites(ctx context.Context, q store.Queryer) ([]Site, error) {
 	return out, rows.Err()
 }
 
-const accountSelect = "SELECT id,site_id,name,COALESCE(remote_user_id,0),COALESCE(cron_override,''),enabled,credential_version,next_scheduled_at,next_due_at,last_run_at,token_box FROM accounts"
+const accountSelect = "SELECT id,site_id,name,COALESCE(remote_user_id,0),COALESCE(cron_override,''),enabled,credential_version,next_scheduled_at,next_due_at,last_run_at,token_box,COALESCE(proxy_id,'') FROM accounts"
 
 func scanAccount(r scanner) (a Account, err error) {
-	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box)
+	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box, &a.ProxyID)
 	return
 }
 func AccountByID(ctx context.Context, q store.Queryer, id string) (Account, error) {
@@ -246,6 +252,9 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 		if e.RandomDelayMinutes != nil {
 			s.RandomDelayMinutes = *e.RandomDelayMinutes
 		}
+		if e.ProxyID != nil {
+			s.ProxyID = *e.ProxyID
+		}
 		if e.Enabled != nil {
 			s.Enabled = *e.Enabled
 		}
@@ -253,8 +262,13 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 		if _, _, x = nextPlan(s, Account{}, now); x != nil {
 			return x
 		}
-		if _, x = tx.ExecContext(ctx, "UPDATE sites SET name=?,base_url=?,timezone=?,default_cron=?,random_delay_minutes=?,enabled=? WHERE id=?", s.Name, s.BaseURL, s.Timezone, s.Cron, s.RandomDelayMinutes, s.Enabled, id); x != nil {
+		if _, x = tx.ExecContext(ctx, "UPDATE sites SET name=?,base_url=?,timezone=?,default_cron=?,random_delay_minutes=?,enabled=?,proxy_id=NULLIF(?,'') WHERE id=?", s.Name, s.BaseURL, s.Timezone, s.Cron, s.RandomDelayMinutes, s.Enabled, s.ProxyID, id); x != nil {
 			return x
+		}
+		if s.ProxyID != old.ProxyID {
+			if _, x = tx.ExecContext(ctx, "UPDATE site_icons SET refresh_at=0 WHERE site_id=?", id); x != nil {
+				return x
+			}
 		}
 		as, x := Accounts(ctx, tx, id)
 		if x != nil {
@@ -283,8 +297,8 @@ func tokenOK(token string) error {
 	}
 	return nil
 }
-func (c Config) AddAccount(ctx context.Context, siteID, name, token, override string, remoteUserID int64) (a Account, err error) {
-	a = Account{ID: secret.ID(), SiteID: siteID, Name: strings.TrimSpace(name), RemoteUserID: remoteUserID, Override: override, Enabled: true, Version: 1}
+func (c Config) AddAccount(ctx context.Context, siteID, name, token, override string, remoteUserID int64, proxyID string) (a Account, err error) {
+	a = Account{ID: secret.ID(), SiteID: siteID, Name: strings.TrimSpace(name), RemoteUserID: remoteUserID, ProxyID: proxyID, Override: override, Enabled: true, Version: 1}
 	if remoteUserID < 0 {
 		return a, InvalidInput("站点用户 ID 必须是正整数")
 	}
@@ -302,7 +316,7 @@ func (c Config) AddAccount(ctx context.Context, siteID, name, token, override st
 		if x = a.reschedule(s, c.Now(), false); x != nil {
 			return x
 		}
-		_, x = tx.ExecContext(ctx, "INSERT INTO accounts(id,site_id,name,token_box,token_fingerprint,remote_user_id,cron_override,next_scheduled_at,next_due_at) VALUES (?,?,?,?,?,NULLIF(?,0),NULLIF(?,''),?,?)", a.ID, siteID, a.Name, c.Vault.Seal(siteID, a.ID, token), c.Vault.Fingerprint(siteID, token), a.RemoteUserID, override, a.nextScheduledAt, a.NextDue)
+		_, x = tx.ExecContext(ctx, "INSERT INTO accounts(id,site_id,name,token_box,token_fingerprint,remote_user_id,cron_override,next_scheduled_at,next_due_at,proxy_id) VALUES (?,?,?,?,?,NULLIF(?,0),NULLIF(?,''),?,?,NULLIF(?,''))", a.ID, siteID, a.Name, c.Vault.Seal(siteID, a.ID, token), c.Vault.Fingerprint(siteID, token), a.RemoteUserID, override, a.nextScheduledAt, a.NextDue, proxyID)
 		return x
 	})
 	return
@@ -341,6 +355,9 @@ func (c Config) EditAccount(ctx context.Context, id string, e AccountEdit) (a Ac
 		if e.Override != nil {
 			a.Override = *e.Override
 		}
+		if e.ProxyID != nil {
+			a.ProxyID = *e.ProxyID
+		}
 		if e.RemoteUserID != nil && *e.RemoteUserID != a.RemoteUserID {
 			if *e.RemoteUserID < 0 {
 				return InvalidInput("站点用户 ID 必须是正整数")
@@ -356,7 +373,7 @@ func (c Config) EditAccount(ctx context.Context, id string, e AccountEdit) (a Ac
 				return x
 			}
 		}
-		_, x = tx.ExecContext(ctx, "UPDATE accounts SET name=?,remote_user_id=NULLIF(?,0),credential_version=?,cron_override=NULLIF(?,''),enabled=?,next_scheduled_at=?,next_due_at=? WHERE id=?", a.Name, a.RemoteUserID, a.Version, a.Override, a.Enabled, a.nextScheduledAt, a.NextDue, id)
+		_, x = tx.ExecContext(ctx, "UPDATE accounts SET name=?,remote_user_id=NULLIF(?,0),credential_version=?,cron_override=NULLIF(?,''),enabled=?,next_scheduled_at=?,next_due_at=?,proxy_id=NULLIF(?,'') WHERE id=?", a.Name, a.RemoteUserID, a.Version, a.Override, a.Enabled, a.nextScheduledAt, a.NextDue, a.ProxyID, id)
 		return x
 	})
 	return

@@ -1100,6 +1100,7 @@ legend,
 }
 .field input,
 .field textarea,
+.field select,
 .inline-field input {
   padding: 10px 11px;
   border: 1px solid #d8d6e1;
@@ -1112,6 +1113,25 @@ legend,
 .field textarea {
   resize: vertical;
   line-height: 1.5;
+}
+.proxy-panel {
+  margin-top: 18px;
+}
+.proxy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  padding: 14px 22px;
+  flex-wrap: wrap;
+}
+.proxy-row + .proxy-row {
+  border-top: 1px solid var(--line);
+}
+.proxy-row small {
+  display: block;
+  color: var(--muted);
 }
 .field input:read-only {
   background: #f6f5f8;

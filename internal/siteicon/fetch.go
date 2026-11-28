@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
+
+	"signplex/internal/outbound"
 )
 
 const maxImageBytes = 1 << 20
@@ -35,16 +37,18 @@ type lookup struct {
 	seen      map[string]bool
 }
 
-func Fetch(ctx context.Context, baseURL string, userAgent func(context.Context) (string, error)) Image {
+func Fetch(ctx context.Context, baseURL string, userAgent func(context.Context) (string, error), route outbound.Route) Image {
 	base, err := url.Parse(strings.TrimRight(baseURL, "/") + "/")
 	if err != nil {
 		return Image{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	transport, closeIdle := iconTransports(base, route)
+	defer closeIdle()
 	l := lookup{
 		client: http.Client{
-			Transport: iconTransport{site: base},
+			Transport: transport,
 			Timeout:   3 * time.Second,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				req.Header.Del("Referer")

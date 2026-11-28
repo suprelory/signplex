@@ -14,7 +14,7 @@ import {
 import { accountPath, api, clock, eligible, label, planLabel, sitePath } from './api'
 import type { Account, Batch, SiteView } from './api'
 import { SiteTable } from './dashboard'
-import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag } from './ui'
+import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag, useProxy } from './ui'
 import type { Controls } from './ui'
 
 export function Sites({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
@@ -75,6 +75,7 @@ function toggle(ui: Controls, site: SiteView, account?: Account) {
 }
 
 function AccountCard({ site, account, ui }: { site: SiteView; account: Account; ui: Controls }) {
+  const proxy = useProxy(account.proxy_id || site.proxy_id)
   const path = accountPath(site, account)
   const on = site.enabled && account.enabled
   return (
@@ -90,6 +91,7 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
         <Enabled on={account.enabled} />
       </div>
       <dl className="account-info">
+        <div><dt>代理配置</dt><dd>{proxy?.name ?? '默认网络'}{!account.proxy_id && <small> · 继承</small>}</dd></div>
         <div>
           <dt>今日状态</dt>
           <dd>
@@ -155,6 +157,7 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
 }
 
 export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
+  const proxy = useProxy(site.proxy_id)
   return (
     <>
       <a className="back" href="#/sites">
@@ -184,6 +187,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         </button>
       </PageHead>
       <section className="site-strip">
+        <div><span>代理配置</span><strong>{proxy?.name ?? '默认网络'}</strong></div>
         <div>
           <span>站点类型</span>
           <strong>new-api</strong>

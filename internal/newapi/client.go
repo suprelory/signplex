@@ -3,6 +3,7 @@ package newapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -10,11 +11,18 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"signplex/internal/outbound"
 )
 
 type Client struct {
-	http       *http.Client
-	userAgent  func(context.Context) (string, error)
+	http      *http.Client
+	userAgent func(context.Context) (string, error)
+	routeKey  string
+	*rateCache
+}
+
+type rateCache struct {
 	quotaRates sync.Map // base URL (including deployment path) -> quotaRate
 	rateLoads  singleflight.Group
 }
@@ -32,6 +40,17 @@ func New(transport http.RoundTripper, userAgent func(context.Context) (string, e
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		userAgent: userAgent,
+		rateCache: &rateCache{},
+	}
+}
+
+func (c *Client) Via(r outbound.Route) *Client {
+	if r.Transport == nil {
+		return c
+	}
+	return &Client{
+		http:      &http.Client{Transport: r.Transport, Timeout: c.http.Timeout, CheckRedirect: c.http.CheckRedirect},
+		userAgent: c.userAgent, routeKey: r.Key, rateCache: c.rateCache,
 	}
 }
 
@@ -43,11 +62,11 @@ type Failure struct {
 
 func (f *Failure) Error() string { return f.Code }
 func (f *Failure) Temporary() bool {
-	return f.Code == "network" || f.Code == "remote_unavailable" || f.Code == "rate_limit" || f.Code == "settings_unavailable"
+	return f.Code == "network" || f.Code == "proxy_unavailable" || f.Code == "remote_unavailable" || f.Code == "rate_limit" || f.Code == "settings_unavailable"
 }
 func (f *Failure) NeedsAction() bool {
 	switch f.Code {
-	case "auth_invalid", "remote_user_id_required", "remote_user_id_invalid", "scope_denied", "feature_disabled", "interaction_required":
+	case "auth_invalid", "remote_user_id_required", "remote_user_id_invalid", "scope_denied", "proxy_auth", "feature_disabled", "interaction_required":
 		return true
 	}
 	return false
@@ -114,6 +133,12 @@ func (c *Client) request(ctx context.Context, method, url string, credentials Cr
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if errors.Is(err, outbound.ErrAuth) {
+			return http.StatusProxyAuthRequired, &Failure{Code: "proxy_auth", HTTP: http.StatusProxyAuthRequired}
+		}
+		if c.routeKey != "" {
+			return 0, &Failure{Code: "proxy_unavailable"}
+		}
 		return 0, &Failure{Code: "network"}
 	}
 	defer resp.Body.Close()
@@ -122,6 +147,8 @@ func (c *Client) request(ctx context.Context, method, url string, credentials Cr
 		return status, &Failure{Code: code, HTTP: status, RetryAfter: after(resp.Header.Get("Retry-After"))}
 	}
 	switch {
+	case status == http.StatusProxyAuthRequired && c.routeKey != "":
+		return fail("proxy_auth")
 	case status == 429:
 		return fail("rate_limit")
 	case status >= 500:

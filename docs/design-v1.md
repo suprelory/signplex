@@ -63,6 +63,15 @@ flowchart LR
 以下 DDL 给出核心列、归属关系和约束。时间戳统一为 UTC Unix 秒，`target_day`、`remote_day` 使用 `YYYY-MM-DD`。名称、时区、URL 和 cron 在写库前校验。数据库连接统一启用外键和 busy timeout，文件库初始化时启用 WAL。
 
 ```sql
+CREATE TABLE proxies (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    revision INTEGER NOT NULL DEFAULT 1,
+    address TEXT NOT NULL,
+    authenticated INTEGER NOT NULL CHECK (authenticated IN (0, 1)),
+    endpoint_box BLOB NOT NULL
+);
+
 CREATE TABLE sites (
     id            TEXT PRIMARY KEY NOT NULL,
     name          TEXT NOT NULL,
@@ -71,6 +80,7 @@ CREATE TABLE sites (
     timezone      TEXT NOT NULL,
     default_cron  TEXT NOT NULL,
     random_delay_minutes INTEGER NOT NULL DEFAULT 0 CHECK (random_delay_minutes >= 0),
+    proxy_id      TEXT REFERENCES proxies(id) ON DELETE RESTRICT,
     enabled       INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
 );
 
@@ -81,6 +91,7 @@ CREATE TABLE accounts (
     token_box          BLOB NOT NULL,
     token_fingerprint  BLOB NOT NULL,
     remote_user_id     INTEGER CHECK (remote_user_id > 0),
+    proxy_id           TEXT REFERENCES proxies(id) ON DELETE RESTRICT,
     credential_version INTEGER NOT NULL DEFAULT 1,
     cron_override      TEXT,
     enabled            INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
@@ -210,7 +221,7 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 站点与账号 | 从站点列表进入详情，管理站点默认计划、时区和启停。在站内添加账号、替换 PAT、测试连接，或按单个账号、整个站点执行签到 |
 | 账号总览 | 跨站点查看账号的今日状态、美元余额及按站点时区显示的最近和下次运行时间，可直接签到。下次运行时间下方显示生效的计划及来源，点击可编辑每天定时、五字段 Cron 或恢复继承。暂停的账号仍可编辑计划，站点默认计划从站点详情编辑 |
 | 执行记录 | 按站点、账号及业务日期筛选、分页。任务详情显示各次查询、提交与核对的结果，提供手动只读核对入口 |
-| 全局设置 | 设置所有目标站点请求使用的 User-Agent。默认使用 Windows 桌面版 Chrome，清空后保存可恢复默认值 |
+| 全局设置 | 设置全局 User-Agent，管理代理配置。每条配置保存一个 HTTP、HTTPS、SOCKS5 或 SOCKS5H 节点，可单独改名或替换完整地址 |
 
 桌面使用侧栏导航，手机使用底部导航。各页面共享同源管理会话。页面加载、操作失败、空列表和批量部分成功均展示对应状态。页面打开时定期刷新，手动操作完成后重新获取数据。
 
@@ -219,8 +230,9 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 操作 | 管理 API |
 | --- | --- |
 | 查询管理会话、登录、退出 | `GET/POST/DELETE /api/v1/session` |
-| 获取工作区总览 | `GET /api/v1/overview`，含站点、站内账号、当天状态和七日统计 |
+| 获取工作区总览 | `GET /api/v1/overview`，含站点、站内账号、当天状态、七日统计及代理列表 `proxies` |
 | 读取、保存全局设置 | `GET/PUT /api/v1/settings`，字段为 `user_agent`，返回当前生效值 |
+| 管理代理配置 | `GET/POST /api/v1/proxies`、`PUT/DELETE /api/v1/proxies/{proxyID}`。创建时提交 `name` 和一个完整的 `url`。编辑时提交名称，省略 `url` 保留原地址及凭据，可附上 `revision` 防止覆盖并发修改。版本冲突、重名或删除仍在使用的代理返回 409 |
 | 创建、列出、编辑、停启站点 | `POST /api/v1/sites`、`GET /api/v1/sites`、`PATCH /api/v1/sites/{siteID}` |
 | 获取站点图标 | `GET /api/v1/sites/{siteID}/icon`，返回缓存的图像，暂无图标时返回 204。后端使用全局 User-Agent 匿名读取站点图标 |
 | 创建、列出、编辑站内账号 | `POST/GET /api/v1/sites/{siteID}/accounts`、`PATCH /api/v1/sites/{siteID}/accounts/{accountID}`。可选字段 `remote_user_id` 接受正整数或十进制数字字符串，响应以字符串返回已设置的 ID。PATCH 省略该字段保留原值，传 `null` 可清空 |
@@ -234,6 +246,12 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 站点列表显示启用账号数及当日完成数。分母采用站点下当前启用的账号数，分子也限定在这些账号内。站点详情按账号列出计划、上次结果、下一次执行时间与操作入口。任务详情展示按时间排序的尝试。管理 API 可返回站点用户 ID 与凭据版本。访问令牌仅在录入和轮换时写入。
 
 ## 7. 凭据、部署与运维
+
+站点与账号创建、编辑接口均接受 `proxy_id`。PATCH 省略该字段保留当前选择，传空字符串或 null 可清除引用。站点未选代理时沿用默认网络，账号未选代理时继承站点。查询、提交及紧接着的只读核对固定使用同一节点。独立发起的操作读取最新配置，连接失败按代理错误处理。能力探测和余额换算缓存按代理 ID 和修订版本区分。站点图标使用站点配置，外域图标通过选定节点连接已校验的公网 IP。
+
+完整代理 URL 使用主密钥加密，并与代理配置 ID 绑定。API 仅返回 `proxy_id`、`name`、`revision`、脱敏的 `address` 和 `authenticated`。SQLite 外键约束维护站点和账号对代理的引用。
+
+从数据库版本 7 升级时，同一事务内将每个旧节点转为一条配置并重新加密。每个池按节点写入顺序取第一条，沿用池 ID、名称和显式引用。其余节点的名称从 `原名 (2)` 起顺延并跳过重名。原先继承的账号继续继承，原先使用默认网络的站点继续使用默认网络。
 
 - 每次请求从当前账号加载凭据，使用局部请求头。连接池可以共享，账号身份和认证头按请求隔离。公开站点状态和图标均匿名获取。带凭据的请求固定到该站点的规范化地址，对重定向返回协议错误，并限制响应体大小。
 - PAT 采用 AES-256-GCM，加密时使用新随机 nonce，将站点 ID 和账号 ID 编入附加认证数据。密文封装包含格式版本和 nonce。由主密钥派生独立密钥计算站内 HMAC 指纹。凭据轮换在同一事务内更新密文、指纹和版本。

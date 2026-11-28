@@ -15,16 +15,17 @@ func TestV1SettingsMigrationPreservesAccount(t *testing.T) {
 	}
 	t.Cleanup(func() { db.DB.Close() })
 	c := Config{Store: db}
-	site, err := c.AddSite(ctx, "original", "https://example.invalid", "UTC", "0 8 * * *", 0, false)
+	site, err := c.AddSite(ctx, "original", "https://example.invalid", "UTC", "0 8 * * *", 0, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := c.AddAccount(ctx, site.ID, "first", "fixture-token", "", 0)
+	account, err := c.AddAccount(ctx, site.ID, "first", "fixture-token", "", 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Recreate the v0.0.1 schema with its existing data and matching master key.
-	if _, err = db.DB.Exec(`ALTER TABLE accounts DROP COLUMN remote_user_id;
+	if _, err = db.DB.Exec(`ALTER TABLE accounts DROP COLUMN proxy_id; ALTER TABLE sites DROP COLUMN proxy_id;
+		DROP TABLE proxies; ALTER TABLE accounts DROP COLUMN remote_user_id;
 		ALTER TABLE accounts DROP COLUMN next_scheduled_at; ALTER TABLE sites DROP COLUMN random_delay_minutes;
 		DROP TRIGGER account_attempt_started; ALTER TABLE accounts DROP COLUMN last_run_at;
 		DROP TABLE site_icons; DROP TABLE settings; PRAGMA user_version=1`); err != nil {
@@ -66,7 +67,7 @@ func TestV1SettingsMigrationPreservesAccount(t *testing.T) {
 		t.Fatalf("last historical attempt was not restored: %v", existing.LastRunAt)
 	}
 	original, err := SiteByID(ctx, c.DB, site.ID)
-	if err != nil || original.RandomDelayMinutes != 0 || existing.nextScheduledAt == nil || existing.NextDue == nil ||
+	if err != nil || original.ProxyID != "" || existing.ProxyID != "" || original.RandomDelayMinutes != 0 || existing.nextScheduledAt == nil || existing.NextDue == nil ||
 		*existing.nextScheduledAt != *account.NextDue || *existing.NextDue != *account.NextDue {
 		t.Fatal("upgrade changed the existing fixed schedule")
 	}

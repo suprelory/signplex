@@ -1,12 +1,18 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowUpRight, Box, Check, CircleAlert, OctagonPause, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { completed, label, sitePath } from './api'
-import type { Account, Batch, SiteView } from './api'
+import type { Account, Batch, ProxyConfig, SiteView } from './api'
+
+export const ProxiesContext = createContext<ProxyConfig[]>([])
+export function useProxy(id: string) {
+  return useContext(ProxiesContext).find((p) => p.proxy_id === id)
+}
 
 export type DialogState =
   | { kind: 'site'; site?: SiteView }
+  | { kind: 'proxy'; proxy?: ProxyConfig }
   | { kind: 'account' | 'token'; site: SiteView; account?: Account }
   | { kind: 'plan'; site: SiteView; account: Account }
   | { kind: 'run'; id: number }
@@ -109,7 +115,9 @@ export function Enabled({ on }: { on: boolean }) {
 }
 export function SiteIcon({ site }: { site: SiteView }) {
   const tone = (site.name.codePointAt(0) ?? 0) % 4
-  const src = '/api/v1' + sitePath(site) + '/icon?v=' + encodeURIComponent(site.base_url)
+  const proxy = useProxy(site.proxy_id)
+  const src = '/api/v1' + sitePath(site) + '/icon?v=' + encodeURIComponent(site.base_url) +
+    (proxy ? '&proxy=' + proxy.proxy_id + '.' + proxy.revision : '')
   const [loaded, setLoaded] = useState('')
   return (
     <span className={'site-icon tint-' + tone} aria-hidden="true">

@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { api, message } from './api'
 import { PageHead, Problem } from './ui'
 import type { Controls } from './ui'
+import { ProxiesPanel } from './proxies'
 
 type Settings = { user_agent: string }
 
@@ -67,6 +68,7 @@ export function GlobalSettings({ revision, ui }: { revision: number; ui: Control
           </button>
         </div>
       </form>
+      <ProxiesPanel ui={ui} />
     </>
   )
 }
