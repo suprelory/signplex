@@ -1,4 +1,5 @@
 export interface Account {
+  anyrouter_auth?: 'cookie' | 'bearer'
   session_status?: string
   last_login_at?: number
   last_login_result?: string
@@ -65,6 +66,8 @@ export interface Sub2APIConfig {
   empty_json?: boolean
 }
 export interface AccountTest {
+  endpoint?: string
+  challenge?: string
   session_valid?: boolean
   has_status_query?: boolean
   verified_user_id?: string
@@ -115,6 +118,7 @@ export interface ProxyTestResult {
   duration_ms: number
 }
 export interface Attempt {
+  challenge?: string
   endpoint?: string
   step: string
   credential_version: number
@@ -276,6 +280,14 @@ const labels: Record<string, string> = {
   response_too_large: '站点响应过大',
 }
 export const label = (value?: string) => (value ? (labels[value] ?? value) : '—')
+const challengeKinds: Record<string, string> = {
+  cloudflare: 'Cloudflare', turnstile: 'Turnstile', acw_sc__v2: 'acw_sc__v2', captcha: 'CAPTCHA',
+}
+export function resultLabel(code?: string, challenge?: string) {
+  return code === 'interaction_required' && challenge && challengeKinds[challenge]
+    ? label(code) + '（' + challengeKinds[challenge] + ' 验证特征）'
+    : label(code)
+}
 export const message = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
 export const number = (value: number) => value.toLocaleString('zh-CN')
 export function formatUSD(amount: string) {

@@ -8,7 +8,7 @@ import {
   LoaderCircle,
   RotateCw,
 } from 'lucide-react'
-import { api, clock, completed, formatUSD, label, message } from './api'
+import { api, clock, completed, formatUSD, label, message, resultLabel } from './api'
 import type { Attempt, Batch, Page, Run, SiteView } from './api'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import type { Controls } from './ui'
@@ -322,7 +322,7 @@ export function RunDetail({
                         {a.http_status ? ' · HTTP ' + a.http_status : ''}
                       </small>
                     </div>
-                    <span>{a.finished_at ? label(a.result_code) : '进行中'}</span>
+                    <span>{a.finished_at ? resultLabel(a.result_code, a.challenge) : '进行中'}</span>
                   </li>
                 ))}
               </ol>

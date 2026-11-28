@@ -61,6 +61,11 @@ func Fetch(ctx context.Context, kind, baseURL string, userAgent func(context.Con
 		userAgent: userAgent,
 		seen:      make(map[string]bool),
 	}
+	if kind == "anyrouter" || kind == "agentrouter" {
+		if img := l.image(ctx, base, "/logo.png"); img.Data != nil {
+			return img
+		}
+	}
 	if img := l.image(ctx, base, l.logo(ctx, base, kind)); img.Data != nil {
 		return img
 	}

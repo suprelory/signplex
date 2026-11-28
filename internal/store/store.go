@@ -50,6 +50,9 @@ var agentrouterMigration string
 //go:embed migrations/012_proxy_locations.sql
 var proxyLocationsMigration string
 
+//go:embed migrations/013_anyrouter_credentials.sql
+var anyrouterCredentialsMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -184,7 +187,12 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, proxyLocationsMigration); err != nil {
 			return nil, err
 		}
+		fallthrough
 	case 12:
+		if _, err = tx.ExecContext(ctx, anyrouterCredentialsMigration); err != nil {
+			return nil, err
+		}
+	case 13:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

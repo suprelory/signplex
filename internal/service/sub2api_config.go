@@ -71,6 +71,7 @@ func (s *Site) saveRules(ctx context.Context, tx *sql.Tx) error {
 // AccountTokens is a complete manual credential replacement. Only encrypted values are stored.
 type AccountTokens struct {
 	Username, Password                *string
+	AccessToken                       *string // AnyRouter accepts a bearer token or a Cookie header in this field.
 	Token, AuthToken, Refresh, Cookie string
 	ExpiresAt                         *int64
 }

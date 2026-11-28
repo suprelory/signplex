@@ -72,7 +72,7 @@ func TestAnyRouterFallbackRotationRewardAndIsolation(t *testing.T) {
 				http.SetCookie(w, &http.Cookie{Name: "session", Value: "rotated==", Path: "/prefix/api/user"})
 			}
 			fmt.Fprintf(w, `{"success":true,"data":{"id":%s,"quota":750000,"used_quota":15}}`, id)
-		case anyrouter.PrimaryPath, anyrouter.FallbackPath:
+		case anyrouter.SignInPath, anyrouter.CheckinPath:
 			if r.Method != "POST" || r.Header.Get("X-Requested-With") != "XMLHttpRequest" {
 				t.Error("missing POST headers")
 			}
@@ -82,7 +82,7 @@ func TestAnyRouterFallbackRotationRewardAndIsolation(t *testing.T) {
 				}
 			}
 			body, _ := io.ReadAll(r.Body)
-			if path == anyrouter.PrimaryPath {
+			if path == anyrouter.SignInPath {
 				primary.Add(1)
 				if string(body) != "{}" || r.Header.Get("Content-Type") != "application/json" {
 					t.Error("expected empty JSON")
@@ -131,7 +131,7 @@ func TestAnyRouterFallbackRotationRewardAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := h[0].Attempts
-	if len(steps) != 3 || steps[0].Endpoint != anyrouter.ProfilePath || steps[1].Endpoint != anyrouter.PrimaryPath || steps[1].HTTP == nil || *steps[1].HTTP != 405 || steps[1].Code != "endpoint_missing" || steps[2].Endpoint != anyrouter.FallbackPath {
+	if len(steps) != 3 || steps[0].Endpoint != anyrouter.ProfilePath || steps[1].Endpoint != anyrouter.SignInPath || steps[1].HTTP == nil || *steps[1].HTTP != 405 || steps[1].Code != "endpoint_missing" || steps[2].Endpoint != anyrouter.CheckinPath {
 		t.Fatal(steps)
 	}
 	a, err := service.AccountByID(ctx, f.DB, first.ID)
@@ -231,7 +231,7 @@ func TestAnyRouterCheckedStatusReceiptAndRecovery(t *testing.T) {
 						t.Error("wrong query date")
 					}
 					fmt.Fprintf(w, `{"success":true,"day":%q,"res":[{"checked":%t,"earned":"2 积分"}]}`, today, tc.checked || posts.Load() > 0)
-				case anyrouter.PrimaryPath:
+				case anyrouter.SignInPath:
 					posts.Add(1)
 					if tc.receipt == "" {
 						abortResponse(w)
@@ -251,10 +251,14 @@ func TestAnyRouterCheckedStatusReceiptAndRecovery(t *testing.T) {
 	}
 }
 
-func TestAnyRouterRestartsAfterEitherPost(t *testing.T) {
-	for _, path := range []string{anyrouter.PrimaryPath, anyrouter.FallbackPath} {
+func TestAnyRouterRestartsAfterPost(t *testing.T) {
+	for _, tc := range []struct{ name, credential, path string }{
+		{"cookie primary", "session=active", anyrouter.SignInPath},
+		{"cookie fallback", "session=active", anyrouter.CheckinPath},
+		{"bearer", "sample-access", anyrouter.CheckinPath},
+	} {
 		for _, query := range []bool{false, true} {
-			t.Run(fmt.Sprint(path, "-", query), func(t *testing.T) {
+			t.Run(fmt.Sprint(tc.name, "-", query), func(t *testing.T) {
 				var posts, gets atomic.Int32
 				cfg := &anyrouter.Config{}
 				if query {
@@ -278,7 +282,10 @@ func TestAnyRouterRestartsAfterEitherPost(t *testing.T) {
 					}
 				}, cfg)
 				ctx := t.Context()
-				a := f.cookieAccount(t, "account", "session=active")
+				a, err := f.CreateAccount(ctx, f.site.ID, "account", "", 0, "", service.AccountTokens{Token: tc.credential})
+				if err != nil {
+					t.Fatal(err)
+				}
 				items, err := f.manual(ctx, "", a.ID)
 				if err != nil {
 					t.Fatal(err)
@@ -287,11 +294,11 @@ func TestAnyRouterRestartsAfterEitherPost(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				session, failure := f.OpenCookieSession(ctx, f.site, a, outbound.Route{})
+				session, failure := f.OpenAnyRouterSession(ctx, f.site, a, outbound.Route{})
 				if failure != nil {
 					t.Fatal(failure)
 				}
-				j.cookie = session
+				j.anyRouterSession = session
 				if _, failure = session.Profile(ctx); failure != nil {
 					t.Fatal(failure)
 				}
@@ -302,11 +309,13 @@ func TestAnyRouterRestartsAfterEitherPost(t *testing.T) {
 						t.Fatal(o, e)
 					}
 				}
-				begin(anyrouter.PrimaryPath, 200)
-				if path == anyrouter.FallbackPath {
-					begin(path, 404)
+				if a.AnyRouterAuth == anyrouter.CookieAuth && tc.path == anyrouter.CheckinPath {
+					begin(anyrouter.SignInPath, 200)
+					begin(tc.path, 404)
+				} else {
+					begin(tc.path, 200)
 				}
-				if _, failure = session.Submit(ctx, path, "data.reward"); failure != nil {
+				if _, failure = session.Submit(ctx, tc.path, "data.reward"); failure != nil {
 					t.Fatal(failure)
 				}
 				// Drop both live owners with no receipt on disk, as on process loss.
@@ -355,7 +364,7 @@ func TestAnyRouterDatedRecoveryPreservesReceipt(t *testing.T) {
 				switch strings.TrimPrefix(r.URL.Path, "/prefix") {
 				case anyrouter.ProfilePath:
 					fmt.Fprint(w, `{"success":true,"data":{"id":3}}`)
-				case anyrouter.PrimaryPath:
+				case anyrouter.SignInPath:
 					posts.Add(1)
 					fmt.Fprint(w, `{"success":true,"data":{"reward":"礼券"}}`)
 				case "/daily":
@@ -418,7 +427,7 @@ func TestAnyRouterDatedRecoveryPreservesReceipt(t *testing.T) {
 }
 
 func TestAnyRouterMidnightAndPostBoundary(t *testing.T) {
-	for _, point := range []string{"before fallback", "receipt"} {
+	for _, point := range []string{"before fallback", "receipt", "challenge"} {
 		t.Run(point, func(t *testing.T) {
 			var now *atomic.Int64
 			var posts atomic.Int32
@@ -429,8 +438,12 @@ func TestAnyRouterMidnightAndPostBoundary(t *testing.T) {
 				}
 				posts.Add(1)
 				now.Add(2)
-				if point == "before fallback" {
+				switch point {
+				case "before fallback":
 					http.NotFound(w, r)
+					return
+				case "challenge":
+					w.Header().Set("Cf-Mitigated", "challenge")
 					return
 				}
 				fmt.Fprint(w, `{"success":true,"data":{"reward":100}}`)
@@ -442,6 +455,9 @@ func TestAnyRouterMidnightAndPostBoundary(t *testing.T) {
 			r := runOne(t, f.Runner, a)
 			if r.Complete() || r.RewardValue != nil || posts.Load() != 1 {
 				t.Fatal(r)
+			}
+			if point == "challenge" && (r.State != "unknown" || r.Reason != "interaction_required") {
+				t.Fatal("midnight hid the submission failure", r)
 			}
 		})
 	}
@@ -459,7 +475,7 @@ func TestAnyRouterEstimateAfterDurableResult(t *testing.T) {
 			var f *fixture
 			f = routerFixture(t, func(w http.ResponseWriter, r *http.Request) {
 				switch strings.TrimPrefix(r.URL.Path, "/prefix") {
-				case anyrouter.PrimaryPath:
+				case anyrouter.SignInPath:
 					signed.Store(true)
 					fmt.Fprint(w, `{"success":true}`)
 				case anyrouter.ProfilePath:

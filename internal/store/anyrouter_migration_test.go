@@ -63,7 +63,7 @@ func TestAnyRouterV9MigrationPreservesBothSiteTypes(t *testing.T) {
 	if kind != "sub2api" || other != "new-api" || !bytes.Equal(box, got) || due != 1234 || rules != `{"status_path":"/status"}` || cfgRev != 3 || sessionRev != 7 || reward != "0" {
 		t.Fatal("v9 records changed")
 	}
-	if err = s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 12 {
+	if err = s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 13 {
 		t.Fatal(version, err)
 	}
 	if err = s.DB.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&version); err != nil || version != 0 {

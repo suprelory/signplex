@@ -8,10 +8,10 @@ import (
 )
 
 const (
-	Kind         = "anyrouter"
-	ProfilePath  = "/api/user/self"
-	PrimaryPath  = "/api/user/sign_in"
-	FallbackPath = "/api/user/checkin"
+	Kind        = "anyrouter"
+	ProfilePath = "/api/user/self"
+	SignInPath  = "/api/user/sign_in"
+	CheckinPath = "/api/user/checkin"
 )
 
 type Config struct {

@@ -307,19 +307,29 @@ func parseRemoteUserID(raw json.RawMessage) (int64, error) {
 }
 
 type credentialsInput struct {
-	Username  *string         `json:"username"`
-	Password  *string         `json:"password"`
-	Cookie    *string         `json:"cookie"`
-	Token     *string         `json:"token"`
-	AuthToken *string         `json:"auth_token"`
-	Refresh   *string         `json:"refresh_token"`
-	Expires   json.RawMessage `json:"token_expires_at"`
+	Username    *string         `json:"username"`
+	Password    *string         `json:"password"`
+	Cookie      *string         `json:"cookie"`
+	Token       *string         `json:"token"`
+	AccessToken *string         `json:"access_token"`
+	AuthToken   *string         `json:"auth_token"`
+	Refresh     *string         `json:"refresh_token"`
+	Expires     json.RawMessage `json:"token_expires_at"`
 }
 
 func (b credentialsInput) tokens() (service.AccountTokens, error) {
 	var t service.AccountTokens
+	if b.AccessToken != nil {
+		if b.Token != nil || b.Cookie != nil {
+			return t, service.InvalidInput("Access Token 和 Cookie 请选择其中一种，并只填写一个凭据字段")
+		}
+		t.AccessToken = b.AccessToken
+	}
+	if b.Cookie != nil && b.Token != nil {
+		return t, service.InvalidInput("Access Token 和 Cookie 请选择其中一种")
+	}
 	if b.Username != nil || b.Password != nil {
-		if b.Cookie != nil || b.Token != nil || b.AuthToken != nil || b.Refresh != nil || b.Expires != nil {
+		if b.Cookie != nil || b.Token != nil || b.AccessToken != nil || b.AuthToken != nil || b.Refresh != nil || b.Expires != nil {
 			return t, service.InvalidInput("用户名和密码不能与其他类型凭据混用")
 		}
 		t.Username, t.Password = b.Username, b.Password

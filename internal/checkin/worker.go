@@ -34,19 +34,19 @@ func (c *probeCache) read(ctx context.Context, client *newapi.Client, url, route
 
 type claim struct {
 	Run
-	site          service.Site
-	account       service.Account
-	lease         string
-	attempt       int64
-	restore       string
-	verify        bool
-	started       time.Time
-	cookie        *service.CookieSession
-	agent         *service.AgentSession
-	loginSnapshot service.LoginSnapshot
-	loginStarted  int64
-	readEndpoint  string
-	readCode      string
+	site             service.Site
+	account          service.Account
+	lease            string
+	attempt          int64
+	restore          string
+	verify           bool
+	started          time.Time
+	anyRouterSession *service.AnyRouterSession
+	agent            *service.AgentSession
+	loginSnapshot    service.LoginSnapshot
+	loginStarted     int64
+	readEndpoint     string
+	readCode         string
 }
 
 func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err error) {
@@ -173,6 +173,7 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 
 type result struct {
 	day           string
+	challenge     string
 	accepted      bool
 	rewardValue   *string
 	rewardSource  string
@@ -229,7 +230,7 @@ reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>
 		if code == "" {
 			code = o.state
 		}
-		return requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=? WHERE id=? AND finished_at IS NULL", now, o.http, code, j.attempt))
+		return requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=?,challenge=NULLIF(?,'') WHERE id=? AND finished_at IS NULL", now, o.http, code, o.challenge, j.attempt))
 	})
 	if err != nil && !errors.Is(err, errLease) {
 		return Run{}, err
@@ -243,7 +244,7 @@ reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>
 }
 
 func (w Runner) readFailure(j claim, f *newapi.Failure) result {
-	o := result{state: "failed", reason: f.Code, http: f.HTTP, tries: j.retries + 1}
+	o := result{state: "failed", reason: f.Code, http: f.HTTP, challenge: f.Challenge, tries: j.retries + 1}
 	if j.verify {
 		o.state = "unknown"
 	} else if f.NeedsAction() {
@@ -325,7 +326,7 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 			var cfg any = j.site.Sub2API
 			if s.Kind == anyrouter.Kind {
 				cfg = j.site.AnyRouter
-				if err := j.cookie.Fence(ctx, tx); err != nil {
+				if err := j.anyRouterSession.Fence(ctx, tx); err != nil {
 					var failure *outbound.Failure
 					if !errors.As(err, &failure) {
 						return err
@@ -370,8 +371,8 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 		}
 		var previousVersion *int
 		var previousEndpoint *string
-		if endpoint == anyrouter.FallbackPath {
-			path := anyrouter.PrimaryPath
+		if s.Kind == anyrouter.Kind && a.AnyRouterAuth == anyrouter.CookieAuth && endpoint == anyrouter.CheckinPath {
+			path := anyrouter.SignInPath
 			previousState, code, previousVersion, previousEndpoint = "submitting", "endpoint_missing", &a.Version, &path
 		}
 		x = requireChange(tx.ExecContext(ctx, `UPDATE runs SET state='submitting',submit_version=?,verify_config=?,retry_count=0,lease_until=?,updated_at=?
@@ -516,6 +517,8 @@ func (w Runner) finishQuota(ctx context.Context, j claim, state string, httpCode
 }
 
 type AccountTest struct {
+	Endpoint       string          `json:"endpoint,omitempty"`
+	Challenge      string          `json:"challenge,omitempty"`
 	SessionValid   bool            `json:"session_valid,omitempty"`
 	VerifiedUserID int64           `json:"verified_user_id,string,omitempty"`
 	HasStatusQuery *bool           `json:"has_status_query,omitempty"`

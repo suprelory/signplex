@@ -11,7 +11,7 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react'
-import { accountPath, api, clock, eligible, label, planLabel, siteKindLabels, sitePath } from './api'
+import { accountPath, api, clock, eligible, label, planLabel, resultLabel, siteKindLabels, sitePath } from './api'
 import type { Account, AccountTest, Batch, SiteView } from './api'
 import { SiteTable } from './dashboard'
 import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag, useProxy } from './ui'
@@ -98,9 +98,9 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
           <div><dt>最近成功登录</dt><dd>{account.last_login_at ? clock(account.last_login_at, site.timezone, 'full') : '尚无记录'}</dd></div>
         </>}
         {site.kind === 'anyrouter' && <>
-          <div><dt>Cookie 状态</dt><dd>{account.needs_credentials ? '需更新 Cookie · ' : ''}{label(account.cookie_status)}</dd></div>
+          <div><dt>账号凭据</dt><dd>{account.anyrouter_auth === 'bearer' ? 'Bearer Token' : 'Cookie'} · {account.needs_credentials && '需更新凭据 · '}{label(account.cookie_status)}</dd></div>
           {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd>{account.verified_user_id}</dd></div>}
-          {account.cookie_updated_at && <div><dt>会话更新</dt><dd>{clock(account.cookie_updated_at, site.timezone, 'full')}</dd></div>}
+          {account.cookie_updated_at && <div><dt>凭据更新</dt><dd>{clock(account.cookie_updated_at, site.timezone, 'full')}</dd></div>}
         </>}
         {site.kind === 'sub2api' && <>
           <div><dt>会话续期</dt><dd>{account.needs_credentials ? '需更换凭据' : account.has_refresh_token ? '自动刷新' : '手动续期'}</dd></div>
@@ -142,10 +142,10 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
           disabled={!!ui.busy}
           onClick={() =>
             ui.act(path + '/test', async () => {
-              const { status, http_status, field, value, day, session_valid, verified_user_id, has_status_query } = await api<AccountTest>(path + '/test', 'POST')
+              const { status, http_status, endpoint, challenge, field, value, day, session_valid, verified_user_id, has_status_query } = await api<AccountTest>(path + '/test', 'POST')
               const matched = field && (value === undefined ? field : field + ' = ' + JSON.stringify(value))
               ui.notify(
-                [account.name, session_valid && status !== 'session_valid' && '会话有效', label(status), verified_user_id && 'ID ' + verified_user_id,
+                [account.name, session_valid && status !== 'session_valid' && '会话有效', resultLabel(status, challenge), endpoint && 'GET ' + endpoint, verified_user_id && 'ID ' + verified_user_id,
                   session_valid && has_status_query === false && '签到状态由提交回执确认', http_status && 'HTTP ' + http_status, matched, day].filter(Boolean).join(' · '),
                 !['ready', 'already_signed', 'session_valid'].includes(status),
               )

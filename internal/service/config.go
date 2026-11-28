@@ -37,6 +37,7 @@ type Site struct {
 	Enabled            bool              `json:"enabled"`
 }
 type Account struct {
+	AnyRouterAuth    string `json:"anyrouter_auth,omitempty"`
 	LoginResult      string `json:"last_login_result,omitempty"`
 	SessionStatus    string `json:"session_status,omitempty"`
 	LastLogin        *int64 `json:"last_login_at,omitempty"`
@@ -196,11 +197,11 @@ func Sites(ctx context.Context, q store.Queryer) ([]Site, error) {
 
 const accountSelect = `SELECT id,site_id,name,COALESCE(remote_user_id,0),COALESCE(cron_override,''),enabled,credential_version,next_scheduled_at,next_due_at,last_run_at,token_box,COALESCE(proxy_id,''),
 	s.refresh_box IS NOT NULL,s.expires_at_ms,COALESCE(s.refresh_result,''),s.last_refresh_ms,COALESCE(s.needs_credentials,k.needs_credentials,g.needs_credentials,0),
-	COALESCE(k.verified_user_id,g.verified_user_id,0),k.updated_at,COALESCE(k.reason,''),COALESCE(g.reason,''),g.last_login_at,COALESCE(g.last_login_result,'') FROM accounts LEFT JOIN sub2api_sessions s ON s.account_id=accounts.id
+	COALESCE(k.verified_user_id,g.verified_user_id,0),k.updated_at,COALESCE(k.reason,''),COALESCE(k.auth_mode,''),COALESCE(g.reason,''),g.last_login_at,COALESCE(g.last_login_result,'') FROM accounts LEFT JOIN sub2api_sessions s ON s.account_id=accounts.id
 	LEFT JOIN anyrouter_sessions k ON k.account_id=accounts.id LEFT JOIN agentrouter_sessions g ON g.account_id=accounts.id`
 
 func scanAccount(r scanner) (a Account, err error) {
-	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box, &a.ProxyID, &a.HasRefresh, &a.ExpiresAt, &a.RefreshResult, &a.LastRefresh, &a.NeedsCredentials, &a.VerifiedUserID, &a.CookieUpdated, &a.CookieStatus, &a.SessionStatus, &a.LastLogin, &a.LoginResult)
+	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box, &a.ProxyID, &a.HasRefresh, &a.ExpiresAt, &a.RefreshResult, &a.LastRefresh, &a.NeedsCredentials, &a.VerifiedUserID, &a.CookieUpdated, &a.CookieStatus, &a.AnyRouterAuth, &a.SessionStatus, &a.LastLogin, &a.LoginResult)
 	return
 }
 func AccountByID(ctx context.Context, q store.Queryer, id string) (Account, error) {
@@ -385,7 +386,7 @@ func (c Config) CreateAccount(ctx context.Context, siteID, name, override string
 		if x = a.reschedule(s, c.Now(), false); x != nil {
 			return x
 		}
-		box, fingerprint, x := c.sealCredentials(s, a, input)
+		box, fingerprint, x := c.sealCredentials(s, &a, input)
 		if x != nil {
 			return x
 		}
@@ -401,7 +402,7 @@ func (c Config) CreateAccount(ctx context.Context, siteID, name, override string
 			return resetAgentSession(ctx, tx, a.ID)
 		}
 		if x == nil && s.Kind == anyrouter.Kind {
-			return c.importCookies(ctx, tx, &a)
+			return c.importAnyRouterSession(ctx, tx, &a)
 		}
 		if x != nil || s.Kind != sub2api.Kind {
 			return x
@@ -424,7 +425,7 @@ func (c Config) SetCredentials(ctx context.Context, id string, input AccountToke
 		if err != nil {
 			return err
 		}
-		box, fingerprint, err := c.sealCredentials(s, a, input)
+		box, fingerprint, err := c.sealCredentials(s, &a, input)
 		if err != nil {
 			return err
 		}
@@ -437,7 +438,7 @@ func (c Config) SetCredentials(ctx context.Context, id string, input AccountToke
 				return err
 			}
 		} else if s.Kind == anyrouter.Kind {
-			if err = c.importCookies(ctx, tx, &a); err != nil {
+			if err = c.importAnyRouterSession(ctx, tx, &a); err != nil {
 				return err
 			}
 		}

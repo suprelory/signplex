@@ -1,13 +1,13 @@
 # SignPlex
 
-SignPlex 是自托管的 HTTP 签到面板，支持 New API、提供签到接口的 Sub2API 二开站点、使用 Cookie 的 AnyRouter 和使用账号密码的 AgentRouter 类站点。一个站点可以管理多个账号，每个账号分别保存凭据、签到计划和执行记录。关闭管理页面后，Go 服务仍会按计划运行。[New API 官方源码](https://github.com/QuantumNous/new-api) · [Sub2API 官方源码](https://github.com/Wei-Shaw/sub2api)
+SignPlex 是自托管的 HTTP 签到面板，支持 New API、提供签到接口的 Sub2API 二开站点、AnyRouter 和 AgentRouter 类站点。一个站点可以管理多个账号，每个账号分别保存凭据、签到计划和执行记录。关闭管理页面后，Go 服务仍会按计划运行。[New API 官方源码](https://github.com/QuantumNous/new-api) · [Sub2API 官方源码](https://github.com/Wei-Shaw/sub2api)
 
 ## 开始使用
 
 解压对应平台的发布包，运行 `signplex`（Windows 为 `signplex.exe`），在浏览器打开 http://127.0.0.1:8080。首次启动会创建数据库和主密钥。[下载发行包](https://github.com/suprelory/SignPlex/releases)
 
 1. 在「签到总览」选择「添加站点」，选择类型并填写地址、站点时区和默认签到时间。日常计划可以直接选择时间，也可以填写五字段 Cron。「随机延迟窗口（分钟）」默认为 0。
-2. 进入站点详情，选择「添加账号」，填写名称和账号凭据。New API 使用控制台访问令牌，新版 PAT 需要 `wallet:read` 和 `wallet:write`，查看余额另需 `profile:read`。使用旧版 `access_token` 的站点如要求 `New-Api-User`，请同时填写「站点用户 ID」。Sub2API 填写 `auth_token`，AnyRouter 填写本人账号的 Cookie，AgentRouter 填写用户名或邮箱及密码。
+2. 进入站点详情，选择「添加账号」，填写名称和账号凭据。New API 使用控制台访问令牌，新版 PAT 需要 `wallet:read` 和 `wallet:write`，查看余额另需 `profile:read`。使用旧版 `access_token` 的站点如要求 `New-Api-User`，请同时填写「站点用户 ID」。Sub2API 填写 `auth_token`，AnyRouter 填写本人账号的访问令牌或登录 Cookie，AgentRouter 填写用户名或邮箱及密码。
 3. 使用「测试连接」检查账号，或选择「立即签到」。站点级「站点签到」会运行该站点的全部启用账号，并列出逐账号结果。
 4. 在「账号总览」点击「下次运行时间」下方的计划，可切换为继承站点、每天定时或自定义 Cron。要调整站点默认计划，点击站点名称进入详情，选择「编辑站点」。
 5. 在「执行记录」按站点、账号、业务日期筛选。展开任务可以查看请求尝试、奖励以及异常原因，对未确认的结果进行只读核对。
@@ -24,7 +24,7 @@ New API 的签到奖励也按这个比例显示为 USD。执行记录和任务�
 
 在「全局设置」中可以修改发送给目标站点的 `User-Agent`。新安装和从 v0.0.1 升级的实例默认使用 Windows 桌面版 Chrome 的 UA。保存后，所有站点和账号的下一次请求都会使用新值。清空后保存可恢复默认值。
 
-面板首次显示站点时会自动获取图标，已有站点同样适用。SignPlex 优先使用站点接口公布的 Logo，其次查找首页声明的图标和常用 favicon 路径。图标在本地 SQLite 中缓存 24 小时。获取失败后，面板显示上一次的图标或站点名称首字，15 分钟后再次访问会重试。
+面板首次显示站点时会自动获取图标。AnyRouter 和 AgentRouter 优先读取网站根目录的 `/logo.png`。例如，站点地址为 `https://router.example/panel` 时，先请求 `https://router.example/logo.png`。文件缺失或无效时，再依次查找站点接口公布的 Logo、首页声明的图标和常用图标路径。New API 和 Sub2API 从各自的公开接口开始查找。成功获取的图标在本地 SQLite 中缓存 24 小时。获取失败时，面板显示上一次的图标或站点名称首字，15 分钟后再次访问会重试。
 
 服务启动时及运行期间每分钟扫描到期任务。任务按站点当地日期和账号去重。账号可以暂停或更换凭据，站点也可以整体暂停。目标站点要求浏览器登录或交互验证时，面板会记录原因。
 
@@ -46,9 +46,14 @@ New API 的签到奖励也按这个比例显示为 USD。执行记录和任务�
 
 ### AnyRouter 类站点
 
-添加站点时选择「AnyRouter」。在「添加账号」中粘贴该账号的单行 Cookie，例如 `session=…; preference=…`。选择「测试连接」后，面板会读取账号资料，显示已核实的用户 ID。站点要求提供本人 ID 时，可在账号设置中补填。站点签发的新 Cookie 会按账号加密保存。看到「需更新 Cookie」时，通过「更换凭据」录入同一账号的新会话。
+在「添加账号」或「更换凭据」的「Access Token 或 Cookie」中粘贴本人账号的一种凭据。站点详情会显示识别出的类型。升级后，原有 Cookie 账号可以直接使用。
 
-默认通过 `POST /api/user/sign_in` 签到。只有主接口明确缺失或明确拒绝 POST，服务才会尝试 `/api/user/checkin`。回执无法确认时，任务显示「待确认」，再次点击签到或重启服务都不会重复提交。
+| 凭据 | 填写方式 | 签到请求 |
+| --- | --- | --- |
+| 访问令牌 | 粘贴令牌原文或 `Bearer <令牌>` | 使用 `Authorization: Bearer …`，向 `/api/user/checkin` 提交一次空体 POST |
+| 登录 Cookie | 粘贴 `session=…` 或 `Cookie: session=…; preference=…` | 使用 Cookie，向 `/api/user/sign_in` 提交 `{}`。仅当路由明确缺失或明确不接受 POST 时，才向 `/api/user/checkin` 提交一次空体 POST。站点轮换的 Cookie 会按账号加密保存 |
+
+点「测试连接」可通过 `GET /api/user/self` 核实用户 ID，站点明确要求 ID 时可在账号设置中补填。遇到交互验证，测试提示和执行记录详情会显示请求路径、HTTP 状态及识别到的验证特征，即使站点返回 HTTP 200 也能定位。资料或状态查询遇到验证时，本轮签到在提交前结束。签到已提交但回执不明时，任务显示「待确认」，后续只读核对。
 
 如果站点提供每日状态 GET，在「编辑站点」开启「启用签到状态查询」，填写路径和点分状态字段，例如 `data.checked`。服务会在提交前查询、提交后核对。查询参数支持 `{date}`，跨日核对可填写返回业务日期的字段。默认从提交回执的 `data.reward` 读取奖励，也可改用站点自己的数字或文本字段。
 

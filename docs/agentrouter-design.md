@@ -11,7 +11,7 @@
 | 登录并触发签到 | `POST /api/user/login`，JSON 包含 `username`、`password`，邮箱也放在 `username` | HTTP 2xx、合法 JSON、布尔 `success: true` 和对象 `data` 表示登录成功。`data.checked_in` 为布尔 `true` 才是当日签到回执 |
 | 查询本人签到日志 | `GET /api/log/self/`，保留尾部斜杠，传 `p`、`page_size`、`type=4`、`start_timestamp` 和 `end_timestamp` | 成功响应中符合类型、内容和业务日期的日志，可独立证明目标日已签 |
 | 校验会话、查询余额 | `GET /api/user/self` | 成功响应中的 `data.id` 用于识别本人，`data.quota` 为剩余额度 |
-| 获取公开换算比例或图标 | `GET /api/status` | 有效的正数 `data.quota_per_unit` 和公开 Logo。SignPlex 通过匿名客户端读取 |
+| 获取公开换算比例或备用图标 | `GET /api/status` | 正数 `data.quota_per_unit` 用于换算额度。图标优先匿名读取网站根目录的 `/logo.png`，文件缺失或无效时再尝试此接口的 `data.logo` |
 
 参考测试专门覆盖了 `success:true` 但缺少 `checked_in`、返回 HTML、429、503，以及 `checked_in:true` 但没有 Cookie 或用户 ID 的情形。后者仍可确认当日签到。参考实现也指出，`checked_in:true` 可能来自今天较早的一次登录，单凭这个字段无法计算本次新增额度。[登录实现](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/internal/sitesync/agentrouter.go#L13-L40) · [签到判定](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/internal/sitesync/agentrouter.go#L54-L91) · [协议用例](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/internal/sitesync/agentrouter_test.go#L114-L175)
 

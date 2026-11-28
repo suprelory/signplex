@@ -17,7 +17,7 @@ import (
 func (w Runner) testAnyRouter(ctx context.Context, site service.Site, a service.Account, route outbound.Route) (AccountTest, error) {
 	query := site.AnyRouter.StatusPath != ""
 	r := AccountTest{AccountID: a.ID, HasStatusQuery: &query}
-	session, f := w.OpenCookieSession(ctx, site, a, route)
+	session, f := w.OpenAnyRouterSession(ctx, site, a, route)
 	if f != nil {
 		r.Status = f.Code
 		return r, nil
@@ -26,7 +26,7 @@ func (w Runner) testAnyRouter(ctx context.Context, site service.Site, a service.
 	profile, f := session.Profile(ctx)
 	r.HTTP = profile.HTTP
 	if f != nil {
-		r.Status = f.Code
+		r.Status, r.Challenge, r.Endpoint = f.Code, f.Challenge, anyrouter.ProfilePath
 		return r, nil
 	}
 	r.Status, r.SessionValid, r.VerifiedUserID = "session_valid", true, profile.ID
@@ -40,7 +40,8 @@ func (w Runner) testAnyRouter(ctx context.Context, site service.Site, a service.
 		r.HTTP, r.Field, r.Value = s.HTTP, s.Field, s.Value
 		switch {
 		case f != nil:
-			r.Status = f.Code
+			r.Status, r.Challenge = f.Code, f.Challenge
+			r.Endpoint, _, _ = strings.Cut(site.AnyRouter.StatusPath, "?")
 		case s.Signed:
 			r.Status = "already_signed"
 		default:
@@ -62,7 +63,7 @@ func (w Runner) routerUSD(ctx context.Context, base string, route outbound.Route
 }
 
 func (w Runner) AnyRouterBalance(ctx context.Context, s service.Site, a service.Account, route outbound.Route) (*int64, string, string, *outbound.Failure) {
-	session, f := w.OpenCookieSession(ctx, s, a, route)
+	session, f := w.OpenAnyRouterSession(ctx, s, a, route)
 	if f != nil {
 		return nil, "", "", f
 	}
@@ -80,7 +81,7 @@ func (w Runner) AnyRouterBalance(ctx context.Context, s service.Site, a service.
 
 // Record the preceding read or submission and open the next status attempt in one
 // transaction. An interrupted submit can then only be followed by a read from the snapshot.
-func (w Runner) beginCookieStatus(ctx context.Context, j *claim, previous result) error {
+func (w Runner) beginAnyRouterStatus(ctx context.Context, j *claim, previous result) error {
 	now := w.Now()
 	endpoint, _, _ := strings.Cut(j.site.AnyRouter.StatusPath, "?")
 	step, state := "status", "checking"
@@ -112,11 +113,11 @@ func (w Runner) beginCookieStatus(ctx context.Context, j *claim, previous result
 	return err
 }
 
-func (w Runner) cookieStatus(ctx context.Context, j *claim, previous result, loc *time.Location) (result, int, error) {
-	if err := w.beginCookieStatus(context.WithoutCancel(ctx), j, previous); err != nil {
+func (w Runner) anyRouterStatus(ctx context.Context, j *claim, previous result, loc *time.Location) (result, int, error) {
+	if err := w.beginAnyRouterStatus(context.WithoutCancel(ctx), j, previous); err != nil {
 		return result{}, 0, err
 	}
-	s, f := j.cookie.Status(ctx, *j.site.AnyRouter, j.Day, loc)
+	s, f := j.anyRouterSession.Status(ctx, *j.site.AnyRouter, j.Day, loc)
 	if f != nil {
 		return w.readFailure(*j, f), s.HTTP, nil
 	}
@@ -142,12 +143,12 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 	if err != nil {
 		return Run{}, err
 	}
-	session, f := w.OpenCookieSession(ctx, j.site, j.account, route)
+	session, f := w.OpenAnyRouterSession(ctx, j.site, j.account, route)
 	if f != nil {
 		return w.finish(ctx, j, w.readFailure(j, f))
 	}
 	defer session.Close(ctx)
-	j.cookie = session
+	j.anyRouterSession = session
 	before, f := session.Profile(ctx)
 	if f != nil {
 		return w.finish(ctx, j, w.readFailure(j, f))
@@ -155,7 +156,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 	httpCode := before.HTTP
 	if cfg.StatusPath != "" {
 		var done result
-		done, httpCode, err = w.cookieStatus(ctx, &j, result{http: httpCode, reason: "session_valid"}, loc)
+		done, httpCode, err = w.anyRouterStatus(ctx, &j, result{http: httpCode, reason: "session_valid"}, loc)
 		if errors.Is(err, errLease) {
 			return get(ctx, w.DB, j.ID)
 		}
@@ -168,7 +169,11 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 	}
 
 	var receipt anyrouter.Receipt
-	for _, path := range []string{anyrouter.PrimaryPath, anyrouter.FallbackPath} {
+	paths := []string{anyrouter.CheckinPath}
+	if j.account.AnyRouterAuth == anyrouter.CookieAuth {
+		paths = []string{anyrouter.SignInPath, anyrouter.CheckinPath}
+	}
+	for i, path := range paths {
 		blocked, err := w.beginSubmitAt(ctx, &j, httpCode, path)
 		if errors.Is(err, errLease) {
 			return get(ctx, w.DB, j.ID)
@@ -177,7 +182,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 			return Run{}, err
 		}
 		if blocked.state != "" {
-			if path == anyrouter.FallbackPath {
+			if i > 0 {
 				blocked.http = httpCode
 			}
 			return w.finish(ctx, j, blocked)
@@ -185,7 +190,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 		receipt, f = session.Submit(ctx, path, cfg.RewardField)
 		httpCode = receipt.HTTP
 		// These two failures occur locally, before the primary request can reach the transport.
-		if path == anyrouter.PrimaryPath && f != nil && httpCode == 0 && (f.Code == "cookie_missing" || f.Code == "settings_unavailable") {
+		if i == 0 && f != nil && httpCode == 0 && (f.Code == "cookie_missing" || f.Code == "settings_unavailable") {
 			o := w.readFailure(j, f)
 			o.clearSubmit = true
 			return w.finish(context.WithoutCancel(ctx), j, o)
@@ -193,12 +198,12 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 		if f == nil || f.Code != "endpoint_missing" {
 			break
 		}
-		if path == anyrouter.FallbackPath {
+		if i == len(paths)-1 {
 			return w.finish(ctx, j, result{state: "needs_action", reason: "checkin_unavailable", http: httpCode})
 		}
 	}
-	// An undated receipt observed across midnight cannot establish the target day.
-	if w.Now().In(loc).Format(time.DateOnly) != j.Day {
+	// An undated success or duplicate receipt received across midnight cannot establish the target day.
+	if f == nil && w.Now().In(loc).Format(time.DateOnly) != j.Day {
 		receipt = anyrouter.Receipt{HTTP: httpCode}
 		f = &outbound.Failure{Code: "date_mismatch", HTTP: httpCode}
 	}
@@ -207,7 +212,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 	case receipt.Duplicate:
 		o.reason = "duplicate"
 	case f != nil:
-		o.reason = f.Code
+		o.reason, o.challenge = f.Code, f.Challenge
 		if f.RetryAfter > 0 {
 			at := w.Now().Add(f.RetryAfter).Unix()
 			o.next = &at
@@ -228,7 +233,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 		o.state, o.next = "unknown", nil
 	} else if o.next == nil {
 		j.verify, j.version, j.accepted, j.duplicate, j.retries = true, &j.account.Version, receipt.Accepted, receipt.Duplicate, 0
-		o, _, err = w.cookieStatus(ctx, &j, o, loc)
+		o, _, err = w.anyRouterStatus(ctx, &j, o, loc)
 		if errors.Is(err, errLease) {
 			return get(ctx, w.DB, j.ID)
 		}
@@ -244,7 +249,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim, route outbound.Ro
 }
 
 func (w Runner) estimateReward(ctx context.Context, run *Run, j claim, route outbound.Route, before anyrouter.Profile, loc *time.Location) {
-	after, f := j.cookie.Profile(ctx)
+	after, f := j.anyRouterSession.Profile(ctx)
 	if f != nil || after.ID != before.ID || after.Quota == nil || after.Used == nil || *after.Used < *before.Used || w.Now().In(loc).Format(time.DateOnly) != j.Day {
 		return
 	}
@@ -256,7 +261,7 @@ func (w Runner) estimateReward(ctx context.Context, run *Run, j claim, route out
 	}
 	usd, _ := w.routerUSD(ctx, j.site.BaseURL, route, delta, "anyrouter_default")
 	err := w.Write(ctx, func(tx *sql.Tx) error {
-		if err := j.cookie.Fence(ctx, tx); err != nil {
+		if err := j.anyRouterSession.Fence(ctx, tx); err != nil {
 			return err
 		}
 		return requireChange(tx.ExecContext(ctx, `UPDATE runs SET reward_value=?,reward_source='balance_estimate_usd' WHERE id=? AND state='signed' AND submit_version=? AND reward_value IS NULL`, usd, run.ID, j.account.Version))

@@ -316,7 +316,7 @@ export function AccountEditor({
   const form = useSave(close)
   const [cron, setCron] = useState(account?.cron_override ?? '')
   const panel = site.kind === 'sub2api'
-  const cookie = site.kind === 'anyrouter'
+  const anyRouter = site.kind === 'anyrouter'
   const agent = site.kind === 'agentrouter'
   function submit(e: FormEvent<HTMLFormElement>) {
     const fields = new FormData(e.currentTarget)
@@ -328,7 +328,7 @@ export function AccountEditor({
         auth_token: fields.get('auth_token'),
         refresh_token: fields.get('refresh_token') || undefined,
         token_expires_at: fields.get('token_expires_at') || undefined,
-      } : cookie ? { cookie: fields.get('cookie') } : { token: fields.get('token') }
+      } : anyRouter ? { access_token: fields.get('access_token') } : { token: fields.get('token') }
       if (rotate && account) {
         await api(accountPath(site, account) + '/credential', 'PUT', credentials)
         saved('账号凭据已更新')
@@ -378,10 +378,10 @@ export function AccountEditor({
                 <small>签到任务使用此密码登录站点。保存后可手动运行首次签到。</small>
               </label>
             </>
-          ) : cookie ? (
-            <label className="field">账号 Cookie
-              <input name="cookie" type="password" required maxLength={16384} autoComplete="new-password" spellCheck={false} placeholder="session=…" />
-              <small>粘贴本人账号的 Cookie 请求头值。多项之间用分号分隔。</small>
+          ) : anyRouter ? (
+            <label className="field">Access Token 或 Cookie
+              <input name="access_token" type="password" required maxLength={16384} autoComplete="new-password" spellCheck={false} placeholder="Bearer … 或 session=…" />
+              <small>访问令牌可直接粘贴。使用登录 Cookie 时请保留名称，例如 session=…。</small>
             </label>
           ) : panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
           {!rotate && <ProxySelect value={account?.proxy_id} site={site} />}
@@ -396,12 +396,12 @@ export function AccountEditor({
                 defaultValue={account?.remote_user_id}
                 title="请输入正整数"
               />
-              <small>{cookie ? '首次连接会自动核实。站点要求用户 ID 时，填写本人账号的数字 ID。' : '旧版站点提示缺少 New-Api-User 时，填写此账号在该站点的数字用户 ID。'}</small>
+              <small>{anyRouter ? '首次连接会自动核实。站点要求用户 ID 时，填写本人账号的数字 ID。' : '旧版站点提示缺少 New-Api-User 时，填写此账号在该站点的数字用户 ID。'}</small>
             </label>
           )}
           {rotate ? (
             <p className="hint">
-              请使用同一远端账号的{agent ? '登录凭据' : cookie ? ' Cookie' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
+              请使用同一远端账号的{agent ? '登录凭据' : anyRouter ? '访问令牌或 Cookie' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
               {(account?.credential_version ?? 0) + 1}。
             </p>
           ) : (

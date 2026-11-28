@@ -22,6 +22,7 @@ type Client struct {
 	http    *http.Client
 	ua      func(context.Context) (string, error)
 	proxied bool
+	bearer  string
 	state   routersession.State
 	now     func() time.Time
 	// Renew the operation lease before each request. Save any rotation on receipt of
@@ -31,14 +32,17 @@ type Client struct {
 	secrets map[string]bool
 }
 
-func New(base string, route outbound.Route, state routersession.State, ua func(context.Context) (string, error), now func() time.Time, renew func(context.Context) *outbound.Failure, save func(context.Context, routersession.State) *outbound.Failure) *Client {
+func New(base string, route outbound.Route, credential Credential, ua func(context.Context) (string, error), now func() time.Time, renew func(context.Context) *outbound.Failure, save func(context.Context, routersession.State) *outbound.Failure) *Client {
 	u, _ := url.Parse(base) // normalized by the site service
 	var rt http.RoundTripper
 	if route.Transport != nil {
 		rt = route.Transport
 	}
-	c := &Client{base: u, http: outbound.NewHTTPClient(rt), proxied: route.Key != "", state: state, ua: ua, now: now, renew: renew, save: save, secrets: map[string]bool{}}
-	for _, e := range state {
+	c := &Client{base: u, http: outbound.NewHTTPClient(rt), proxied: route.Key != "", bearer: credential.Bearer, state: credential.Cookies, ua: ua, now: now, renew: renew, save: save, secrets: map[string]bool{}}
+	if c.bearer != "" {
+		c.secrets[c.bearer] = true
+	}
+	for _, e := range c.state {
 		c.secrets[e.Value] = true
 	}
 	return c
@@ -49,7 +53,7 @@ func (c *Client) safeReward(data any, path string, value *string) *string {
 		return nil
 	}
 	if v, _ := checkinrule.Field(data, path); v != nil {
-		if _, number := v.(json.Number); number {
+		if _, number := v.(json.Number); number && c.bearer == "" {
 			return value
 		}
 	}
@@ -70,12 +74,16 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 	if f := c.renew(ctx); f != nil {
 		return r, f
 	}
-	cookies := c.state.Cookies(c.base, req.URL, c.now())
-	if len(cookies) == 0 {
-		return r, &outbound.Failure{Code: "cookie_missing"}
-	}
-	for _, cookie := range cookies {
-		req.AddCookie(cookie)
+	if c.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearer)
+	} else {
+		cookies := c.state.Cookies(c.base, req.URL, c.now())
+		if len(cookies) == 0 {
+			return r, &outbound.Failure{Code: "cookie_missing"}
+		}
+		for _, cookie := range cookies {
+			req.AddCookie(cookie)
+		}
 	}
 	req.Header.Set("Origin", c.base.Scheme+"://"+c.base.Host)
 	req.Header.Set("Referer", c.base.String()+"/console")
@@ -100,14 +108,24 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 	for _, e := range updates {
 		c.secrets[e.Value] = true
 	}
-	changed, err := c.state.Merge(c.base, req.URL, updates, c.now())
-	if err != nil {
-		return fail("session_invalid")
-	}
-	if changed {
-		if f = c.save(context.WithoutCancel(ctx), c.state); f != nil {
-			return fail(f.Code)
+	if c.bearer == "" {
+		changed, err := c.state.Merge(c.base, req.URL, updates, c.now())
+		if err != nil {
+			return fail("session_invalid")
 		}
+		if changed {
+			if f = c.save(context.WithoutCancel(ctx), c.state); f != nil {
+				return fail(f.Code)
+			}
+		}
+	}
+	challenge := func(kind string) (checkinrule.Response, *outbound.Failure) {
+		r, f := fail("interaction_required")
+		f.Challenge = kind
+		return r, f
+	}
+	if strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge") {
+		return challenge("cloudflare")
 	}
 	const limit = 2 << 20
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -118,8 +136,10 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 		return fail("response_too_large")
 	}
 	r.Data, err = checkinrule.Decode(raw)
-	if strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge") || err != nil && challengePage(raw) {
-		return fail("interaction_required")
+	if err != nil {
+		if kind := challengePage(raw); kind != "" {
+			return challenge(kind)
+		}
 	}
 	switch {
 	case r.HTTP == 429:
@@ -157,13 +177,28 @@ func textAt(data any, path string) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
-func challengePage(raw []byte) bool {
+func challengePage(raw []byte) string {
 	s := strings.ToLower(strings.TrimSpace(string(raw)))
-	return strings.HasPrefix(s, "<") && (strings.Contains(s, "/cdn-cgi/challenge-platform") || strings.Contains(s, "cf-chl-") || strings.Contains(s, "turnstile") || strings.Contains(s, "captcha") || strings.Contains(s, "acw_sc__v2"))
+	if strings.HasPrefix(s, "<") {
+		switch {
+		case strings.Contains(s, "acw_sc__v2"):
+			return "acw_sc__v2"
+		case strings.Contains(s, "/cdn-cgi/challenge-platform"), strings.Contains(s, "cf-chl-"):
+			return "cloudflare"
+		case strings.Contains(s, "turnstile"):
+			return "turnstile"
+		case strings.Contains(s, "captcha"):
+			return "captcha"
+		}
+	}
+	return ""
 }
 
 func authFailure(s string) string {
 	switch {
+	case s == "auth.access_token_invalid", s == "invalid access token", s == "unauthorized, invalid access token",
+		s == "无权进行此操作，access token 无效", s == "無權進行此操作，access token 無效":
+		return "auth_invalid"
 	case s == "auth.user_id_not_provided", strings.Contains(s, "new-api-user") && (strings.Contains(s, "未提供") || strings.Contains(s, "not provided") || strings.Contains(s, "required") || strings.Contains(s, "missing")):
 		return "remote_user_id_required"
 	case strings.HasPrefix(s, "auth.user_id_"), strings.Contains(s, "new-api-user") && (strings.Contains(s, "不匹配") || strings.Contains(s, "does not match") || strings.Contains(s, "格式")):
@@ -327,9 +362,9 @@ func (c *Client) Submit(ctx context.Context, id int64, path, rewardField string)
 	}
 	var body []byte
 	switch path {
-	case PrimaryPath:
+	case SignInPath:
 		body = []byte("{}")
-	case FallbackPath:
+	case CheckinPath:
 	default:
 		return Receipt{}, &outbound.Failure{Code: "invalid_url"}
 	}

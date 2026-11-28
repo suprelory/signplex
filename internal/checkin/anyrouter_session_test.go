@@ -1,6 +1,7 @@
 package checkin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"signplex/internal/checkinrule"
 	"signplex/internal/outbound"
 	"signplex/internal/service"
+	"signplex/internal/store"
 )
 
 func TestAnyRouterCredentialReplacementFencesInFlightRotation(t *testing.T) {
@@ -57,7 +59,7 @@ func TestAnyRouterCredentialReplacementFencesInFlightRotation(t *testing.T) {
 		t.Fatal("test never acquired session")
 	}
 	wait, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	s, failure := f.OpenCookieSession(wait, f.site, a, outbound.Route{})
+	s, failure := f.OpenAnyRouterSession(wait, f.site, a, outbound.Route{})
 	cancel()
 	if failure == nil || s != nil || failure.Code != "session_busy" {
 		t.Fatal("concurrent operation entered active lease", failure)
@@ -175,7 +177,7 @@ func TestAnyRouterStatusGateAndRetryAfter(t *testing.T) {
 				return
 			}
 			fmt.Fprintf(w, `{"success":true,"checked":%t}`, posts.Load() > 0)
-		case anyrouter.PrimaryPath:
+		case anyrouter.SignInPath:
 			posts.Add(1)
 			w.Header().Set("Retry-After", "123")
 			w.WriteHeader(429)
@@ -223,5 +225,149 @@ func TestAnyRouterFallbackRechecksConfig(t *testing.T) {
 	}
 	if r := runOne(t, f.Runner, a); r.State != "unknown" || posts.Load() != 1 {
 		t.Fatal(r)
+	}
+}
+
+func TestAnyRouterChallengeDiagnostics(t *testing.T) {
+	const statePath = "/daily"
+	for _, tc := range []struct {
+		name, credential, endpoint, step, kind, body string
+		httpStatus                                   int
+	}{
+		{"profile header", "session=sample", anyrouter.ProfilePath, "status", "cloudflare", "", 200},
+		{"profile HTML", "sample-token", anyrouter.ProfilePath, "status", "acw_sc__v2", "<html>acw_sc__v2</html>", 200},
+		{"status HTML", "sample-token", statePath, "status", "turnstile", "<html>Turnstile</html>", 403},
+		{"submission HTML", "sample-token", anyrouter.CheckinPath, "submit", "captcha", "<html>CAPTCHA</html>", 200},
+		{"verification HTML", "sample-token", statePath, "verify", "cloudflare", "<html>cf-chl-test</html>", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts atomic.Int32
+			f := routerFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				path := strings.TrimPrefix(r.URL.Path, "/prefix")
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+				}
+				if path == tc.endpoint && (tc.step != "verify" || posts.Load() > 0) {
+					if tc.body == "" {
+						w.Header().Set("Cf-Mitigated", "challenge")
+					}
+					w.WriteHeader(tc.httpStatus)
+					fmt.Fprint(w, tc.body)
+					return
+				}
+				switch path {
+				case anyrouter.ProfilePath:
+					fmt.Fprint(w, `{"success":true,"data":{"id":31}}`)
+				case statePath:
+					fmt.Fprint(w, `{"success":true,"checked":false}`)
+				case anyrouter.CheckinPath:
+					fmt.Fprint(w, `{"success":true}`)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, path)
+				}
+			}, &anyrouter.Config{StatusPath: statePath + "?day={date}", StatusRule: &checkinrule.StatusRule{Field: "checked"}})
+			ctx := t.Context()
+			a, err := f.CreateAccount(ctx, f.site.ID, "account", "", 0, "", service.AccountTokens{Token: tc.credential})
+			if err != nil {
+				t.Fatal(err)
+			}
+			preview, err := f.TestAccount(ctx, a.ID)
+			if err != nil || posts.Load() != 0 {
+				t.Fatal(preview, err)
+			}
+			expectedState := "needs_action"
+			var wantPosts int32
+			if tc.step == "status" {
+				if preview.Status != "interaction_required" || preview.Endpoint != tc.endpoint || preview.Challenge != tc.kind || preview.HTTP != tc.httpStatus {
+					t.Fatal(preview)
+				}
+			} else {
+				expectedState, wantPosts = "unknown", 1
+				if preview.Status != "ready" || preview.Challenge != "" {
+					t.Fatal(preview)
+				}
+			}
+			run := runOne(t, f.Runner, a)
+			if run.State != expectedState || run.Reason != "interaction_required" || posts.Load() != wantPosts {
+				t.Fatal(run, posts.Load())
+			}
+			history, err := f.History(ctx, "", "", "", run.ID)
+			if err != nil || len(history) != 1 || len(history[0].Attempts) == 0 {
+				t.Fatal(history, err)
+			}
+			attempts := history[0].Attempts
+			last := attempts[len(attempts)-1]
+			if last.Step != tc.step || last.Endpoint != tc.endpoint || last.Code != "interaction_required" || last.Challenge != tc.kind || last.HTTP == nil || *last.HTTP != tc.httpStatus {
+				t.Fatal(last)
+			}
+			runOne(t, f.Runner, a)
+			if posts.Load() != wantPosts {
+				t.Fatal("a challenge triggered another submission")
+			}
+		})
+	}
+}
+
+func TestAnyRouterV12CookieStillWorksAfterMigration(t *testing.T) {
+	var posts atomic.Int32
+	f := routerFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "session=original" || r.Header.Get("Authorization") != "" {
+			t.Error("stored credential was not sent as its original Cookie")
+		}
+		switch strings.TrimPrefix(r.URL.Path, "/prefix") {
+		case anyrouter.ProfilePath:
+			fmt.Fprint(w, `{"success":true,"data":{"id":27}}`)
+		case anyrouter.SignInPath:
+			posts.Add(1)
+			fmt.Fprint(w, `{"success":true}`)
+		default:
+			t.Errorf("unexpected request path %s", r.URL.Path)
+		}
+	}, nil)
+	ctx := t.Context()
+	a := f.cookieAccount(t, "original account", "session=original")
+	run := runOne(t, f.Runner, a)
+	stored, err := service.AccountByID(ctx, f.DB, a.ID)
+	if err != nil || run.State != "signed" || stored.VerifiedUserID != 27 {
+		t.Fatal(run, err)
+	}
+	// Recreate the v12 schema with a real encrypted account and finished attempts.
+	if _, err = f.DB.ExecContext(ctx, `ALTER TABLE anyrouter_sessions DROP COLUMN auth_mode;
+ALTER TABLE attempts DROP COLUMN challenge;
+PRAGMA user_version=12;`); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, f.dir, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.DB.Close()
+	db.Now = f.Now
+	w := Runner{Config: service.Config{Store: db}}
+	upgraded, err := service.AccountByID(ctx, w.DB, a.ID)
+	if err != nil || upgraded.AnyRouterAuth != anyrouter.CookieAuth || upgraded.VerifiedUserID != stored.VerifiedUserID || upgraded.Version != stored.Version || !bytes.Equal(upgraded.Box, stored.Box) {
+		t.Fatal("migration changed the credential or its identity", err)
+	}
+	history, err := w.History(ctx, f.site.ID, a.ID, run.Day, run.ID)
+	if err != nil || len(history) != 1 || history[0].State != "signed" || len(history[0].Attempts) != 2 {
+		t.Fatal(history, err)
+	}
+	for _, attempt := range history[0].Attempts {
+		if attempt.Challenge != "" {
+			t.Fatal("a pre-upgrade attempt gained a challenge")
+		}
+	}
+	if checked, err := w.TestAccount(ctx, a.ID); err != nil || !checked.SessionValid || checked.VerifiedUserID != 27 {
+		t.Fatal(checked, err)
+	}
+	if r := runOne(t, w, upgraded); r.ID != run.ID || posts.Load() != 1 {
+		t.Fatal("replayed the pre-upgrade task", r)
+	}
+	f.clock.Add(86400)
+	if r := runOne(t, w, upgraded); r.State != "signed" || posts.Load() != 2 {
+		t.Fatal("could not sign in the next day", r)
 	}
 }

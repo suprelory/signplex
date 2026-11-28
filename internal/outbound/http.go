@@ -14,6 +14,7 @@ type Failure struct {
 	Code       string
 	HTTP       int
 	RetryAfter time.Duration
+	Challenge  string // Recognized verification-page signature, never upstream text.
 }
 
 func (f *Failure) Error() string { return f.Code }

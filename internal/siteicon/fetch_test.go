@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +16,64 @@ import (
 )
 
 const sampleSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle r="8" cx="16" cy="16"/></svg>`
+
+func TestLogoDiscoveryOrderBySiteKind(t *testing.T) {
+	const root, status, settings, brand = "/logo.png", "/app/api/status", "/app/api/v1/settings/public", "/app/brand.svg"
+	for _, tc := range []struct {
+		kind, rootResponse string
+		wantPaths          []string
+	}{
+		{"anyrouter", "png", []string{root}},
+		{"agentrouter", "png", []string{root}},
+		{"anyrouter", "missing", []string{root, status, brand}},
+		{"agentrouter", "html", []string{root, status, "/app/", brand}},
+		{"new-api", "png", []string{status, brand}},
+		{"sub2api", "png", []string{settings, brand}},
+	} {
+		t.Run(tc.kind+"/"+tc.rootResponse, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				i := int(calls.Add(1)) - 1
+				if i >= len(tc.wantPaths) || r.URL.Path != tc.wantPaths[i] {
+					t.Errorf("request %d was %s, want sequence %v", i+1, r.URL.Path, tc.wantPaths)
+					http.NotFound(w, r)
+					return
+				}
+				switch r.URL.Path {
+				case root:
+					switch tc.rootResponse {
+					case "png":
+						if err := png.Encode(w, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+							t.Error(err)
+						}
+					case "missing":
+						http.NotFound(w, r)
+					case "html":
+						_, _ = w.Write([]byte("<html>Home</html>"))
+					}
+				case status:
+					if tc.rootResponse == "html" {
+						// A previously rejected image advertised again should be skipped.
+						_, _ = w.Write([]byte(`{"success":true,"data":{"logo":"/logo.png"}}`))
+					} else {
+						_, _ = w.Write([]byte(`{"success":true,"data":{"logo":"brand.svg"}}`))
+					}
+				case settings:
+					_, _ = w.Write([]byte(`{"code":0,"data":{"site_logo":"brand.svg"}}`))
+				case "/app/":
+					_, _ = w.Write([]byte(`<head><link rel="icon" href="brand.svg"></head>`))
+				case brand:
+					_, _ = w.Write([]byte(sampleSVG))
+				}
+			}))
+			defer srv.Close()
+			img := Fetch(t.Context(), tc.kind, srv.URL+"/app", func(context.Context) (string, error) { return "Test-UA", nil }, outbound.Route{})
+			if len(img.Data) == 0 || int(calls.Load()) != len(tc.wantPaths) {
+				t.Fatalf("got %d image bytes after %d requests, want %v", len(img.Data), calls.Load(), tc.wantPaths)
+			}
+		})
+	}
+}
 
 func TestDiscoverPageIconsRelativeToFinalDocument(t *testing.T) {
 	var external atomic.Int32
