@@ -14,13 +14,14 @@ interface AccountRow {
 }
 
 function BalanceValue({ row, reading }: { row: AccountRow; reading?: AccountBalance }) {
+  if (row.site.kind === 'custom-http' && !row.site.custom_http?.balance) return <span className="muted">未配置余额查询</span>
   if (!reading) return <span className="muted">待签到成功后更新</span>
   const { balance_usd, reason, rate_source: source } = reading
   const error = row.site.kind === 'new-api' && reason === 'scope_denied' ? '缺少 profile:read 权限' : label(reason)
   if (balance_usd != null) {
     return <><span className="numeric">{formatUSD(balance_usd)}</span>
       {reading.balance_at != null && <small>{reading.stale ? '上次余额' : '读取于'} · {clock(reading.balance_at, row.site.timezone, 'full')}{reading.stale && reason && ' · ' + error}</small>}
-      {source && <small>{source === 'site' ? '站点公布比例' : '默认比例 · 500,000 quota/USD'}</small>}
+      {source && <small>{source === 'custom' ? '按自定义余额规则' : source === 'site' ? '站点公布比例' : '默认比例 · 500,000 quota/USD'}</small>}
     </>
   }
   return <span className="muted">{reason ? error : '暂不可用'}</span>

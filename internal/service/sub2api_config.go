@@ -7,10 +7,14 @@ import (
 
 	"signplex/internal/agentrouter"
 	"signplex/internal/anyrouter"
+	"signplex/internal/customhttp"
 	"signplex/internal/sub2api"
 )
 
 func (s *Site) validateKind() error {
+	if s.Kind != customhttp.Kind && s.CustomHTTP != nil {
+		return InvalidInput("此类型站点不使用自定义 HTTP 配置")
+	}
 	if s.Kind != anyrouter.Kind && s.AnyRouter != nil {
 		return InvalidInput("此类型站点不使用 AnyRouter 签到配置")
 	}
@@ -18,6 +22,13 @@ func (s *Site) validateKind() error {
 		return InvalidInput("此类型站点不使用 Sub2API 签到配置")
 	}
 	switch s.Kind {
+	case customhttp.Kind:
+		if s.CustomHTTP == nil {
+			return InvalidInput("请填写自定义 HTTP 签到配置")
+		}
+		if err := s.CustomHTTP.Validate(); err != nil {
+			return InvalidInput(err.Error())
+		}
 	case "new-api", agentrouter.Kind:
 	case anyrouter.Kind:
 		if s.AnyRouter == nil {
@@ -47,6 +58,7 @@ func (s *Site) saveRules(ctx context.Context, tx *sql.Tx) error {
 	}{
 		{sub2api.Kind, "sub2api_checkin_configs", s.Sub2API},
 		{anyrouter.Kind, "anyrouter_checkin_configs", s.AnyRouter},
+		{customhttp.Kind, "custom_http_checkin_configs", s.CustomHTTP},
 	} {
 		if entry.kind != s.Kind {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+entry.table+" WHERE site_id=?", s.ID); err != nil {
@@ -70,6 +82,7 @@ func (s *Site) saveRules(ctx context.Context, tx *sql.Tx) error {
 
 // AccountTokens is a complete manual credential replacement. Only encrypted values are stored.
 type AccountTokens struct {
+	CustomCredentials                 map[string]string
 	Username, Password                *string
 	AccessToken                       *string // AnyRouter accepts a bearer token or a Cookie header in this field.
 	Token, AuthToken, Refresh, Cookie string

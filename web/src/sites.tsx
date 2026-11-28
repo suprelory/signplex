@@ -103,6 +103,10 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
           <div><dt>令牌到期</dt><dd>{account.token_expires_at ? clock(account.token_expires_at / 1000, site.timezone, 'full') : '未知'}</dd></div>
           {account.refresh_result && <div><dt>会话状态</dt><dd>{label(account.refresh_result)}{account.last_refresh_at && <small> · 上次刷新 {clock(account.last_refresh_at / 1000, site.timezone, true)}</small>}</dd></div>}
         </>}
+        {site.kind === 'custom-http' && <>
+          <div><dt>账号凭据</dt><dd>{(site.custom_http?.credential_fields ?? []).map(field => (field.label || field.name) + (account.custom_credential_fields?.includes(field.name) ? ' · 已配置' : field.required ? ' · 待填写' : ' · 可选')).join('、') || '无需凭据'}</dd></div>
+          <div><dt>签到确认</dt><dd>{site.custom_http?.status ? '查询签到状态' : '提交回执'}</dd></div>
+        </>}
         <div><dt>代理配置</dt><dd>{proxy?.name ?? '默认网络'}{!account.proxy_id && <small> · 继承</small>}</dd></div>
         <div>
           <dt>今日状态</dt>
@@ -143,7 +147,7 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
               ui.notify(
                 [account.name, session_valid && status !== 'session_valid' && '会话有效', resultLabel(status, challenge), endpoint && 'GET ' + endpoint, verified_user_id && 'ID ' + verified_user_id,
                   session_valid && has_status_query === false && '签到状态由提交回执确认', http_status && 'HTTP ' + http_status, detail, matched, day].filter(Boolean).join(' · '),
-                !['ready', 'already_signed', 'session_valid'].includes(status),
+                !['ready', 'already_signed', 'session_valid', 'custom_config_valid'].includes(status),
               )
             })
           }

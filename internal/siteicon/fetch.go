@@ -109,6 +109,9 @@ func (l *lookup) get(ctx context.Context, u *url.URL, accept string) (*http.Resp
 }
 
 func (l *lookup) logo(ctx context.Context, base *url.URL, kind string) string {
+	if kind == "custom-http" {
+		return ""
+	}
 	path := "api/status"
 	if kind == "sub2api" {
 		path = "api/v1/settings/public"

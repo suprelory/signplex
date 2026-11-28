@@ -1146,6 +1146,49 @@ legend,
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 10px;
 }
+.modal:has(.custom-http-fields) {
+  width: min(720px, calc(100% - 28px));
+}
+.custom-http-fields,
+.custom-pairs {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.custom-http-fields fieldset {
+  gap: 12px;
+  min-width: 0;
+}
+.custom-pairs > strong {
+  font-size: 13px;
+  font-weight: 560;
+}
+.custom-pair,
+.custom-credential {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.custom-credential {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr) auto;
+}
+.custom-pair input {
+  padding: 10px 11px;
+  border: 1px solid #d8d6e1;
+  border-radius: 7px;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  background: white;
+  font-size: 13px;
+}
+.custom-pairs > button { justify-self: start; }
+@media (max-width: 540px) {
+  .custom-credential { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .custom-pair { grid-template-columns: minmax(0, 1fr) auto; }
+  .custom-pair input:first-child { grid-column: 1 / -1; }
+}
 .verification-panel,
 .proxy-panel {
   margin-top: 18px;

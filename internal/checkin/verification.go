@@ -78,6 +78,13 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 			challenge.PageURL = j.site.BaseURL + cfg.PagePath
 		}
 	}
+	if j.site.CustomHTTP != nil && j.site.CustomHTTP.Turnstile != nil {
+		cfg := j.site.CustomHTTP.Turnstile
+		challenge.SiteKey, challenge.Action, challenge.CData = cfg.SiteKey, cfg.Action, cfg.CData
+		if cfg.PagePath != "" {
+			challenge.PageURL = j.site.BaseURL + cfg.PagePath
+		}
+	}
 	client := verification.TaskClient{UserAgent: w.UserAgent}
 	if w.Verification != nil {
 		client = *w.Verification
@@ -93,7 +100,7 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 			return outbound.TurnstileToken{}, turnstileFailure("credential_unreadable"), nil
 		}
 		if challenge.SiteKey == "" {
-			if j.site.Kind == "sub2api" {
+			if j.site.Kind == "sub2api" || j.site.Kind == "custom-http" {
 				return outbound.TurnstileToken{}, turnstileFailure("turnstile_config_required"), nil
 			}
 			c := w.Client

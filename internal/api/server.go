@@ -18,6 +18,7 @@ import (
 
 	"signplex/internal/anyrouter"
 	"signplex/internal/checkin"
+	"signplex/internal/customhttp"
 	"signplex/internal/service"
 	"signplex/internal/sub2api"
 	webui "signplex/web"
@@ -245,43 +246,45 @@ func (s server) sites(w http.ResponseWriter, r *http.Request) {
 
 func (s server) createSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Kind               string            `json:"kind"`
-		AnyRouter          *anyrouter.Config `json:"anyrouter"`
-		Sub2API            *sub2api.Config   `json:"sub2api"`
-		Name               string            `json:"name"`
-		URL                string            `json:"base_url"`
-		Zone               string            `json:"timezone"`
-		Cron               string            `json:"default_cron"`
-		RandomDelayMinutes int               `json:"random_delay_minutes"`
-		ProxyID            string            `json:"proxy_id"`
-		AllowHTTP          bool              `json:"allow_http"`
+		CustomHTTP         *customhttp.Config `json:"custom_http"`
+		Kind               string             `json:"kind"`
+		AnyRouter          *anyrouter.Config  `json:"anyrouter"`
+		Sub2API            *sub2api.Config    `json:"sub2api"`
+		Name               string             `json:"name"`
+		URL                string             `json:"base_url"`
+		Zone               string             `json:"timezone"`
+		Cron               string             `json:"default_cron"`
+		RandomDelayMinutes int                `json:"random_delay_minutes"`
+		ProxyID            string             `json:"proxy_id"`
+		AllowHTTP          bool               `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	v, e := s.runner.CreateSite(r.Context(), service.Site{Kind: b.Kind, Sub2API: b.Sub2API, AnyRouter: b.AnyRouter, Name: b.Name, BaseURL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes, ProxyID: b.ProxyID}, b.AllowHTTP)
+	v, e := s.runner.CreateSite(r.Context(), service.Site{Kind: b.Kind, Sub2API: b.Sub2API, AnyRouter: b.AnyRouter, CustomHTTP: b.CustomHTTP, Name: b.Name, BaseURL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes, ProxyID: b.ProxyID}, b.AllowHTTP)
 	s.result(w, r, 201, v, e)
 }
 
 func (s server) editSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Kind               *string           `json:"kind"`
-		AnyRouter          *anyrouter.Config `json:"anyrouter"`
-		Sub2API            *sub2api.Config   `json:"sub2api"`
-		Name               *string           `json:"name"`
-		URL                *string           `json:"base_url"`
-		Zone               *string           `json:"timezone"`
-		Cron               *string           `json:"default_cron"`
-		RandomDelayMinutes *int              `json:"random_delay_minutes"`
-		ProxyID            proxyReference    `json:"proxy_id"`
-		Enabled            *bool             `json:"enabled"`
-		AllowHTTP          bool              `json:"allow_http"`
+		CustomHTTP         *customhttp.Config `json:"custom_http"`
+		Kind               *string            `json:"kind"`
+		AnyRouter          *anyrouter.Config  `json:"anyrouter"`
+		Sub2API            *sub2api.Config    `json:"sub2api"`
+		Name               *string            `json:"name"`
+		URL                *string            `json:"base_url"`
+		Zone               *string            `json:"timezone"`
+		Cron               *string            `json:"default_cron"`
+		RandomDelayMinutes *int               `json:"random_delay_minutes"`
+		ProxyID            proxyReference     `json:"proxy_id"`
+		Enabled            *bool              `json:"enabled"`
+		AllowHTTP          bool               `json:"allow_http"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
 	v, e := s.runner.EditSite(r.Context(), siteID(r), service.SiteEdit{
-		Kind: b.Kind, Sub2API: b.Sub2API, AnyRouter: b.AnyRouter,
+		Kind: b.Kind, Sub2API: b.Sub2API, AnyRouter: b.AnyRouter, CustomHTTP: b.CustomHTTP,
 		Name: b.Name, URL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes,
 		Enabled: b.Enabled, AllowHTTP: b.AllowHTTP, ProxyID: b.ProxyID.value,
 	})
@@ -313,18 +316,26 @@ func parseRemoteUserID(raw json.RawMessage) (int64, error) {
 }
 
 type credentialsInput struct {
-	Username    *string         `json:"username"`
-	Password    *string         `json:"password"`
-	Cookie      *string         `json:"cookie"`
-	Token       *string         `json:"token"`
-	AccessToken *string         `json:"access_token"`
-	AuthToken   *string         `json:"auth_token"`
-	Refresh     *string         `json:"refresh_token"`
-	Expires     json.RawMessage `json:"token_expires_at"`
+	CustomCredentials map[string]string `json:"custom_credentials"`
+	Username          *string           `json:"username"`
+	Password          *string           `json:"password"`
+	Cookie            *string           `json:"cookie"`
+	Token             *string           `json:"token"`
+	AccessToken       *string           `json:"access_token"`
+	AuthToken         *string           `json:"auth_token"`
+	Refresh           *string           `json:"refresh_token"`
+	Expires           json.RawMessage   `json:"token_expires_at"`
 }
 
 func (b credentialsInput) tokens() (service.AccountTokens, error) {
 	var t service.AccountTokens
+	if b.CustomCredentials != nil {
+		if b.Username != nil || b.Password != nil || b.Cookie != nil || b.Token != nil || b.AccessToken != nil || b.AuthToken != nil || b.Refresh != nil || b.Expires != nil {
+			return t, service.InvalidInput("custom_credentials 不能与其他类型凭据混用")
+		}
+		t.CustomCredentials = b.CustomCredentials
+		return t, nil
+	}
 	if b.AccessToken != nil {
 		if b.Token != nil || b.Cookie != nil {
 			return t, service.InvalidInput("Access Token 和 Cookie 请选择其中一种，并只填写一个凭据字段")

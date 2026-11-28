@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 )
@@ -15,6 +16,7 @@ type TurnstileToken struct {
 	UserAgent  string
 	JSONField  string // Empty means the New API query parameter "turnstile".
 	QueryField string
+	FormField  string
 }
 
 type turnstileRequest struct {
@@ -46,8 +48,28 @@ func applyTurnstile(req *http.Request) (string, *Failure) {
 	if v.used.Swap(true) {
 		return "", &Failure{Code: "turnstile_token_used"}
 	}
-	if v.token.JSONField != "" {
-		body := map[string]any{}
+	if v.token.FormField != "" {
+		var raw []byte
+		if req.Body != nil {
+			var err error
+			raw, err = io.ReadAll(io.LimitReader(req.Body, (2<<20)+1))
+			req.Body.Close()
+			if err != nil || len(raw) > 2<<20 {
+				return "", &Failure{Code: "invalid_request"}
+			}
+		}
+		form, err := url.ParseQuery(string(raw))
+		if err != nil {
+			return "", &Failure{Code: "invalid_request"}
+		}
+		form.Set(v.token.FormField, v.token.Value)
+		raw = []byte(form.Encode())
+		req.Body = io.NopCloser(bytes.NewReader(raw))
+		req.ContentLength = int64(len(raw))
+		req.GetBody = nil
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	} else if v.token.JSONField != "" {
+		body := map[string]json.RawMessage{}
 		if req.Body != nil {
 			raw, err := io.ReadAll(io.LimitReader(req.Body, (2<<20)+1))
 			req.Body.Close()
@@ -55,7 +77,7 @@ func applyTurnstile(req *http.Request) (string, *Failure) {
 				return "", &Failure{Code: "invalid_request"}
 			}
 		}
-		body[v.token.JSONField] = v.token.Value
+		body[v.token.JSONField], _ = json.Marshal(v.token.Value)
 		raw, _ := json.Marshal(body)
 		req.Body = io.NopCloser(bytes.NewReader(raw))
 		req.ContentLength = int64(len(raw))

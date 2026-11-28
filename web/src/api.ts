@@ -1,4 +1,5 @@
 export interface Account {
+  custom_credential_fields?: string[]
   anyrouter_auth?: 'cookie' | 'bearer'
   session_status?: string
   last_login_at?: number
@@ -23,7 +24,7 @@ export interface Account {
   last_run_at: number | null
 }
 export interface AccountBalance {
-  rate_source?: 'site' | 'anyrouter_default' | 'agentrouter_default'
+  rate_source?: 'site' | 'anyrouter_default' | 'agentrouter_default' | 'custom'
   balance_at?: number
   stale?: boolean
   credential_version: number
@@ -36,12 +37,14 @@ export const siteKindLabels = {
   sub2api: 'Sub2API',
   anyrouter: 'AnyRouter',
   agentrouter: 'AgentRouter',
+  'custom-http': '自定义 HTTP',
 } as const
 
 export interface Site {
   kind: keyof typeof siteKindLabels
   sub2api?: Sub2APIConfig
   anyrouter?: AnyRouterConfig
+  custom_http?: CustomHTTPConfig
   site_id: string
   proxy_id: string
   name: string
@@ -53,6 +56,25 @@ export interface Site {
 }
 export type Scalar = string | number | boolean
 export interface ResponseRule { field: string; value?: Scalar }
+export interface HTTPRequestConfig {
+  method: 'GET' | 'POST'
+  path: string
+  headers?: Record<string, string>
+  query?: Record<string, string>
+  body_type?: 'none' | 'json' | 'form'
+  json?: Record<string, unknown>
+  form?: Record<string, string>
+}
+export interface AmountFormat { unit: 'raw' | 'usd' | 'quota'; quota_per_usd?: string }
+export interface CustomHTTPConfig {
+  credential_fields: { name: string; label?: string; required: boolean }[]
+  headers?: Record<string, string>
+  status?: { request: HTTPRequestConfig; success?: ResponseRule; rule: Sub2APIConfig['status_rule']; date_field?: string; reward_field?: string }
+  submit: { request: HTTPRequestConfig; success: ResponseRule; duplicate?: ResponseRule; date_field?: string; reward_field?: string }
+  reward: AmountFormat
+  balance?: { request: HTTPRequestConfig; success: ResponseRule; field: string } & AmountFormat
+  turnstile?: { site_key: string; page_path?: string; token_location: 'query' | 'json' | 'form'; token_field: string; action?: string; cdata?: string }
+}
 export interface Sub2APIConfig {
 	turnstile?: { site_key: string; page_path?: string; token_location: 'json' | 'query'; token_field: string; action?: string; cdata?: string }
   status_path: string
@@ -121,6 +143,7 @@ export interface ProxyTestResult {
   duration_ms: number
 }
 export interface Attempt {
+  method: string
   detail?: string
   challenge?: string
   endpoint?: string
@@ -132,7 +155,7 @@ export interface Attempt {
   result_code?: string
 }
 export interface Run {
-  reward_source?: 'receipt' | 'status' | 'balance_estimate_usd' | 'quota_usd' | 'current_rate_usd' | 'quota'
+  reward_source?: 'receipt' | 'status' | 'balance_estimate_usd' | 'quota_usd' | 'current_rate_usd' | 'quota' | 'custom_raw' | 'custom_usd'
   receipt_only?: boolean
   submit_attempted?: boolean
   site_kind: Site['kind']
@@ -260,6 +283,9 @@ const labels: Record<string, string> = {
   unknown: '待确认',
   expired: '已过期',
   ready: '连接正常',
+  custom_config_valid: '配置检查通过，未配置状态查询，尚未验证远端连接',
+  custom_request_invalid: '自定义请求配置或凭据不完整',
+  custom_response_conflict: '成功与重复签到条件同时命中，请检查响应规则',
   auth_invalid: '凭据无效',
   proxy_unavailable: '通过代理连接站点失败',
   proxy_auth: '代理认证失败',

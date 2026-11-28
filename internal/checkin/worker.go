@@ -11,6 +11,7 @@ import (
 
 	"signplex/internal/agentrouter"
 	"signplex/internal/anyrouter"
+	"signplex/internal/customhttp"
 	"signplex/internal/newapi"
 	"signplex/internal/outbound"
 	"signplex/internal/secret"
@@ -84,7 +85,7 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		}
 		past := now.In(loc).Format(time.DateOnly) != j.Day
 		j.verify = mode == "verify" || j.State == "submitting" || j.State == "verifying" || j.State == "unknown" || j.State == "expired" || j.version != nil
-		if (j.site.Kind == sub2api.Kind || j.site.Kind == anyrouter.Kind) && j.version != nil {
+		if (j.site.Kind == sub2api.Kind || j.site.Kind == anyrouter.Kind || j.site.Kind == customhttp.Kind) && j.version != nil {
 			var snapshot []byte
 			if x = tx.QueryRowContext(ctx, "SELECT verify_config FROM runs WHERE id=?", id).Scan(&snapshot); x != nil {
 				return x
@@ -93,8 +94,12 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 			if j.site.Kind == anyrouter.Kind {
 				config = &j.site.AnyRouter
 			}
+			if j.site.Kind == customhttp.Kind {
+				config = &j.site.CustomHTTP
+			}
 			// Decode into a fresh object so fields omitted by the snapshot stay absent.
 			j.site.Sub2API, j.site.AnyRouter = nil, nil
+			j.site.CustomHTTP = nil
 			if x = json.Unmarshal(snapshot, config); x != nil {
 				return x
 			}
@@ -179,6 +184,9 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		if j.site.Kind == anyrouter.Kind && !(j.verify && j.site.AnyRouter.StatusPath == "") {
 			endpoint = anyrouter.ProfilePath
 		}
+		if j.site.Kind == customhttp.Kind && j.site.CustomHTTP.Status != nil {
+			endpoint = j.site.CustomHTTP.Status.Request.Path
+		}
 		res, x = tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at,endpoint) VALUES (?,?,?,?,NULLIF(?,''))", id, step, j.account.Version, now.Unix(), endpoint)
 		if x != nil {
 			return x
@@ -239,9 +247,9 @@ func (w Runner) finish(ctx context.Context, j claim, o result) (Run, error) {
 		}
 		x := requireChange(tx.ExecContext(ctx, `UPDATE runs SET state=?,reason=NULLIF(?,''),remote_day=COALESCE(?,remote_day),reward_quota=CASE WHEN ? THEN ? ELSE reward_quota END,next_try_at=?,retry_count=?,updated_at=?,lease_id=NULL,lease_until=NULL,
 submit_version=CASE WHEN ? THEN NULL ELSE submit_version END,duplicate_reply=CASE WHEN ?='duplicate' THEN 1 ELSE duplicate_reply END,
-submit_ack=MAX(submit_ack,?),receipt_quota=COALESCE(?,receipt_quota),reward_source=CASE WHEN reward_value IS NULL AND ? IS NOT NULL THEN NULLIF(?,'') ELSE reward_source END,
+submit_ack=MAX(submit_ack,?),receipt_quota=COALESCE(?,receipt_quota),reward_source=CASE WHEN reward_value IS NULL THEN COALESCE(NULLIF(?,''),reward_source) ELSE reward_source END,
 reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>?`,
-			o.state, o.reason, day, o.record != nil, reward, o.next, o.tries, now, o.clearSubmit, o.reason, o.accepted, o.receiptQuota, o.rewardValue, o.rewardSource, o.rewardValue, j.ID, j.lease, now))
+			o.state, o.reason, day, o.record != nil, reward, o.next, o.tries, now, o.clearSubmit, o.reason, o.accepted, o.receiptQuota, o.rewardSource, o.rewardValue, j.ID, j.lease, now))
 		if x != nil {
 			return x
 		}
@@ -337,6 +345,17 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 			return nil
 		}
 		var verifyConfig *string
+		if s.Kind == customhttp.Kind {
+			if s.ConfigRevision != j.site.ConfigRevision {
+				blocked = result{state: "needs_action", reason: "config_changed"}
+				return nil
+			}
+			raw, err := json.Marshal(j.site.CustomHTTP)
+			if err != nil {
+				return err
+			}
+			verifyConfig = new(string(raw))
+		}
 		if s.Kind == sub2api.Kind || s.Kind == anyrouter.Kind {
 			if a.NeedsCredentials {
 				reason := a.RefreshResult
@@ -407,7 +426,11 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 		if x = requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=?,endpoint=COALESCE(NULLIF(?,''),endpoint) WHERE id=? AND finished_at IS NULL AND (? IS NULL OR endpoint=?)", now.Unix(), statusHTTP, code, j.readEndpoint, j.attempt, previousEndpoint, previousEndpoint)); x != nil {
 			return x
 		}
-		res, x := tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at,endpoint) VALUES (?,'submit',?,?,NULLIF(?,''))", j.ID, a.Version, now.Unix(), endpoint)
+		method := "POST"
+		if s.Kind == customhttp.Kind {
+			method = s.CustomHTTP.Submit.Request.Method
+		}
+		res, x := tx.ExecContext(ctx, "INSERT INTO attempts(run_id,step,credential_version,started_at,endpoint,method) VALUES (?,'submit',?,?,NULLIF(?,''),?)", j.ID, a.Version, now.Unix(), endpoint, method)
 		if x != nil {
 			return x
 		}
@@ -449,6 +472,9 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	}
 	if j.site.Kind == anyrouter.Kind {
 		return w.processAnyRouter(ctx, j)
+	}
+	if j.site.Kind == customhttp.Kind {
+		return w.processCustomHTTP(ctx, j)
 	}
 	credentials, err := w.Credential(j.account)
 	if err != nil {
@@ -682,6 +708,9 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 			r.Status = "ready"
 		}
 		return r, nil
+	}
+	if s.Kind == customhttp.Kind {
+		return w.testCustomHTTP(ctx, s, a, route)
 	}
 	credentials, err := w.Credential(a)
 	if err != nil {

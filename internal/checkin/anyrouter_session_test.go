@@ -337,6 +337,7 @@ func TestAnyRouterV12CookieStillWorksAfterMigration(t *testing.T) {
 	}
 	// Recreate the v12 schema with a real encrypted account and finished attempts.
 	if _, err = f.DB.ExecContext(ctx, `DROP TRIGGER balance_proxy_changed; DROP TRIGGER balance_site_proxy_changed; DROP TRIGGER balance_account_changed;
+DROP TABLE custom_http_checkin_configs; ALTER TABLE accounts DROP COLUMN custom_credential_fields; ALTER TABLE attempts DROP COLUMN method;
 DROP TABLE account_balances; ALTER TABLE accounts DROP COLUMN balance_revision;
 DROP TABLE verification_tasks; DROP TABLE verification_platforms; ALTER TABLE attempts DROP COLUMN response_detail; ALTER TABLE runs DROP COLUMN receipt_quota;
 ALTER TABLE anyrouter_sessions DROP COLUMN auth_mode;

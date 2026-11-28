@@ -1,6 +1,6 @@
 # SignPlex
 
-SignPlex 是自托管的 HTTP 签到面板，支持 New API、提供签到接口的 Sub2API 二开站点、AnyRouter 和 AgentRouter 类站点。一个站点可以管理多个账号，每个账号分别保存凭据、签到计划和执行记录。关闭管理页面后，Go 服务仍会按计划运行。[New API 官方源码](https://github.com/QuantumNous/new-api) · [Sub2API 官方源码](https://github.com/Wei-Shaw/sub2api)
+SignPlex 是自托管的 HTTP 签到面板，支持 New API、提供签到接口的 Sub2API 二开站点、AnyRouter、AgentRouter 和自定义 HTTP 站点。一个站点可以管理多个账号，每个账号分别保存凭据、签到计划和执行记录。关闭管理页面后，Go 服务仍会按计划运行。[New API 官方源码](https://github.com/QuantumNous/new-api) · [Sub2API 官方源码](https://github.com/Wei-Shaw/sub2api)
 
 ## 开始使用
 
@@ -57,6 +57,14 @@ New API 的签到奖励也按这个比例显示为 USD。执行记录和任务�
 每个账号填写自己的 `auth_token`。自动续期还需要同次登录的 `refresh_token`，可粘贴浏览器保存的 `token_expires_at`（Unix 毫秒）。填写到期时间后服务会提前刷新，未知到期时间时会在可恢复的 401 后刷新并重试查询。上游会轮换两枚令牌，若另一客户端先消费同一枚刷新令牌，可能需要在「更换凭据」中重新录入。[Sub2API 会话实现](https://github.com/Wei-Shaw/sub2api/blob/cd3a998434e104d250c7339536f781c662137517/frontend/src/api/auth.ts)
 
 在账号卡片点「测试连接」可预览 HTTP 状态、匹配字段、结果和业务日期。执行签到时，只有查到明确未签才会提交一次，然后再查状态。提交回执丢失或应用重启后，服务只读核对结果。[Sub2API 接入设计](docs/sub2api-design.md)
+
+### 自定义 HTTP 站点
+
+选择「自定义 HTTP」，在站点中定义请求模板，在账号中填写各自的 Cookie、Bearer Token、API Key 或其他静态凭据。提供 Cookie、Bearer、API Key、Cookie + CSRF 四种常用模板，也可自行组合字段。凭据加密保存；过期时手动更换，不登录站点或刷新令牌。
+
+可配置 GET 状态查询、GET/POST 签到、查询参数、请求头，以及 JSON 或表单请求体。状态、成功条件、日期和奖励字段均使用 `data.checked` 这样的点分路径；必须配置明确的签到成功条件。奖励支持原值、USD 和 quota 换算。余额查询可选，仅在本次签到成功或核实成功后执行，页面只读取缓存。
+
+默认先查状态，未签才提交。关闭状态查询时，按提交回执判断，结果不明需到原站核实。测试连接只查询状态；未配置状态接口时只检查配置，不发送签到请求。配置了 Turnstile 时，提交前使用全局验证平台获取 token，可注入查询参数、JSON 或表单。站点图标从公开首页和常用图标路径获取。[完整配置示例与执行规则](docs/custom-http.md)
 
 ### AnyRouter 类站点
 

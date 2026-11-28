@@ -29,6 +29,7 @@ func TestLogoDiscoveryOrderBySiteKind(t *testing.T) {
 		{"agentrouter", "html", []string{root, status, "/app/", brand}},
 		{"new-api", "png", []string{status, brand}},
 		{"sub2api", "png", []string{settings, brand}},
+		{"custom-http", "png", []string{"/app/", brand}},
 	} {
 		t.Run(tc.kind+"/"+tc.rootResponse, func(t *testing.T) {
 			var calls atomic.Int32

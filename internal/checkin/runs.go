@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"signplex/internal/customhttp"
 	"signplex/internal/newapi"
 	"signplex/internal/service"
 	"signplex/internal/store"
@@ -60,6 +61,7 @@ type Run struct {
 	justSucceeded  bool // This invocation committed signed/confirmed for the current credentials.
 }
 type Attempt struct {
+	Method    string `json:"method"`
 	Detail    string `json:"detail,omitempty"`
 	Challenge string `json:"challenge,omitempty"`
 	Endpoint  string `json:"endpoint,omitempty"`
@@ -74,12 +76,14 @@ type Attempt struct {
 const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.first_trigger,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.next_try_at,r.retry_count,r.submit_version,r.duplicate_reply,r.lease_until,
 s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack,r.receipt_quota,
 CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN COALESCE(r.reward_source,'') ELSE '' END,
-s.kind='anyrouter' AND COALESCE(json_extract(CASE WHEN r.submit_version IS NULL THEN k.config ELSE r.verify_config END,'$.status_path'),'')='',
+(s.kind='anyrouter' AND COALESCE(json_extract(CASE WHEN r.submit_version IS NULL THEN k.config ELSE r.verify_config END,'$.status_path'),'')='')
+OR (s.kind='custom-http' AND json_extract(CASE WHEN r.submit_version IS NULL THEN h.config ELSE r.verify_config END,'$.status') IS NULL),
 s.base_url,COALESCE(a.proxy_id,s.proxy_id,''),
 COALESCE(CASE WHEN r.state NOT IN ('signed','confirmed','already_signed') THEN
  (SELECT challenge FROM attempts WHERE run_id=r.id AND result_code=r.reason ORDER BY id DESC LIMIT 1) END,'')
 FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
-LEFT JOIN anyrouter_checkin_configs k ON k.site_id=s.id`
+LEFT JOIN anyrouter_checkin_configs k ON k.site_id=s.id
+LEFT JOIN custom_http_checkin_configs h ON h.site_id=s.id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
 	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.receiptQuota, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID, &r.Challenge)
@@ -192,14 +196,14 @@ func (w Runner) History(ctx context.Context, site, account, day string, id int64
 		if len(out) == 0 {
 			return nil, sql.ErrNoRows
 		}
-		rows, err := w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,''),COALESCE(response_detail,'') FROM attempts WHERE run_id=? ORDER BY id", id)
+		rows, err := w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,''),COALESCE(response_detail,''),COALESCE(method,CASE WHEN step='submit' THEN 'POST' ELSE 'GET' END) FROM attempts WHERE run_id=? ORDER BY id", id)
 		if err != nil {
 			return nil, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var a Attempt
-			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code, &a.Endpoint, &a.Challenge, &a.Detail); err != nil {
+			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code, &a.Endpoint, &a.Challenge, &a.Detail, &a.Method); err != nil {
 				return nil, err
 			}
 			out[0].Attempts = append(out[0].Attempts, a)
@@ -428,10 +432,13 @@ func (s *Summary) add(r Run) {
 	if r.Reward != nil {
 		s.NewQuota += *r.Reward
 	}
-	if r.SiteKind != "new-api" || s.NewRewardUSD == nil {
+	if (r.SiteKind != "new-api" && r.SiteKind != customhttp.Kind) || s.NewRewardUSD == nil {
 		return
 	}
-	if r.RewardSource != quotaUSD || r.RewardValue == nil {
+	if r.SiteKind == customhttp.Kind && r.RewardSource == "custom_raw" {
+		return
+	}
+	if (r.RewardSource != quotaUSD && r.RewardSource != "custom_usd") || r.RewardValue == nil {
 		s.NewRewardUSD = nil
 		return
 	}

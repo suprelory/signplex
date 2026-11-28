@@ -10,6 +10,7 @@ import (
 	"signplex/internal/agentrouter"
 	"signplex/internal/anyrouter"
 	"signplex/internal/checkinrule"
+	"signplex/internal/customhttp"
 	"signplex/internal/outbound"
 	"signplex/internal/routersession"
 	"signplex/internal/secret"
@@ -18,6 +19,12 @@ import (
 const anyRouterBearerScope = "anyrouter/bearer/"
 
 func (c Config) sealCredentials(site Site, a *Account, input AccountTokens) (box, fingerprint []byte, err error) {
+	if site.Kind == customhttp.Kind {
+		return c.sealCustomCredentials(site, a, input)
+	}
+	if input.CustomCredentials != nil {
+		return nil, nil, InvalidInput("自定义凭据仅用于自定义 HTTP 账号")
+	}
 	if input.AccessToken != nil {
 		if site.Kind != anyrouter.Kind {
 			return nil, nil, InvalidInput("access_token 字段仅用于 AnyRouter 账号")

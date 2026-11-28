@@ -5,6 +5,7 @@ import { accountPath, api, dailyTime, message, planLabel, siteKindLabels, sitePa
 import type { Account, Site, SiteView } from './api'
 import { Modal, Problem, ProxiesContext } from './ui'
 import { anyRouterConfig, CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
+import { customHTTPConfig, CustomHTTPCredentials, CustomHTTPFields } from './custom-http'
 
 type Saved = (text: string, newSite?: string) => void
 
@@ -180,6 +181,7 @@ export function SiteEditor({
         kind,
         ...(kind === 'anyrouter' && (rulesChanged || !site?.anyrouter) ? { anyrouter: anyRouterConfig(fields) } : {}),
         ...(kind === 'sub2api' && (rulesChanged || !site?.sub2api) ? { sub2api: checkinConfig(fields) } : {}),
+        ...(kind === 'custom-http' ? { custom_http: customHTTPConfig(fields) } : {}),
         name: fields.get('name'),
         timezone: fields.get('zone'),
         default_cron: cron,
@@ -240,6 +242,7 @@ export function SiteEditor({
           )}
           {kind === 'sub2api' && <CheckinFields config={site?.sub2api} changed={() => setRulesChanged(true)} />}
           {kind === 'anyrouter' && <CheckinFields anyrouter config={site?.anyrouter} changed={() => setRulesChanged(true)} />}
+          {kind === 'custom-http' && <CustomHTTPFields config={site?.custom_http} />}
           <label className="field">
             站点时区
             <input name="zone" required list="zones" defaultValue={site?.timezone ?? 'Asia/Shanghai'} />
@@ -318,10 +321,13 @@ export function AccountEditor({
   const panel = site.kind === 'sub2api'
   const anyRouter = site.kind === 'anyrouter'
   const agent = site.kind === 'agentrouter'
+  const custom = site.kind === 'custom-http'
   function submit(e: FormEvent<HTMLFormElement>) {
     const fields = new FormData(e.currentTarget)
     void form.submit(e, async () => {
-      const credentials = agent ? {
+      const credentials = custom ? {
+        custom_credentials: Object.fromEntries((site.custom_http?.credential_fields ?? []).map(field => [field.name, String(fields.get('custom_value_' + field.name) ?? '')])),
+      } : agent ? {
         username: fields.get('username') || undefined,
         password: fields.get('password'),
       } : panel ? {
@@ -339,7 +345,7 @@ export function AccountEditor({
           name: fields.get('name'),
           cron_override: cron,
           ...(fields.get('proxy_id') !== (account?.proxy_id ?? '') ? { proxy_id: fields.get('proxy_id') } : {}),
-          ...(!agent && !panel && remoteUserID !== (account?.remote_user_id ?? '') ? { remote_user_id: remoteUserID || null } : {}),
+          ...(!agent && !panel && !custom && remoteUserID !== (account?.remote_user_id ?? '') ? { remote_user_id: remoteUserID || null } : {}),
           ...(!account ? credentials : {}),
         })
         saved(account ? '账号设置已保存' : '账号已添加')
@@ -367,7 +373,7 @@ export function AccountEditor({
               />
             </label>
           )}
-          {(!account || rotate) && (agent ? (
+          {(!account || rotate) && (custom && site.custom_http ? <CustomHTTPCredentials config={site.custom_http} configured={account?.custom_credential_fields} /> : agent ? (
             <>
               <label className="field">用户名或邮箱{rotate ? '（可选）' : ''}
                 <input name="username" required={!rotate} autoComplete="off" spellCheck={false} />
@@ -385,7 +391,7 @@ export function AccountEditor({
             </label>
           ) : panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
           {!rotate && <ProxySelect value={account?.proxy_id} site={site} />}
-          {!rotate && !panel && !agent && (
+          {!rotate && !panel && !agent && !custom && (
             <label className="field">
               站点用户 ID（可选）
               <input
@@ -401,7 +407,7 @@ export function AccountEditor({
           )}
           {rotate ? (
             <p className="hint">
-              请使用同一远端账号的{agent ? '登录凭据' : anyRouter ? '访问令牌或 Cookie' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
+              请使用同一远端账号的{custom ? '静态凭据' : agent ? '登录凭据' : anyRouter ? '访问令牌或 Cookie' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
               {(account?.credential_version ?? 0) + 1}。
             </p>
           ) : (

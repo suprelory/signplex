@@ -20,6 +20,7 @@ function reward(run: Run) {
   if (value == null) return '—'
   switch (run.reward_source) {
     case 'quota_usd': return formatUSD(value)
+    case 'custom_usd': return formatUSD(value)
     case 'current_rate_usd': return formatUSD(value) + '（按当前比例）'
     case 'balance_estimate_usd': return formatUSD(value) + '（估算）'
     case 'quota': return BigInt(value).toLocaleString('en-US') + ' quota（美元换算比例不可用）'
@@ -321,7 +322,7 @@ export function RunDetail({
                         {attemptName(run, a)}
                       </strong>
                       <small>
-                        {a.endpoint && <>{a.step === 'submit' ? 'POST ' : 'GET '}{a.endpoint} · </>}
+                        {a.endpoint && <>{a.method || (a.step === 'submit' ? 'POST' : 'GET')} {a.endpoint} · </>}
                         {clock(a.started_at, run.timezone, true)} · 凭据 v{a.credential_version}
                         {a.http_status ? ' · HTTP ' + a.http_status : ''}
                       </small>
@@ -356,7 +357,7 @@ export function RunDetail({
 
 export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => void; ui: Controls }) {
   const summary = [`完成 ${batch.completed} / ${batch.total} 个账号`]
-  if (batch.accounts.some((r) => r.site_kind === 'new-api')) {
+  if (batch.accounts.some((r) => r.site_kind === 'new-api' || r.reward_source === 'custom_usd')) {
     summary.push(batch.new_reward_usd == null ? '本次新领奖励暂无法换算为 USD' : '本次新领 ' + formatUSD(batch.new_reward_usd))
   }
   return (
