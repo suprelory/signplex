@@ -76,7 +76,7 @@ func TestAgentRouterUpgradeFromMixedV10AndRollback(t *testing.T) {
 		exec("INSERT INTO accounts(id,site_id,name,token_box,token_fingerprint) VALUES (?,'a',?,X'00',?)", id, id, []byte(id))
 		exec("INSERT INTO agentrouter_sessions(account_id) VALUES (?)", id)
 	}
-	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 21 {
+	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 22 {
 		t.Fatal(n, err)
 	}
 	if err := db.DB.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&n); err != nil || n != 0 {

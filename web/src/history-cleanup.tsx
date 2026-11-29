@@ -1,0 +1,205 @@
+import { useEffect, useRef, useState } from 'react'
+import { Eraser, LoaderCircle } from 'lucide-react'
+import { api, clock, message } from './api'
+import type { SiteView } from './api'
+import { Modal, PanelHead, Problem } from './ui'
+import type { Controls } from './ui'
+
+interface CleanupScope {
+  site_id: string
+  account_id: string
+  older_than_days?: number
+  before_date?: string
+}
+interface CleanupJob {
+  id: string
+  trigger: 'manual' | 'automatic'
+  state: 'preview' | 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled'
+  scope: CleanupScope
+  cutoffs: { timezone: string; before_date: string; today: string }[]
+  matched: number
+  eligible: number
+  deleted: number
+  skipped: number
+  skip_reasons: Record<string, number>
+  created_at: number
+  started_at: number | null
+  finished_at: number | null
+  error_code: string
+}
+interface CleanupSettings {
+  enabled: boolean
+  retention_days: number
+  revision: number
+  next_run_at: number | null
+  active_job: CleanupJob | null
+  last_job: CleanupJob | null
+}
+
+const settingsPath = '/settings/history-cleanup'
+const pending = (job: CleanupJob | null) => job?.state === 'queued' || job?.state === 'running'
+const states = { preview: '待确认', queued: '等待执行', running: '正在清理', succeeded: '清理完成', failed: '清理失败', canceled: '已停止' }
+const reasons: Record<string, string> = { current_day: '当天或未来记录', running: '正在执行', unfinished: '任务尚未结束', notifications: '通知尚未处理完成', changed: '记录已删除或范围已变更' }
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const timeLabel = (value: number | null) => value === null ? '—' : clock(value, localZone, 'full')
+
+function SkipDetails({ job }: { job: CleanupJob }) {
+  return job.skipped > 0 && <p className="hint">跳过 {job.skipped} 条：{Object.entries(job.skip_reasons).filter(([, count]) => count > 0).map(([reason, count]) => `${reasons[reason] ?? reason} ${count} 条`).join('；')}。</p>
+}
+
+function JobResult({ job }: { job: CleanupJob }) {
+  return <div className="cleanup-result" role="status">
+    <strong>{pending(job) && <LoaderCircle className="spin" size={16} />} {states[job.state]} · {job.trigger === 'automatic' ? '自动清理' : '手动清理'}</strong>
+    <p>已清理 {job.deleted} 条 · 跳过 {job.skipped} 条{pending(job) && ` · 待处理 ${Math.max(0, job.matched - job.deleted - job.skipped)} 条`}</p>
+    <SkipDetails job={job} />
+    {job.finished_at !== null && <p className="hint">结束于 {timeLabel(job.finished_at)}</p>}
+    {job.state === 'failed' && <Problem text="清理未全部完成，已完成的批次已保存。请查看服务日志，处理后可重新预览并清理。" />}
+    {job.state === 'canceled' && <p className="hint">自动清理策略已更改，本次任务已停止；已完成的批次已保存。</p>}
+  </div>
+}
+
+function DaysInput({ value, change, disabled }: { value: string; change: (value: string) => void; disabled?: boolean }) {
+  return <div className="field">
+    <label htmlFor="cleanup-days">清理多少天前的记录</label>
+    <input id="cleanup-days" type="number" min="1" max="36500" step="1" required value={value} disabled={disabled} onChange={e => change(e.target.value)} />
+    <div className="head-actions cleanup-presets">{[7, 30, 90, 180].map(days => <button key={days} type="button" className="secondary compact" disabled={disabled} aria-pressed={value === String(days)} onClick={() => change(String(days))}>{days} 天</button>)}</div>
+  </div>
+}
+
+export function HistoryCleanupSettings({ revision, ui }: { revision: number; ui: Controls }) {
+  const [settings, setSettings] = useState<CleanupSettings | null>(null)
+  const [draft, setDraft] = useState<{ enabled: boolean; days: string; revision: number } | null>(null)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    async function load() {
+      try {
+        const result = await api<CleanupSettings>(settingsPath, 'GET', undefined, ctrl.signal)
+        if (!ctrl.signal.aborted) { setSettings(result); setError('') }
+      } catch (err) { if (!ctrl.signal.aborted) setError(message(err)) }
+    }
+    void load()
+    const timer = window.setInterval(() => void load(), 3000)
+    return () => { ctrl.abort(); clearInterval(timer) }
+  }, [revision])
+  const enabled = draft?.enabled ?? settings?.enabled ?? false
+  const days = draft?.days ?? String(settings?.retention_days ?? 30)
+  function change(update: Partial<{ enabled: boolean; days: string }>) {
+    if (settings) setDraft({ enabled, days, revision: draft?.revision ?? settings.revision, ...update })
+  }
+  return <section className="panel">
+    <PanelHead title="签到记录清理" icon={Eraser} />
+    <form className="form-body" onSubmit={async event => {
+      event.preventDefault()
+      if (!draft || saving) return
+      setSaving(true); setError('')
+      try {
+        const result = await api<CleanupSettings>(settingsPath, 'PUT', { enabled: draft.enabled, retention_days: Number(draft.days), revision: draft.revision })
+        setSettings(result); setDraft(null); ui.notify('签到记录清理设置已保存')
+      } catch (err) { setError(message(err)) }
+      finally { setSaving(false) }
+    }}>
+      <label className="check"><input type="checkbox" checked={enabled} disabled={!settings || saving} onChange={e => change({ enabled: e.target.checked })} />启用自动清理</label>
+      <DaysInput value={days} change={days => change({ days })} disabled={!settings || saving} />
+      <p className="hint">按每条记录保存的时区和业务日期计算，截止日期当天保留。启用后每天清理一次，修改策略后在下一轮后台检查时生效。</p>
+      <p className="hint">永久清理符合期限的签到详情，包括已停止重试的失败、需处理和结果未知记录，清理后无法继续核对。正在执行的任务和未完成的通知会跳过。账号配置、余额快照和通知投递历史保留。</p>
+      {settings && <p className="hint">下次自动清理：{settings.enabled ? settings.active_job?.trigger === 'automatic' ? '本次任务结束后安排' : timeLabel(settings.next_run_at) : '未启用'}。手动批量清理可前往<a className="text-link cleanup-link" href="#/runs">执行记录</a>。</p>}
+      {error && <Problem text={error} />}
+      <div className="head-actions"><button className="primary" disabled={!draft || saving || !!ui.busy}>{saving ? '保存中…' : '保存清理设置'}</button>{draft && <button className="secondary" type="button" disabled={saving} onClick={() => { setDraft(null); setError('') }}>放弃修改</button>}</div>
+      {settings?.active_job && <JobResult job={settings.active_job} />}
+      {settings?.last_job && <JobResult job={settings.last_job} />}
+    </form>
+  </section>
+}
+
+export function HistoryCleanup({ sites, siteID, accountID, changed }: { sites: SiteView[]; siteID: string; accountID: string; changed: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [job, setJob] = useState<CleanupJob | null>(null)
+  const [error, setError] = useState('')
+  const changedRef = useRef(changed)
+  changedRef.current = changed
+  const previous = useRef<CleanupJob | null>(null)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    async function load() {
+      try {
+        const result = await api<CleanupSettings>(settingsPath, 'GET', undefined, ctrl.signal)
+        if (ctrl.signal.aborted) return
+        const next = result.active_job ?? result.last_job
+        if (previous.current && next && (previous.current.id !== next.id || previous.current.deleted !== next.deleted || previous.current.state !== next.state)) changedRef.current()
+        previous.current = next; setJob(next); setError('')
+      } catch (err) { if (!ctrl.signal.aborted) setError(message(err)) }
+    }
+    void load()
+    const timer = window.setInterval(() => void load(), 2000)
+    return () => { ctrl.abort(); clearInterval(timer) }
+  }, [])
+  return <>
+    <div className="cleanup-toolbar">
+      <button className="secondary danger" disabled={pending(job)} onClick={() => setOpen(true)}><Eraser />批量清理</button>
+      {job && <details className="cleanup-details"><summary>{states[job.state]} · 已清理 {job.deleted} 条 · 跳过 {job.skipped} 条</summary><JobResult job={job} /></details>}
+    </div>
+    {error && <Problem text={error} />}
+    {job?.state === 'failed' && <Problem text="上次清理未全部完成，已完成的批次已保存。请查看服务日志后重新预览。" />}
+    {open && <CleanupDialog sites={sites} initialSite={siteID} initialAccount={accountID} close={() => setOpen(false)} started={next => { previous.current = next; setJob(next); setOpen(false); changedRef.current() }} />}
+  </>
+}
+
+function CleanupDialog({ sites, initialSite, initialAccount, close, started }: {
+  sites: SiteView[]; initialSite: string; initialAccount: string; close: () => void; started: (job: CleanupJob) => void
+}) {
+  const [site, setSite] = useState(sites.some(s => s.site_id === initialSite) ? initialSite : '')
+  const [account, setAccount] = useState(sites.find(s => s.site_id === initialSite)?.accounts.some(a => a.account_id === initialAccount) ? initialAccount : '')
+  const [mode, setMode] = useState('days')
+  const [days, setDays] = useState('30')
+  const [before, setBefore] = useState('')
+  const [preview, setPreview] = useState<CleanupJob | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const editedDays = useRef(false)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    api<CleanupSettings>(settingsPath, 'GET', undefined, ctrl.signal)
+      .then(result => { if (!ctrl.signal.aborted && !editedDays.current) setDays(String(result.retention_days)) })
+      .catch(() => { /* The manual default remains usable if settings cannot be read. */ })
+    return () => ctrl.abort()
+  }, [])
+  const selected = sites.find(s => s.site_id === site)
+  const scopeName = selected ? selected.name + (account ? ' / ' + (selected.accounts.find(a => a.account_id === account)?.name ?? account) : ' / 全部账号') : '全部站点 / 全部账号'
+  return <Modal title="批量清理签到记录" close={() => { if (!busy) close() }}>
+    <form className="form-body" onSubmit={async event => {
+      event.preventDefault()
+      if (busy) return
+      setBusy(true); setError('')
+      try {
+        if (preview) started(await api<CleanupJob>('/runs/cleanup', 'POST', { preview_id: preview.id }))
+        else setPreview(await api<CleanupJob>('/runs/cleanup/preview', 'POST', { site_id: site, account_id: account, ...(mode === 'days' ? { older_than_days: Number(days) } : { before_date: before }) }))
+      } catch (err) { setError(message(err)) }
+      finally { setBusy(false) }
+    }}>
+      {!preview ? <>
+        <div className="form-grid">
+          <label className="field">站点<select value={site} disabled={busy} onChange={e => { setSite(e.target.value); setAccount('') }}><option value="">全部站点</option>{sites.map(s => <option key={s.site_id} value={s.site_id}>{s.name}</option>)}</select></label>
+          <label className="field">账号<select value={account} disabled={busy || !selected} onChange={e => setAccount(e.target.value)}><option value="">全部账号</option>{selected?.accounts.map(a => <option key={a.account_id} value={a.account_id}>{a.name}</option>)}</select></label>
+        </div>
+        <label className="field">清理范围<select value={mode} disabled={busy} onChange={e => setMode(e.target.value)}><option value="days">清理 N 天前的记录</option><option value="date">清理指定日期之前的记录</option></select></label>
+        {mode === 'days' ? <DaysInput value={days} change={value => { editedDays.current = true; setDays(value) }} disabled={busy} /> : <label className="field">截止日期<input type="date" required value={before} disabled={busy} onChange={e => setBefore(e.target.value)} /><small>严格早于此日期，当天和未来记录始终保留。</small></label>}
+        <p className="hint">按业务日期批量清理所有符合条件的记录，覆盖全部分页。账号配置、余额快照和通知投递历史保留。</p>
+      </> : <>
+        <p><strong>清理范围：{scopeName}</strong></p>
+        <div className="cleanup-cutoffs">{preview.cutoffs.map(c => <p key={c.timezone}>{c.timezone}：清理 {c.before_date} 之前的记录（不含当天）</p>)}</div>
+        <p className="cleanup-count">匹配 {preview.matched} 条 · 可清理 <strong>{preview.eligible}</strong> 条</p>
+        <SkipDetails job={preview} />
+        <p className="hint">永久删除这些签到记录及其请求、验证详情，包括已停止重试的失败、需处理和结果未知记录，无法撤销或继续核对。清理会影响对应日期的历史统计。</p>
+        <p className="hint">预览有效期为 15 分钟。执行前会重新检查任务状态，实际数量可能减少；关闭页面后后台继续执行。</p>
+      </>}
+      {error && <Problem text={error} />}
+      <footer className="modal-footer">
+        <button className="secondary" type="button" disabled={busy} onClick={close}>取消</button>
+        {preview && <button className="secondary" type="button" disabled={busy} onClick={() => { setPreview(null); setError('') }}>重新选择</button>}
+        <button className={preview ? 'secondary danger' : 'primary'} disabled={busy || !!preview && preview.eligible === 0}>{busy && <LoaderCircle className="spin" />}{busy ? '处理中…' : preview ? '确认清理' : '预览清理范围'}</button>
+      </footer>
+    </form>
+  </Modal>
+}

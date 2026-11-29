@@ -172,8 +172,12 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 总览余额快照 | `GET /api/v1/overview` 的 `balances` 按账号 ID 返回同一批本地快照。`balance_at` 是最近一次成功读取美元余额的 Unix 秒。手动、批量、定时任务首次落库为 `signed` 或提交后核实为 `confirmed` 时更新。签前发现已签、重复执行、签到失败和待核实均保留原余额。签后余额读取失败时返回 `reason`，有上次可信金额时返回原金额、时间和 `stale: true` |
 | 触发站点或账号签到 | `POST /api/v1/sites/{siteID}/runs`、`POST /api/v1/sites/{siteID}/accounts/{accountID}/runs` |
 | 历史、单次尝试、结果核对 | `GET /api/v1/runs?site_id=...&account_id=...&day=...`、`GET /api/v1/runs/{runID}`、`POST /api/v1/runs/{runID}/verify` |
+| 自动清理配置和任务状态 | `GET/PUT /api/v1/settings/history-cleanup`。保存传 `enabled`、`retention_days`、`revision`，返回当前策略、下次执行时间、正在执行和最近完成的任务。默认关闭，清理天数为 30 |
+| 手动批量清理 | `POST /api/v1/runs/cleanup/preview` 传可选 `site_id`、`account_id`，以及二选一的 `older_than_days` 或 `before_date`。预览返回固定范围、数量、跳过原因及 `id`；15 分钟内用 `POST /api/v1/runs/cleanup` 传 `preview_id` 确认，返回 202。`GET /api/v1/runs/cleanup/{jobID}` 查询进度 |
 
 所有嵌套账号操作都按 `site_id + account_id` 查找，归属不符返回 404。首次创建站点或账号返回 201。手动触发同步返回 200、逐账号任务 ID、当前状态及本次新增奖励。已存在的当日任务复用原 ID。配置冲突返回 409，参数无效返回 400。业务错误写入对应账号的任务。历史列表按 `offset` 和 `limit` 分页。接口默认每页 30 条，`limit` 可设为 1 至 100。响应包含本页的 `items`、筛选后的总条数 `total` 和是否还有下一页 `has_more`。
+
+数据库 v22 增加清理配置、任务和候选记录快照。后台每 2 秒检查到期策略或手动任务，数据库租约和唯一索引保证最多一项清理任务执行，每批最多 500 条。预览记录可删除的任务 ID 集合，执行时在删除事务内重新校验租约、状态、当日保护和通知状态。未结束任务、开放通知批次、未消费通知变更及待发送/重试投递会跳过。通知投递解除可空的 `run_id` 引用并保留消息快照，混合批次继续保留其他成员。请求尝试表使用不重用的自增编号，迁移保留原编号并以已有余额引用的编号作为下限，避免历史清空后阻止新余额更新或混淆登录会话。
 
 New API 保留原始 `reward_quota`。已确认记录的 `reward_value` 为十进制字符串，`reward_source` 为 `quota_usd` 时表示确认时的美元金额，`current_rate_usd` 表示按当前比例换算的金额，`quota` 表示缺少可靠比例时的原始额度。批量结果的 `new_reward_usd` 汇总本次新签的 New API 美元奖励，任一笔新领奖励无法换算时返回 `null`。
 

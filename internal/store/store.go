@@ -77,6 +77,9 @@ var notificationsMigration string
 //go:embed migrations/021_run_ids.sql
 var runIDsMigration string
 
+//go:embed migrations/022_history_cleanup.sql
+var historyCleanupMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -256,7 +259,12 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, runIDsMigration); err != nil {
 			return nil, err
 		}
+		fallthrough
 	case 21:
+		if _, err = tx.ExecContext(ctx, historyCleanupMigration); err != nil {
+			return nil, err
+		}
+	case 22:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

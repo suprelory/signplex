@@ -94,22 +94,44 @@ func (c Config) deleteAccounts(ctx context.Context, tx *sql.Tx, siteID, accountI
 		"DELETE FROM notification_deliveries WHERE id IN (SELECT id FROM removed_deliveries)",
 		"DELETE FROM notification_run_changes WHERE run_id IN (SELECT id FROM removed_runs)",
 		"DELETE FROM notification_batch_members WHERE run_id IN (SELECT id FROM removed_runs)",
-		"DELETE FROM verification_tasks WHERE run_id IN (SELECT id FROM removed_runs)",
-		"DELETE FROM attempts WHERE run_id IN (SELECT id FROM removed_runs)",
-		"DELETE FROM runs WHERE id IN (SELECT id FROM removed_runs)",
-		"DELETE FROM accounts WHERE id IN (SELECT id FROM removed_accounts)",
 	} {
 		if _, err = tx.ExecContext(ctx, deletionScope+query, siteID, accountID, accountID); err != nil {
 			return err
 		}
 	}
+	rows, err = tx.QueryContext(ctx, deletionScope+"SELECT id FROM removed_runs", siteID, accountID, accountID)
+	if err != nil {
+		return err
+	}
+	var runIDs []int64
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		runIDs = append(runIDs, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	if err = DeleteRunRecords(ctx, tx, runIDs); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, deletionScope+"DELETE FROM accounts WHERE id IN (SELECT id FROM removed_accounts)", siteID, accountID, accountID); err != nil {
+		return err
+	}
 	for _, batch := range batches {
 		if _, err = tx.ExecContext(ctx, `DELETE FROM notification_batch_targets WHERE batch_id=?
- AND NOT EXISTS(SELECT 1 FROM notification_batch_members WHERE batch_id=?)`, batch, batch); err != nil {
+ AND NOT EXISTS(SELECT 1 FROM notification_batch_members WHERE batch_id=?)
+ AND NOT EXISTS(SELECT 1 FROM notification_deliveries WHERE batch_id=?)`, batch, batch, batch); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM notification_batches WHERE id=?
- AND NOT EXISTS(SELECT 1 FROM notification_batch_members WHERE batch_id=?)`, batch, batch); err != nil {
+ AND NOT EXISTS(SELECT 1 FROM notification_batch_members WHERE batch_id=?)
+ AND NOT EXISTS(SELECT 1 FROM notification_deliveries WHERE batch_id=?)`, batch, batch, batch); err != nil {
 			return err
 		}
 	}

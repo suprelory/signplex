@@ -20,6 +20,7 @@ import (
 	"signplex/internal/checkin"
 	"signplex/internal/customhttp"
 	"signplex/internal/diagnostics"
+	"signplex/internal/historycleanup"
 	"signplex/internal/notification"
 	"signplex/internal/secret"
 	"signplex/internal/service"
@@ -56,6 +57,8 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 			r.Delete("/proxies/{proxy}", s.deleteProxy)
 			r.Get("/settings", s.settings)
 			r.Put("/settings", s.updateSettings)
+			r.Get("/settings/history-cleanup", s.historyCleanupSettings)
+			r.Put("/settings/history-cleanup", s.saveHistoryCleanupSettings)
 			r.Get("/notification-channels", s.notificationChannels)
 			r.Post("/notification-channels", s.saveNotificationChannel)
 			r.Patch("/notification-channels/{channel}", s.saveNotificationChannel)
@@ -92,6 +95,9 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 				})
 			})
 			r.Get("/runs", s.history)
+			r.Post("/runs/cleanup/preview", s.previewHistoryCleanup)
+			r.Post("/runs/cleanup", s.startHistoryCleanup)
+			r.Get("/runs/cleanup/{job}", s.historyCleanupJob)
 			r.Get("/runs/{run}", s.detail)
 			r.Post("/runs/{run}/verify", s.verify)
 		})
@@ -148,7 +154,8 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts), errors.Is(err, service.ErrDeletionBusy),
 		errors.Is(err, service.ErrProxyInUse), errors.Is(err, service.ErrProxyChanged), errors.Is(err, service.ErrProxyName),
 		errors.Is(err, service.ErrPlatformDisabled), errors.Is(err, service.ErrPlatformChanged),
-		errors.Is(err, notification.ErrChanged), errors.Is(err, notification.ErrRetry):
+		errors.Is(err, notification.ErrChanged), errors.Is(err, notification.ErrRetry),
+		errors.Is(err, historycleanup.ErrBusy), errors.Is(err, historycleanup.ErrChanged), errors.Is(err, historycleanup.ErrPreviewExpired):
 		fail(w, 409, err.Error())
 	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
 		fail(w, 400, "引用的配置不存在，请刷新后重新选择")

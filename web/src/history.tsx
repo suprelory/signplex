@@ -14,6 +14,7 @@ import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import type { Controls } from './ui'
 import { verificationResults } from './verification-platforms'
+import { HistoryCleanup } from './history-cleanup'
 
 function reward(run: Run) {
   const value = run.reward_value
@@ -42,6 +43,7 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
   const [day, setDay] = useState('')
   const [result, setResult] = useState<{ query: string; data: Page } | null>(null)
   const [error, setError] = useState('')
+  const [cleanupRevision, setCleanupRevision] = useState(0)
   const selected = sites.find((s) => s.site_id === site)
   const paging = usePagination(result?.data.total)
   const query = new URLSearchParams({
@@ -59,7 +61,7 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
         if (!ctrl.signal.aborted) setError(message(err))
       })
     return () => ctrl.abort()
-  }, [query, revision])
+  }, [query, revision, cleanupRevision])
   function filter(change: () => void) {
     setResult(null)
     paging.setPage(1)
@@ -67,7 +69,13 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
   }
   return (
     <>
-      <PageHead title="执行记录" sub="按业务日期查询签到结果，查看每个任务的请求与回执" />
+      <PageHead title="执行记录" sub="按业务日期查询签到结果，查看每个任务的请求与回执">
+        <HistoryCleanup sites={sites} siteID={site} accountID={account} changed={() => {
+          paging.setPage(1)
+          setCleanupRevision(n => n + 1)
+          ui.act('history-cleanup-refresh', async () => {})
+        }} />
+      </PageHead>
       <section className="panel">
         <PanelHead title="签到记录" icon={ClipboardList} />
         <div className="filters">

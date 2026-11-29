@@ -25,6 +25,7 @@ func TestV1SettingsMigrationPreservesAccount(t *testing.T) {
 	}
 	// Recreate the v0.0.1 schema with its existing data and matching master key.
 	if _, err = db.DB.Exec(`DROP TRIGGER notification_run_result;
+DROP TABLE history_cleanup_items; DROP TABLE history_cleanup_jobs; DROP TABLE history_cleanup_settings; DROP INDEX runs_cleanup_date;
 DROP TRIGGER remember_run_id; ALTER TABLE settings DROP COLUMN last_run_id;
 DROP TABLE notification_delivery_attempts; DROP TABLE notification_deliveries; DROP TABLE notification_run_changes;
 DROP TABLE notification_batch_targets; DROP TABLE notification_batch_members; DROP TABLE notification_batches;

@@ -46,7 +46,7 @@ func TestCustomHTTPUpgradePreservesSitesAndAttempts(t *testing.T) {
 	}
 	defer db.DB.Close()
 	var n int
-	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 21 {
+	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 22 {
 		t.Fatal(n, err)
 	}
 	if err := db.DB.QueryRow("SELECT COUNT(*) FROM accounts a JOIN sites s ON s.id=a.site_id WHERE s.kind=s.id AND a.token_box=X'1234' AND a.credential_version=2 AND a.balance_revision=5 AND a.custom_credential_fields IS NULL").Scan(&n); err != nil || n != 4 {

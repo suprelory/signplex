@@ -17,6 +17,7 @@ import (
 	"signplex/internal/api"
 	"signplex/internal/checkin"
 	"signplex/internal/diagnostics"
+	"signplex/internal/historycleanup"
 	"signplex/internal/newapi"
 	"signplex/internal/notification"
 	"signplex/internal/service"
@@ -113,6 +114,11 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 	scheduled := make(chan struct{})
 	go func() { defer close(scheduled); scheduleDue(lifetime, runner) }()
 	refreshed := make(chan struct{})
+	cleaned := make(chan struct{})
+	go func() {
+		defer close(cleaned)
+		historycleanup.Manager{Config: config}.Run(lifetime)
+	}()
 	notified := make(chan struct{})
 	go func() {
 		defer close(notified)
@@ -139,6 +145,7 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 	<-scheduled
 	<-refreshed
 	<-notified
+	<-cleaned
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

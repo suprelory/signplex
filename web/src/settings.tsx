@@ -7,6 +7,7 @@ import type { Controls } from './ui'
 import { ProxiesPanel } from './proxies'
 import { VerificationPlatformsPanel } from './verification-platforms'
 import { NotificationsPanel } from './notifications'
+import { HistoryCleanupSettings } from './history-cleanup'
 
 type Settings = { user_agent: string }
 
@@ -73,6 +74,7 @@ export function GlobalSettings({ revision, sites, asOf, refresh, ui }: {
           </button>
         </div>
       </form>
+      <HistoryCleanupSettings revision={revision} ui={ui} />
       <VerificationPlatformsPanel revision={revision} ui={ui} />
       <NotificationsPanel sites={sites} revision={revision} refresh={refresh} ui={ui} />
       <ProxiesPanel sites={sites} asOf={asOf} refresh={refresh} ui={ui} />
