@@ -6,6 +6,7 @@
 @import 'sonner/dist/styles.css' layer(components);
 @import './styles.css' layer(components);
 @import './components.css' layer(components);
+@import './settings.css' layer(components);
 @import 'tailwindcss/utilities.css' layer(utilities) source(none);
 
 @source '../index.html';

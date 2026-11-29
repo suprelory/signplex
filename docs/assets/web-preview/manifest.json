@@ -1,0 +1,244 @@
+{
+  "baseCommit": "eb0ad88",
+  "workingTreeChanges": true,
+  "capturedAt": "2026-11-29T12:42:56.438Z",
+  "demoTime": "2026-11-29T09:35:00+08:00",
+  "screenshots": [
+    {
+      "group": "desktop",
+      "id": "01-login",
+      "title": "登录",
+      "file": "desktop/01-login.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "desktop",
+      "id": "02-dashboard",
+      "title": "签到总览",
+      "file": "desktop/02-dashboard.png",
+      "width": 1440,
+      "height": 1085
+    },
+    {
+      "group": "desktop",
+      "id": "03-sites",
+      "title": "站点与账号",
+      "file": "desktop/03-sites.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "desktop",
+      "id": "04-site-detail",
+      "title": "站点详情",
+      "file": "desktop/04-site-detail.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "desktop",
+      "id": "05-accounts",
+      "title": "账号总览",
+      "file": "desktop/05-accounts.png",
+      "width": 1440,
+      "height": 1326
+    },
+    {
+      "group": "desktop",
+      "id": "06-history",
+      "title": "执行记录",
+      "file": "desktop/06-history.png",
+      "width": 1440,
+      "height": 1084
+    },
+    {
+      "group": "desktop",
+      "id": "07-settings",
+      "title": "全局设置 · 网络设置",
+      "file": "desktop/07-settings.png",
+      "width": 1440,
+      "height": 1021
+    },
+    {
+      "group": "desktop",
+      "id": "09-cleanup-settings",
+      "title": "全局设置 · 记录清理",
+      "file": "desktop/09-cleanup-settings.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "desktop",
+      "id": "10-verification-settings",
+      "title": "全局设置 · 验证平台",
+      "file": "desktop/10-verification-settings.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "desktop",
+      "id": "11-notification-settings",
+      "title": "全局设置 · 消息通知",
+      "file": "desktop/11-notification-settings.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "desktop",
+      "id": "08-notifications",
+      "title": "通知投递历史",
+      "file": "desktop/08-notifications.png",
+      "width": 1440,
+      "height": 1000,
+      "thumbnail": "desktop/thumb-08-notifications.png"
+    },
+    {
+      "group": "dialogs",
+      "id": "01-site-editor",
+      "title": "添加站点",
+      "file": "dialogs/01-site-editor.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "dialogs",
+      "id": "02-account-editor",
+      "title": "添加账号",
+      "file": "dialogs/02-account-editor.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "dialogs",
+      "id": "03-run-detail",
+      "title": "签到任务详情",
+      "file": "dialogs/03-run-detail.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "dialogs",
+      "id": "04-cleanup-preview",
+      "title": "批量清理预览",
+      "file": "dialogs/04-cleanup-preview.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "dialogs",
+      "id": "05-channel-editor",
+      "title": "添加通知渠道",
+      "file": "dialogs/05-channel-editor.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "dialogs",
+      "id": "06-delete-confirmation",
+      "title": "删除站点确认",
+      "file": "dialogs/06-delete-confirmation.png",
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "group": "mobile",
+      "id": "01-login",
+      "title": "登录",
+      "file": "mobile/01-login.png",
+      "width": 390,
+      "height": 844,
+      "thumbnail": "mobile/thumb-01-login.png"
+    },
+    {
+      "group": "mobile",
+      "id": "02-dashboard",
+      "title": "签到总览",
+      "file": "mobile/02-dashboard.png",
+      "width": 390,
+      "height": 1404,
+      "thumbnail": "mobile/thumb-02-dashboard.png"
+    },
+    {
+      "group": "mobile",
+      "id": "03-sites",
+      "title": "站点与账号",
+      "file": "mobile/03-sites.png",
+      "width": 390,
+      "height": 859,
+      "thumbnail": "mobile/thumb-03-sites.png"
+    },
+    {
+      "group": "mobile",
+      "id": "04-site-detail",
+      "title": "站点详情",
+      "file": "mobile/04-site-detail.png",
+      "width": 390,
+      "height": 1586,
+      "thumbnail": "mobile/thumb-04-site-detail.png"
+    },
+    {
+      "group": "mobile",
+      "id": "05-accounts",
+      "title": "账号总览",
+      "file": "mobile/05-accounts.png",
+      "width": 390,
+      "height": 3327,
+      "thumbnail": "mobile/thumb-05-accounts.png"
+    },
+    {
+      "group": "mobile",
+      "id": "06-history",
+      "title": "执行记录",
+      "file": "mobile/06-history.png",
+      "width": 390,
+      "height": 1223,
+      "thumbnail": "mobile/thumb-06-history.png"
+    },
+    {
+      "group": "mobile",
+      "id": "07-settings",
+      "title": "全局设置 · 网络设置",
+      "file": "mobile/07-settings.png",
+      "width": 390,
+      "height": 1218,
+      "thumbnail": "mobile/thumb-07-settings.png"
+    },
+    {
+      "group": "mobile",
+      "id": "09-cleanup-settings",
+      "title": "全局设置 · 记录清理",
+      "file": "mobile/09-cleanup-settings.png",
+      "width": 390,
+      "height": 1033,
+      "thumbnail": "mobile/thumb-09-cleanup-settings.png"
+    },
+    {
+      "group": "mobile",
+      "id": "10-verification-settings",
+      "title": "全局设置 · 验证平台",
+      "file": "mobile/10-verification-settings.png",
+      "width": 390,
+      "height": 1390,
+      "thumbnail": "mobile/thumb-10-verification-settings.png"
+    },
+    {
+      "group": "mobile",
+      "id": "11-notification-settings",
+      "title": "全局设置 · 消息通知",
+      "file": "mobile/11-notification-settings.png",
+      "width": 390,
+      "height": 1043,
+      "thumbnail": "mobile/thumb-11-notification-settings.png"
+    },
+    {
+      "group": "mobile",
+      "id": "08-notifications",
+      "title": "通知投递历史",
+      "file": "mobile/08-notifications.png",
+      "width": 390,
+      "height": 1461,
+      "thumbnail": "mobile/thumb-08-notifications.png"
+    }
+  ]
+}

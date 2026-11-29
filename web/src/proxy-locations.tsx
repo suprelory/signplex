@@ -17,8 +17,9 @@ function latest(proxy: ProxyConfig, reading?: Reading) {
   return proxy.location
 }
 
-export function useProxyLocations(proxies: ProxyConfig[], asOf: number) {
-  const available = usePageActive()
+export function useProxyLocations(proxies: ProxyConfig[], asOf: number, enabled = true) {
+  const pageActive = usePageActive()
+  const available = pageActive && enabled
   const [readings, setReadings] = useState<Record<string, Reading>>({})
   const requests = useRef(new Map<string, { revision: number; controller: AbortController }>())
   const load = useCallback(async (proxy: ProxyConfig, force: boolean) => {
@@ -80,7 +81,7 @@ export function useProxyLocations(proxies: ProxyConfig[], asOf: number) {
 
 const countries = new Intl.DisplayNames(['zh-CN'], { type: 'region' })
 
-export function LocationValue({ proxy, reading }: { proxy: ProxyConfig; reading?: Reading }) {
+export function LocationValue({ proxy, reading, compact = false }: { proxy: ProxyConfig; reading?: Reading; compact?: boolean }) {
   const location = latest(proxy, reading)
   const current = reading?.revision === proxy.revision ? reading : undefined
   const requestError = current?.error
@@ -91,7 +92,7 @@ export function LocationValue({ proxy, reading }: { proxy: ProxyConfig; reading?
     <>
       <span>{location?.exit_ip ? place || '地区未知' : current?.pending ? '正在定位…' : error ? '暂未取得位置' : '待定位'}</span>
       {location?.exit_ip && <small className="font-mono">{location.exit_ip}</small>}
-      {location?.observed_at && <small>{error ? '上次定位' : '定位时间'} · {clock(location.observed_at, undefined, 'full')}</small>}
+      {location?.observed_at && (compact ? <details className="proxy-location-details"><summary>定位详情</summary><small>{error ? '上次定位' : '定位时间'} · {clock(location.observed_at, undefined, 'full')}</small></details> : <small>{error ? '上次定位' : '定位时间'} · {clock(location.observed_at, undefined, 'full')}</small>)}
       {error && <small className="proxy-error">{error}</small>}
     </>
   )

@@ -2,6 +2,8 @@
 [data-slot='button'],
 [data-slot='badge'],
 [data-slot='checkbox'],
+[data-slot='switch'],
+[data-slot='dropdown-menu-content'],
 [data-slot='input'],
 [data-slot='textarea'],
 [data-slot='native-select'],

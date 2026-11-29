@@ -1,8 +1,8 @@
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
 import { Card } from '@/components/ui/card'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Bell, History, Pencil, Plus, Send, Trash2 } from 'lucide-react'
+import { ArrowLeft, Bell, History, MoreHorizontal, Pencil, Plus, Send, Trash2 } from 'lucide-react'
 import { api, clock, message } from './api'
 import type { SiteView } from './api'
 import { FormEnd, useSave } from '@/components/form'
@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Checkbox } from '@/components/ui/checkbox'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { usePolling } from '@/hooks/use-polling'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
 
@@ -43,7 +44,7 @@ interface Delivery {
 }
 interface DeliveryPage { items: Delivery[]; total: number; has_more: boolean }
 
-export function NotificationsPanel() {
+export function NotificationsPanel({ active = true }: { active?: boolean }) {
   const sites = useSites()
   const revision = useWorkspaceStore(state => state.revision)
   const refresh = useWorkspaceStore(state => state.refresh)
@@ -53,6 +54,8 @@ export function NotificationsPanel() {
   const [editor, setEditor] = useState<Channel | 'new' | null>(null)
   const [detail, setDetail] = useState('')
   const [showHistory, setShowHistory] = useState(false)
+  const [menuID, setMenuID] = useState('')
+  useEffect(() => { if (!active) { setEditor(null); setDetail(''); setMenuID('') } }, [active])
   const [channelID, setChannelID] = useState('')
   const [state, setState] = useState('')
   const [batchID, setBatchID] = useState('')
@@ -72,12 +75,12 @@ export function NotificationsPanel() {
     const next = await api<Channel[]>('/notification-channels', 'GET', undefined, signal)
     if (!signal.aborted) { setChannels(next); setLoaded(true); setChannelError('') }
     return 30000
-  }, [revision], { enabled: !busy, onError: err => setChannelError(message(err)) })
+  }, [revision], { enabled: active && !busy, onError: err => setChannelError(message(err)) })
   usePolling(async signal => {
     const data = await api<DeliveryPage>('/notification-deliveries?' + query, 'GET', undefined, signal)
     if (!signal.aborted) { setResult({ query, data }); setHistoryError('') }
     return data.items.some(item => delivering(item.state)) ? 5000 : 30000
-  }, [revision, query], { enabled: showHistory && !busy && !filtering, onError: err => setHistoryError(message(err)) })
+  }, [revision, query], { enabled: active && showHistory && !busy && !filtering, onError: err => setHistoryError(message(err)) })
   async function act(work: () => Promise<void>) {
     if (busy) return
     setBusy(true); setError('')
@@ -85,31 +88,35 @@ export function NotificationsPanel() {
   }
   function filter(set: (value: string) => void, value: string) { set(value); setResult(null); setHistoryError(''); paging.setPage(1) }
   return <Card asChild><section className="panel notification-panel">
-    <PanelHead title="通知渠道" icon={Bell}>
+    <PanelHead title={showHistory ? '通知投递历史' : '通知渠道'} sub={showHistory ? '查询消息投递结果、失败原因与重试进度' : '接收签到汇总、异常提醒与恢复通知'} icon={showHistory ? History : Bell}>
       <div className="head-actions">
-        <Button variant="outline" size="sm" onClick={() => setShowHistory(v => !v)}><History />投递历史</Button>
-        <Button variant="outline" size="sm" onClick={() => setEditor('new')}><Plus />添加渠道</Button>
+        <Button variant="outline" size="sm" onClick={() => setShowHistory(v => !v)}>{showHistory ? <ArrowLeft /> : <History />}{showHistory ? '返回渠道' : '投递历史'}</Button>
+        {!showHistory && <Button size="sm" onClick={() => setEditor('new')}><Plus />添加渠道</Button>}
       </div>
     </PanelHead>
     {error && <Problem text={error} />}
     {channelError && <Problem text={channelError} />}
-    {!loaded ? <p className="notification-intro hint">正在读取通知渠道…</p> : channels.length ? <div className="table-scroll">
-      <Table className="notification-table"><TableHeader><TableRow><TableHead>渠道</TableHead><TableHead>订阅</TableHead><TableHead>最近投递</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>
+    {!showHistory && (!loaded ? <p className="notification-intro hint">正在读取通知渠道…</p> : channels.length ? <div className="table-scroll">
+      <Table className="notification-table channel-table"><TableHeader><TableRow><TableHead>渠道</TableHead><TableHead>订阅</TableHead><TableHead>最近投递</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>
         {channels.map(c => <TableRow key={c.id}>
           <TableCell><strong>{c.name}</strong><small>{kinds[c.kind]} · <Enabled on={c.enabled} /></small><small>{c.target_summary}</small></TableCell>
-          <TableCell><span>{c.site_scope === 'all' ? '全部站点' : `${c.site_ids.length} 个站点`}</span><small>{c.triggers.map(t => t === 'manual' ? '手动签到' : '定时签到').join(' · ')}</small><small>{c.events.map(e => events[e]).join(' · ')}</small></TableCell>
-          <TableCell><span>{c.last_success_at ? clock(c.last_success_at, undefined, true) : '暂无成功记录'}</span>{c.last_error_code && <small>{errorText(c.last_error_code)}</small>}</TableCell>
+          <TableCell data-label="订阅"><span>{c.site_scope === 'all' ? '全部站点' : `${c.site_ids.length} 个站点`}</span><small>{c.triggers.map(t => t === 'manual' ? '手动签到' : '定时签到').join(' · ')}</small><small className="notification-events">{c.events.map(e => <span key={e}>{events[e]}</span>)}</small></TableCell>
+          <TableCell data-label="最近投递"><span>{c.last_success_at ? clock(c.last_success_at, undefined, true) : '暂无成功记录'}</span>{c.last_error_code && <small>{errorText(c.last_error_code)}</small>}</TableCell>
           <TableCell><div className="head-actions">
             <Button variant="ghost" size="inline" disabled={busy} onClick={() => void act(async () => { const result = await api<{ delivery_id: string }>('/notification-channels/' + c.id + '/test', 'POST'); setDetail(result.delivery_id); ui.notify('测试消息已排入发送队列') })}><Send />测试</Button>
-            <Button variant="ghost" size="inline" disabled={busy} onClick={() => void act(async () => { await api('/notification-channels/' + c.id, 'PATCH', { revision: c.revision, enabled: !c.enabled }) })}>{c.enabled ? '停用' : '启用'}</Button>
             <Button variant="ghost" size="inline" disabled={busy} onClick={() => setEditor(c)}><Pencil />编辑</Button>
-            <Button variant="destructive-ghost" size="inline" disabled={busy} onClick={() => ui.confirm({ title: '删除通知渠道', description: '删除通知渠道「' + c.name + '」并取消尚未完成的投递？', actionLabel: '确认删除渠道', work: async () => { await api('/notification-channels/' + c.id + '?revision=' + c.revision, 'DELETE'); ui.notify('通知渠道已删除') } })}><Trash2 />删除</Button>
+            <DropdownMenu open={active && menuID === c.id} onOpenChange={open => setMenuID(open ? c.id : '')}><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" disabled={busy} aria-label={'更多操作：' + c.name}><MoreHorizontal /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void act(async () => { await api('/notification-channels/' + c.id, 'PATCH', { revision: c.revision, enabled: !c.enabled }) })}>{c.enabled ? '停用渠道' : '启用渠道'}</DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => ui.confirm({ title: '删除通知渠道', description: '删除通知渠道「' + c.name + '」并取消尚未完成的投递？', actionLabel: '确认删除渠道', work: async () => { await api('/notification-channels/' + c.id + '?revision=' + c.revision, 'DELETE'); ui.notify('通知渠道已删除') } })}><Trash2 />删除渠道</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div></TableCell>
         </TableRow>)}
       </TableBody></Table>
-    </div> : <Empty icon={Bell} title="还没有通知渠道" detail="添加接收端并发送测试消息，启用后接收新签到任务的汇总和异常提醒。" />}
+    </div> : <Empty icon={Bell} title="还没有通知渠道" detail="添加接收端并发送测试消息，启用后接收新签到任务的汇总和异常提醒。" />)}
     {showHistory && <div className="notification-history">
-      <h3>投递历史</h3>
       <div className="notification-filters">
         <label className="field">渠道<NativeSelect value={channelID} onChange={e => filter(setChannelID, e.target.value)}><option value="">全部渠道（含已删除）</option>{channels.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</NativeSelect></label>
         <label className="field">状态<NativeSelect value={state} onChange={e => filter(setState, e.target.value)}><option value="">全部状态</option>{Object.entries(states).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</NativeSelect></label>
@@ -119,14 +126,14 @@ export function NotificationsPanel() {
       {historyError && <Problem text={historyError} />}
       {!page ? <p className="hint" role="status">正在读取投递记录…</p> : page.items.length ? <div className="table-scroll"><Table className="notification-table"><TableHeader><TableRow><TableHead>消息</TableHead><TableHead>状态</TableHead><TableHead>时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{page.items.map(d => <TableRow key={d.id}>
         <TableCell><strong>{d.channel_name}</strong><small>{events[d.kind]}{d.run_id && ` · 任务 #${d.run_id}`}</small></TableCell>
-        <TableCell>{states[d.state]}<small>{d.attempts} 次尝试{d.http_status && ` · HTTP ${d.http_status}`}</small>{d.error_code && <small>{errorText(d.error_code)}</small>}</TableCell>
-        <TableCell>{clock(d.created_at, undefined, true)}{d.state === 'retry_wait' && <small>重试：{clock(d.next_attempt_at, undefined, true)}</small>}</TableCell>
+        <TableCell data-label="状态">{states[d.state]}<small>{d.attempts} 次尝试{d.http_status && ` · HTTP ${d.http_status}`}</small>{d.error_code && <small>{errorText(d.error_code)}</small>}</TableCell>
+        <TableCell data-label="时间">{clock(d.created_at, undefined, true)}{d.state === 'retry_wait' && <small>重试：{clock(d.next_attempt_at, undefined, true)}</small>}</TableCell>
         <TableCell><div className="head-actions"><Button variant="ghost" size="inline" onClick={() => setDetail(d.id)}>详情</Button>{d.can_retry && <Button variant="ghost" size="inline" disabled={busy} onClick={() => void act(async () => { await api('/notification-deliveries/' + d.id + '/retry', 'POST') })}>重投</Button>}</div></TableCell>
       </TableRow>)}</TableBody></Table></div> : <p className="hint">暂无符合条件的投递记录。</p>}
       <Pagination {...paging} />
     </div>}
-    {editor && <ChannelEditor channel={editor === 'new' ? undefined : editor} sites={sites} close={() => setEditor(null)} saved={() => { setEditor(null); void refresh(); ui.notify('通知渠道已保存') }} />}
-    {detail && <DeliveryDetail key={detail} id={detail} close={() => setDetail('')} />}
+    {editor && active && <ChannelEditor channel={editor === 'new' ? undefined : editor} sites={sites} close={() => setEditor(null)} saved={() => { setEditor(null); void refresh(); ui.notify('通知渠道已保存') }} />}
+    {detail && active && <DeliveryDetail key={detail} id={detail} close={() => setDetail('')} />}
   </section></Card>
 }
 

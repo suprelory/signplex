@@ -1,14 +1,16 @@
 import { Card } from '@/components/ui/card'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { ShieldCheck } from 'lucide-react'
+import { KeyRound, ShieldCheck } from 'lucide-react'
 import { api, clock, label, message } from './api'
-import { PanelHead, Problem } from './ui'
+import { Problem } from './ui'
 import { useControls, useUIStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
+import { Badge } from '@/components/ui/badge'
+import { SettingsActions, SettingsDetails } from '@/components/settings-form'
 import { usePolling } from '@/hooks/use-polling'
 import { verificationResults } from '@/lib/verification-labels'
 
@@ -36,6 +38,7 @@ function PlatformForm({ platform: p, updated, reload }: {
   const [enabledDraft, setEnabledDraft] = useState<boolean | null>(null)
   const [key, setKey] = useState('')
   const [testing, setTesting] = useState(false)
+  const [configuring, setConfiguring] = useState(!p.has_api_key)
   const name = names[p.provider]
   const url = path + '/' + p.provider
   const enabled = enabledDraft ?? p.enabled
@@ -51,6 +54,7 @@ function PlatformForm({ platform: p, updated, reload }: {
       }))
       setEnabledDraft(null)
       setKey('')
+      setConfiguring(false)
       ui.notify(name + ' 设置已保存')
     })
   }
@@ -59,6 +63,7 @@ function PlatformForm({ platform: p, updated, reload }: {
       updated(await api<Platform>(url + '/credential', 'DELETE'))
       setEnabledDraft(null)
       setKey('')
+      setConfiguring(true)
       ui.notify(name + ' 密钥已清除')
     } })
   }
@@ -75,50 +80,47 @@ function PlatformForm({ platform: p, updated, reload }: {
   }
   const snapshot = p.snapshot
   return (
-    <form className="form-body verification-form" onSubmit={save} aria-label={name}>
-      <div className="verification-heading">
-        <h3>{name}</h3>
-        <label className="check-field">
-          <Checkbox aria-label={'启用 ' + name} checked={enabled} disabled={busy}
-            onCheckedChange={checked => setEnabledDraft(checked === true)} />启用
-        </label>
+    <Card asChild><form className="platform-form" onSubmit={save} aria-label={name}>
+      <div className="platform-heading">
+        <div className="platform-identity"><span className="platform-icon" aria-hidden="true">{name[0]}</span><div><h3>{name}</h3><small>{enabled ? '已启用' : '未启用'}{enabledDraft !== null && enabled !== p.enabled ? ' · 待保存' : ''}</small></div></div>
+        <Switch aria-label={'启用 ' + name} checked={enabled} disabled={busy || testing} onCheckedChange={setEnabledDraft} />
       </div>
-      <label className="field">
+      <div className="platform-balance">
+        <span>{p.provider === 'solverq' ? '剩余积分' : '剩余额度'}</span>
+        <strong className="numeric">{snapshot?.balance ?? '尚无读数'}</strong>
+        <small>{p.observed_at != null ? '更新于 ' + clock(p.observed_at, undefined, 'full') : '测试连接后获取最新额度'}</small>
+      </div>
+      <div className="platform-connection"><span>最近测试</span><Badge variant={p.last_result === 'ok' ? 'success' : p.last_result ? 'warning' : 'neutral'}>{p.last_result ? verificationResults[p.last_result] ?? label(p.last_result) : '尚未测试'}</Badge></div>
+      {p.has_api_key && <div className="platform-credential"><span><KeyRound size={16} />密钥已配置</span><Button variant="link" size="inline" onClick={() => setConfiguring(v => !v)}>{configuring ? '收起' : '更换密钥'}</Button></div>}
+      {(configuring || !p.has_api_key) && <label className="field">
         API Key
         <Input type="password" autoComplete="new-password" spellCheck={false} value={key} disabled={busy}
           placeholder={p.has_api_key ? '已配置，留空保留原密钥' : '填写 ' + name + ' 的 API Key'}
           required={enabled && !p.has_api_key} onChange={e => setKey(e.target.value)} />
-      </label>
+      </label>}
       <div className="head-actions">
-        <Button type="submit" variant="default" size="sm" disabled={busy || !dirty}>保存</Button>
-        <Button type="button" variant="outline" size="sm" disabled={busy || testing || !p.enabled || dirty} onClick={() => void test()}>
-          {testing ? '正在查询…' : '测试连接并查询额度'}
+        <Button type="button" variant="outline" disabled={busy || testing || !p.enabled || dirty} onClick={() => void test()}>
+          {testing ? '正在查询…' : '测试并查询额度'}
         </Button>
-        {p.has_api_key && <Button type="button" variant="ghost" size="inline" disabled={busy} onClick={clear}>清除密钥</Button>}
       </div>
-      <dl className="detail-list" aria-live="polite">
-        <div><dt>{p.provider === 'solverq' ? '剩余积分' : '剩余额度'}</dt>
-          <dd className="numeric">{snapshot?.balance ?? '尚无读数'}</dd></div>
-        {p.observed_at != null && <div><dt>额度读取时间</dt><dd>{clock(p.observed_at, undefined, 'full')}</dd></div>}
-        {p.last_result && <div><dt>最近测试</dt><dd>{verificationResults[p.last_result] ?? label(p.last_result)}
-          {p.last_http ? ' · HTTP ' + p.last_http : ''}
-          {p.tested_at != null && <small>{clock(p.tested_at, undefined, 'full')}</small>}</dd></div>}
-      </dl>
-      {snapshot && (snapshot.limits || snapshot.expires_at) && (
-        <details className="checkin-rules"><summary>额度明细</summary>
+      <SettingsDetails title="额度明细与连接详情">
           <dl className="detail-list">
-            {Object.entries(snapshot.limits ?? {}).map(([field, value]) => (
-              <div key={field}><dt>{limits[field]}</dt><dd>{value}</dd></div>
+            {p.last_http != null && <div><dt>HTTP 状态</dt><dd>{p.last_http}</dd></div>}
+            {p.tested_at != null && <div><dt>测试时间</dt><dd>{clock(p.tested_at, undefined, 'full')}</dd></div>}
+            {Object.entries(snapshot?.limits ?? {}).map(([field, value]) => (
+              <div key={field}><dt>{limits[field] ?? field}</dt><dd>{value}</dd></div>
             ))}
-            {snapshot.expires_at && <div><dt>有效期至</dt><dd>{clock(Date.parse(snapshot.expires_at) / 1000, undefined, 'full')}</dd></div>}
+            {snapshot?.expires_at && <div><dt>有效期至</dt><dd>{clock(Date.parse(snapshot.expires_at) / 1000, undefined, 'full')}</dd></div>}
           </dl>
-        </details>
-      )}
-    </form>
+          {!snapshot && !p.last_result && <p className="hint">暂无连接和额度记录。</p>}
+          {p.has_api_key && <Button type="button" variant="destructive-ghost" size="inline" disabled={busy || testing} onClick={clear}>清除密钥并停用</Button>}
+      </SettingsDetails>
+      <SettingsActions dirty={dirty} busy={busy} reset={() => { setEnabledDraft(null); setKey(''); setConfiguring(!p.has_api_key) }} />
+    </form></Card>
   )
 }
 
-export function VerificationPlatformsPanel() {
+export function VerificationPlatformsPanel({ active = true }: { active?: boolean }) {
   const revision = useWorkspaceStore(state => state.revision)
   const writing = useUIStore(state => state.busy.startsWith('verification-'))
   const [platforms, setPlatforms] = useState<Platform[] | null>(null)
@@ -128,20 +130,20 @@ export function VerificationPlatformsPanel() {
     const data = await api<Platform[]>(path, 'GET', undefined, signal)
     if (!signal.aborted) { setPlatforms(data); setError('') }
     return 60000
-  }, [revision, balanceRevision], { enabled: !writing, onError: err => setError(message(err)) })
+  }, [revision, balanceRevision], { enabled: active && !writing, onError: err => setError(message(err)) })
   function updated(next: Platform) {
     setPlatforms(current => current && current.map(p => p.provider === next.provider ? next : p))
   }
   return (
-    <Card asChild><section className="panel verification-panel">
-      <PanelHead title="验证平台" icon={ShieldCheck} />
-      <p className="hint">启用并保存 API Key 后，签到遇到可处理的 Turnstile 时会自动创建验证任务。两家同时启用时先使用 PigeonW，失败后尝试 SolverQ；额度以平台实际计费为准。</p>
+    <section className="verification-settings">
+      <div className="settings-section-intro"><h2><ShieldCheck size={19} />验证平台</h2><p>自动处理签到过程中支持的 Turnstile 验证。两家同时启用时优先使用 PigeonW，失败后尝试 SolverQ。</p></div>
       {error && <Problem text={error} />}
       {!platforms && !error && <p className="loading" role="status">正在读取验证平台设置…</p>}
-      <div className="verification-grid">
+      <div className="platform-grid">
         {platforms?.map(p => <PlatformForm key={p.provider} platform={p} updated={updated}
           reload={() => setBalanceRevision(n => n + 1)} />)}
       </div>
-    </section></Card>
+      <p className="settings-caption">额度以平台实际计费为准。修改启用状态或密钥后，请保存设置。</p>
+    </section>
   )
 }

@@ -41,7 +41,7 @@ function proxyUsage(sites: SiteView[]) {
   return index
 }
 
-export function ProxiesPanel() {
+export function ProxiesPanel({ active = true }: { active?: boolean }) {
   const sites = useSites()
   const proxies = useProxies()
   const asOf = useWorkspaceStore(state => state.data?.as_of ?? 0)
@@ -50,7 +50,8 @@ export function ProxiesPanel() {
   const usage = useMemo(() => proxyUsage(sites), [sites])
   const [referenceID, setReferenceID] = useState('')
   const selected = proxies.find(p => p.proxy_id === referenceID)
-  const { readings, load } = useProxyLocations(proxies, asOf)
+  const { readings, load } = useProxyLocations(proxies, asOf, active)
+  useEffect(() => { if (!active) setReferenceID('') }, [active])
   function remove(proxy: ProxyConfig) {
     if (usage.has(proxy.proxy_id) || proxy.notification_channels > 0) {
       setReferenceID(proxy.proxy_id)
@@ -71,7 +72,7 @@ export function ProxiesPanel() {
   }
   return (
     <Card asChild><section className="panel proxy-panel">
-      <PanelHead title="代理配置" icon={Network}>
+      <PanelHead title="代理配置" sub="管理站点、账号与通知渠道使用的代理" icon={Network}>
         <Button variant="outline" size="sm" onClick={() => ui.open({ kind: 'proxy' })}>
           <Plus /> 添加代理
         </Button>
@@ -88,7 +89,7 @@ export function ProxiesPanel() {
                 <TableRow key={proxy.proxy_id}>
                   <TableCell><strong>{proxy.name}</strong><small className="font-mono">{proxy.address}</small>
                     <small>{proxy.authenticated ? '已配置认证' : '未配置认证'}</small></TableCell>
-                  <TableCell data-label="出口地理位置"><LocationValue proxy={proxy} reading={reading} /></TableCell>
+                  <TableCell data-label="出口地理位置"><LocationValue proxy={proxy} reading={reading} compact /></TableCell>
                   <TableCell data-label="引用账号">
                     <Button variant="link" size="inline" onClick={() => setReferenceID(proxy.proxy_id)}>{references?.accounts ?? 0} 个账号</Button>
                     <small>{references?.defaults ?? 0} 个默认站点 · {proxy.notification_channels} 个通知渠道</small>
@@ -106,7 +107,7 @@ export function ProxiesPanel() {
           </Table>
         </div>
       ) : <Empty icon={Network} title="还没有代理配置" detail="添加代理后，可在站点和账号设置中选择。" />}
-      {selected && (
+      {selected && active && (
         <Modal title="代理引用明细" sub={selected.name} close={() => setReferenceID('')}>
           <div className="form-body proxy-references">
             {(usage.get(selected.proxy_id)?.groups ?? []).map(({ site, accounts }) => (
@@ -121,7 +122,7 @@ export function ProxiesPanel() {
                 ))}</ul> : <p className="hint">此站点下暂无使用该代理的账号。</p>}
               </section>
             ))}
-            {selected.notification_channels > 0 && <p className="hint">另有 {selected.notification_channels} 个通知渠道引用此代理，请在上方通知渠道中编辑发送代理。</p>}
+            {selected.notification_channels > 0 && <p className="hint">另有 {selected.notification_channels} 个通知渠道引用此代理，可前往<a href="#/settings/notifications">消息通知</a>修改发送代理。</p>}
             {!usage.has(selected.proxy_id) && selected.notification_channels === 0 && <p className="hint">暂无站点、账号或通知渠道引用此代理。</p>}
           </div>
         </Modal>

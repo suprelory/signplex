@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { useDialogFocus } from '@/hooks/use-dialog-focus'
-import { CardHeader, CardTitle } from '@/components/ui/card'
+import { CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useProxy } from '@/stores/workspace'
 export function Brand() {
   return (
@@ -41,18 +41,20 @@ export function PageHead({
 }
 export function PanelHead({
   title,
+  sub,
   children,
   icon: Icon,
 }: {
   title: string
+  sub?: string
   children?: ReactNode
   icon?: LucideIcon
 }) {
   return (
-    <CardHeader className="panel-heading">
-      <CardTitle asChild><h2>
+    <CardHeader className={sub ? 'panel-heading px-6 py-6 max-compact:p-4' : 'panel-heading'}>
+      <div className="min-w-0"><CardTitle asChild><h2>
         {Icon && <Icon size={19} />} {title}
-      </h2></CardTitle>
+      </h2></CardTitle>{sub && <CardDescription className="mt-2 leading-relaxed">{sub}</CardDescription>}</div>
       {children}
     </CardHeader>
   )

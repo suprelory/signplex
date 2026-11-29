@@ -239,8 +239,8 @@ function Workspace() {
             <SiteDetail key={site.site_id} site={site} />
           ) : route === '/runs' ? (
             <History />
-          ) : route === '/settings' ? (
-            <GlobalSettings />
+          ) : /^\/settings(?:\/(?:network|cleanup|verification|notifications))?$/.test(route) ? (
+            <GlobalSettings section={route.split('/')[2]} />
           ) : (
             <Card asChild><section className="panel">
               <Empty title={siteId ? '站点不存在' : '页面不存在'}>

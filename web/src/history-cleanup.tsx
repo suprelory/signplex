@@ -1,6 +1,6 @@
 import { Card } from '@/components/ui/card'
 import { useEffect, useRef, useState } from 'react'
-import { Eraser, LoaderCircle } from 'lucide-react'
+import { Clock3, Eraser, History, LoaderCircle } from 'lucide-react'
 import { api, clock, message } from './api'
 import type { SiteView } from './api'
 import { Modal, PanelHead, Problem } from './ui'
@@ -9,7 +9,8 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
-import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
+import { SettingsActions, SettingsDetails } from '@/components/settings-form'
 import { usePolling } from '@/hooks/use-polling'
 
 interface CleanupScope {
@@ -73,7 +74,7 @@ function DaysInput({ value, change, disabled }: { value: string; change: (value:
   </div>
 }
 
-export function HistoryCleanupSettings() {
+export function HistoryCleanupSettings({ active = true }: { active?: boolean }) {
   const revision = useWorkspaceStore(state => state.revision)
   const ui = useControls()
   const [settings, setSettings] = useState<CleanupSettings | null>(null)
@@ -84,17 +85,18 @@ export function HistoryCleanupSettings() {
     const result = await api<CleanupSettings>(settingsPath, 'GET', undefined, signal)
     if (!signal.aborted) { setSettings(result); setError('') }
     return pending(result.active_job) ? 3000 : 60000
-  }, [revision], { enabled: !saving, onError: err => setError(message(err)) })
+  }, [revision], { enabled: active && !saving, onError: err => setError(message(err)) })
   const enabled = draft?.enabled ?? settings?.enabled ?? false
   const days = draft?.days ?? String(settings?.retention_days ?? 30)
+  const dirty = !!draft && (enabled !== settings?.enabled || days !== String(settings?.retention_days))
   function change(update: Partial<{ enabled: boolean; days: string }>) {
     if (settings) setDraft({ enabled, days, revision: draft?.revision ?? settings.revision, ...update })
   }
-  return <Card asChild><section className="panel">
-    <PanelHead title="签到记录清理" icon={Eraser} />
-    <form className="form-body" onSubmit={async event => {
+  return <Card asChild><section className="panel settings-card cleanup-settings">
+    <PanelHead title="签到记录清理" sub="定期清理历史记录，保留近期签到详情" icon={Eraser} />
+    <form className="settings-form" onSubmit={async event => {
       event.preventDefault()
-      if (!draft || saving) return
+      if (!draft || !dirty || saving) return
       setSaving(true); setError('')
       try {
         const result = await api<CleanupSettings>(settingsPath, 'PUT', { enabled: draft.enabled, retention_days: Number(draft.days), revision: draft.revision })
@@ -102,15 +104,27 @@ export function HistoryCleanupSettings() {
       } catch (err) { setError(message(err)) }
       finally { setSaving(false) }
     }}>
-      <label className="check"><Checkbox checked={enabled} disabled={!settings || saving} onCheckedChange={checked => change({ enabled: checked === true })} />启用自动清理</label>
-      <DaysInput value={days} change={days => change({ days })} disabled={!settings || saving} />
-      <p className="hint">按每条记录保存的时区和业务日期计算，截止日期当天保留。启用后每天清理一次，修改策略后在下一轮后台检查时生效。</p>
-      <p className="hint">永久清理符合期限的签到详情，包括已停止重试的失败、需处理和结果未知记录，清理后无法继续核对。正在执行的任务和未完成的通知会跳过。账号配置、余额快照和通知投递历史保留。</p>
-      {settings && <p className="hint">下次自动清理：{settings.enabled ? settings.active_job?.trigger === 'automatic' ? '本次任务结束后安排' : timeLabel(settings.next_run_at) : '未启用'}。手动批量清理可前往<a className="text-link cleanup-link" href="#/runs">执行记录</a>。</p>}
-      {error && <Problem text={error} />}
-      <div className="head-actions"><Button type="submit" variant="default" disabled={!draft || saving || !!ui.busy}>{saving ? '保存中…' : '保存清理设置'}</Button>{draft && <Button variant="outline" type="button" disabled={saving} onClick={() => { setDraft(null); setError('') }}>放弃修改</Button>}</div>
+      <div className="settings-toggle-row">
+        <div><label htmlFor="cleanup-enabled">自动清理</label><p className="hint">每天清理一次，按各站点的业务日期计算。</p></div>
+        <Switch id="cleanup-enabled" aria-label="启用自动清理" checked={enabled} disabled={!settings || saving} onCheckedChange={enabled => change({ enabled })} />
+      </div>
+      <div className="cleanup-policy"><DaysInput value={days} change={days => change({ days })} disabled={!settings || saving} /></div>
+      <p className="settings-notice">符合期限的签到记录将被永久删除，无法恢复。正在执行的任务及通知未完成的记录会跳过。</p>
+      {settings && <div className="settings-status-grid">
+        <div className="settings-status"><Clock3 /><div><span>下次自动清理</span><strong>{settings.enabled ? settings.active_job?.trigger === 'automatic' ? '本次任务结束后安排' : timeLabel(settings.next_run_at) : '未启用'}</strong></div></div>
+        <div className="settings-status"><History /><div><span>最近清理</span><strong>{settings.last_job ? `${states[settings.last_job.state]} · 已清理 ${settings.last_job.deleted} 条 · 跳过 ${settings.last_job.skipped} 条` : '尚无清理记录'}</strong>{settings.last_job?.finished_at != null && <small>{timeLabel(settings.last_job.finished_at)}</small>}</div></div>
+      </div>}
       {settings?.active_job && <JobResult job={settings.active_job} />}
-      {settings?.last_job && <JobResult job={settings.last_job} />}
+      {settings?.last_job?.state === 'failed' && <Problem text="上次清理未全部完成，请展开清理详情查看结果。" />}
+      <SettingsDetails title="清理规则与执行详情">
+        <p className="hint">严格清理截止日期之前的记录，当天记录保留。修改策略后在下一轮后台检查时生效。</p>
+        <p className="hint">范围包含已停止重试的失败、需处理和结果未知记录及其请求、验证详情。清理后无法继续核对，并影响对应日期的历史统计。账号配置、余额快照和通知投递历史保留。</p>
+        {settings?.last_job && <JobResult job={settings.last_job} />}
+      </SettingsDetails>
+      <div className="settings-field-hint"><small>需要按站点或指定日期清理？</small><Button variant="link" size="inline" asChild><a href="#/runs">前往执行记录批量清理</a></Button></div>
+      {error && <Problem text={error} />}
+      {!settings && !error && <p className="hint" role="status">正在读取清理设置…</p>}
+      <SettingsActions dirty={dirty} busy={saving || !!ui.busy} reset={() => { setDraft(null); setError('') }} label="保存清理设置" />
     </form>
   </section></Card>
 }

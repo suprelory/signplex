@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { checkPerformance } from './ui-performance.mjs'
+import { checkSettings } from './ui-settings.mjs'
 
 // Run against the production assets embedded in a fresh, isolated Go instance.
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -136,7 +137,7 @@ try {
 
   // Mobile portals must stay within the viewport and retain keyboard focus.
   await page.setViewportSize({ width: 390, height: 844 })
-  for (const [route, button] of [['/sites', '添加站点'], ['/runs', '批量清理'], ['/settings', '添加渠道']]) {
+  for (const [route, button] of [['/sites', '添加站点'], ['/runs', '批量清理'], ['/settings/notifications', '添加渠道']]) {
     await page.goto('/#' + route)
     const trigger = page.getByRole('button', { name: button, exact: true })
     await trigger.click()
@@ -203,6 +204,7 @@ try {
   assert.deepEqual(nativeDialogs, [])
   console.log('UI smoke checks passed: authentication/expiry/logout, store reset/navigation, form validation/submission, pending guards, destructive cancel/error/retry, toast layout and mobile focus/overflow.')
   await checkPerformance(browser, baseURL, adminToken)
+  await checkSettings(browser, baseURL, adminToken)
 } finally {
   if (browser) await browser.close()
   if (server && server.exitCode === null) {

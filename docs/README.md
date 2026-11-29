@@ -5,7 +5,8 @@
 | 文档 | 状态与适用版本 | 可查内容 |
 | --- | --- | --- |
 | [账号、计划与执行记录](usage.md) | 使用指南，v0.3.0 增加删除和历史清理 | New API 凭据、签到时间、回执日期、余额和奖励、删除站点与账号、自动及手动清理记录 |
-| [Web 前端开发](web-development.md) | 当前开发版本接入 Tailwind CSS 4 和 shadcn/ui | 开发与构建、主题变量、通用组件、表单和弹窗约定 |
+| [Web 前端开发](web-development.md) | v0.3.1 接入 Tailwind CSS 4、shadcn/ui 和 Zustand | 主题变量、组件、共享状态、分类设置、轮询与按需加载 |
+| [Web 页面预览](assets/web-preview/README.md) | v0.3.1 实际界面，使用虚构演示数据 | 桌面端、移动端与常用弹窗 |
 | [自定义 HTTP](custom-http.md) | 已实现，数据库 v19 引入 | 请求模板、静态凭据、响应匹配和管理 API 示例 |
 | [Sub2API 二开](sub2api-design.md) | 已实现，数据库 v9 引入 | 站点自有签到接口、账号会话和令牌刷新 |
 | [AnyRouter](anyrouter-design.md) | 已实现，Cookie 和用户 ID 流程适用于 SignPlex v0.2.1 起的版本 | 账号配置、旧凭据升级和可选状态查询 |
