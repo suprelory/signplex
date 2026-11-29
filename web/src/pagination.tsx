@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { NativeSelect } from '@/components/ui/native-select'
 
 const pageSizes = [10, 20, 50, 100]
 
@@ -27,18 +29,18 @@ export function Pagination({ total, page, pageCount, pageSize, setPage, setPageS
       <span className="pager-total">共 {total} 条</span>
       <label>
         每页
-        <select aria-label="每页条数" value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))}>
+        <NativeSelect aria-label="每页条数" value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))}>
           {pageSizes.map((size) => <option key={size} value={size}>{size} 条</option>)}
-        </select>
+        </NativeSelect>
       </label>
       <div className="pager-controls">
-        <button type="button" className="secondary compact" disabled={page === 1} onClick={() => setPage(page - 1)}>
+        <Button type="button" variant="outline" size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}>
           <ChevronLeft />上一页
-        </button>
+        </Button>
         <span aria-live="polite">第 {page} / {pageCount} 页</span>
-        <button type="button" className="secondary compact" disabled={page === pageCount} onClick={() => setPage(page + 1)}>
+        <Button type="button" variant="outline" size="sm" disabled={page === pageCount} onClick={() => setPage(page + 1)}>
           下一页<ChevronRight />
-        </button>
+        </Button>
       </div>
     </nav>
   )

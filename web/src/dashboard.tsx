@@ -1,10 +1,10 @@
+import { Card } from '@/components/ui/card'
 import {
   Activity,
   ArrowRight,
   BadgeCheck,
   CalendarClock,
   CheckCheck,
-  ChevronRight,
   Clock3,
   Globe2,
   Plus,
@@ -12,65 +12,13 @@ import {
   UsersRound,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { clock, completed, eligible, number, planLabel, siteKindLabels, upcoming } from './api'
-import type { DayActivity, Overview, SiteView } from './api'
-import { Empty, Enabled, PageHead, PanelHead, SiteIcon, TextLink } from './ui'
-import type { Controls } from './ui'
-
-export function SiteTable({ sites, showKind = false }: { sites: SiteView[]; showKind?: boolean }) {
-  return (
-    <div className="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>站点名称</th>
-            {showKind && <th>站点类型</th>}
-            <th>状态</th>
-            <th>今日完成 / 启用账号</th>
-            <th>默认计划</th>
-            <th aria-label="站点详情" />
-          </tr>
-        </thead>
-        <tbody>
-          {sites.map((site) => {
-            const accounts = eligible(site)
-            return (
-              <tr key={site.site_id}>
-                <td>
-                  <a className="identity" href={'#/sites/' + site.site_id}>
-                    <SiteIcon site={site} />
-                    <span>
-                      <strong>{site.name}</strong>
-                      <small>{site.base_url}</small>
-                    </span>
-                  </a>
-                </td>
-                {showKind && <td>{siteKindLabels[site.kind]}</td>}
-                <td>
-                  <Enabled on={site.enabled} />
-                </td>
-                <td className="numeric">
-                  {accounts.filter((a) => completed(site.today[a.account_id])).length}{' '}
-                  <span className="muted">/ {accounts.length}</span>
-                </td>
-                <td>{planLabel(site.default_cron, site.random_delay_minutes)}</td>
-                <td>
-                  <a
-                    className="icon-button"
-                    aria-label={'管理 ' + site.name}
-                    href={'#/sites/' + site.site_id}
-                  >
-                    <ChevronRight size={17} />
-                  </a>
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
-  )
-}
+import { clock, completed, eligible, number, upcoming } from './api'
+import type { DayActivity } from './api'
+import { Empty, PageHead, PanelHead, TextLink } from './ui'
+import { SiteTable } from '@/components/site-table'
+import { useUIStore } from '@/stores/ui'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { Button } from '@/components/ui/button'
 
 function Metric({
   icon: Icon,
@@ -155,7 +103,10 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
   )
 }
 
-export function Dashboard({ data, ui }: { data: Overview; ui: Controls }) {
+export function Dashboard() {
+  const data = useWorkspaceStore(state => state.data)
+  const open = useUIStore(state => state.open)
+  if (!data) return null
   const { sites } = data
   const enabled = sites.flatMap(eligible)
   const all = sites.reduce((n, site) => n + site.accounts.length, 0)
@@ -167,10 +118,10 @@ export function Dashboard({ data, ui }: { data: Overview; ui: Controls }) {
   return (
     <>
       <PageHead title="签到总览" sub="今日签到进度按各站点的当地日期统计">
-        <button className="primary" onClick={() => ui.open({ kind: 'site' })}>
+        <Button variant="default" onClick={() => open({ kind: 'site' })}>
           <Plus />
           添加站点
-        </button>
+        </Button>
       </PageHead>
       <div className="metrics">
         <Metric
@@ -197,7 +148,7 @@ export function Dashboard({ data, ui }: { data: Overview; ui: Controls }) {
       </div>
       <div className="dashboard-grid">
         <ActivityChart days={data.activity} />
-        <section className="panel upcoming">
+        <Card asChild><section className="panel upcoming">
           <PanelHead title="即将执行" icon={CalendarClock}>
             <TextLink href="#/accounts">查看账号计划</TextLink>
           </PanelHead>
@@ -225,9 +176,9 @@ export function Dashboard({ data, ui }: { data: Overview; ui: Controls }) {
               detail="启用账号后，下次签到时间会显示在这里。"
             />
           )}
-        </section>
+        </section></Card>
       </div>
-      <section className="panel">
+      <Card asChild><section className="panel">
         <PanelHead title="站点概览" icon={Radio}>
           <TextLink href="#/sites">管理站点</TextLink>
         </PanelHead>
@@ -245,13 +196,13 @@ export function Dashboard({ data, ui }: { data: Overview; ui: Controls }) {
               <h3>接入第一个站点</h3>
               <p>选择站点类型并填入地址，再为每个账号配置凭据。</p>
             </div>
-            <button className="secondary" onClick={() => ui.open({ kind: 'site' })}>
+            <Button variant="outline" onClick={() => open({ kind: 'site' })}>
               创建站点
               <ArrowRight size={15} />
-            </button>
+            </Button>
           </div>
         )}
-      </section>
+      </section></Card>
     </>
   )
 }

@@ -1,11 +1,17 @@
-import { useContext, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { KeyRound, LoaderCircle } from 'lucide-react'
-import { accountPath, api, dailyTime, message, planLabel, siteKindLabels, sitePath } from './api'
+import { KeyRound } from 'lucide-react'
+import { accountPath, api, dailyTime, planLabel, siteKindLabels, sitePath } from './api'
 import type { Account, Site, SiteView } from './api'
-import { Modal, Problem, ProxiesContext } from './ui'
+import { Modal } from './ui'
+import { FormEnd, useSave } from '@/components/form'
+import { useProxies } from '@/stores/workspace'
 import { anyRouterConfig, CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
 import { customHTTPConfig, CustomHTTPCredentials, CustomHTTPFields } from './custom-http'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Checkbox } from '@/components/ui/checkbox'
 
 type Saved = (text: string, newSite?: string) => void
 
@@ -42,18 +48,20 @@ function PlanField({
               ['cron', 'Cron'],
             ]
         ).map(([key, text]) => (
-          <button
+          <Button
             type="button"
             key={key}
             aria-pressed={mode === key}
-            className={mode === key ? 'selected' : ''}
+            variant={mode === key ? 'outline' : 'ghost'}
+            size="sm"
+            className="flex-1"
             onClick={() => {
               setMode(key)
               change(key === 'inherit' ? '' : key === 'daily' ? expression(time) : custom)
             }}
           >
             {text}
-          </button>
+          </Button>
         ))}
       </div>
       {mode === 'inherit' ? (
@@ -61,7 +69,7 @@ function PlanField({
       ) : mode === 'daily' ? (
         <label className="inline-field">
           执行时间
-          <input
+          <Input
             type="time"
             required
             value={time}
@@ -74,8 +82,8 @@ function PlanField({
       ) : (
         <label className="field">
           Cron 表达式
-          <input
-            className="mono"
+          <Input
+            className="font-mono"
             required
             value={custom}
             onChange={(e) => {
@@ -91,69 +99,16 @@ function PlanField({
   )
 }
 
-export function useSave(close: () => void) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  async function submit(event: FormEvent, work: () => Promise<void>) {
-    event.preventDefault()
-    if (busy) return
-    setBusy(true)
-    setError('')
-    try {
-      await work()
-    } catch (err) {
-      setError(message(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return {
-    busy,
-    error,
-    submit,
-    close: () => {
-      if (!busy) close()
-    },
-  }
-}
-
-export function FormEnd({
-  busy,
-  error,
-  close,
-  action,
-}: {
-  busy: boolean
-  error: string
-  close: () => void
-  action: string
-}) {
-  return (
-    <>
-      {error && <Problem text={error} />}
-      <footer className="modal-footer">
-        <button type="button" className="secondary" disabled={busy} onClick={close}>
-          取消
-        </button>
-        <button type="submit" className="primary" disabled={busy}>
-          {busy && <LoaderCircle className="spin" />}
-          {busy ? '保存中…' : action}
-        </button>
-      </footer>
-    </>
-  )
-}
-
 function ProxySelect({ value, site }: { value?: string; site?: SiteView }) {
-  const proxies = useContext(ProxiesContext)
+  const proxies = useProxies()
   const inherited = proxies.find(p => p.proxy_id === site?.proxy_id)?.name ?? '默认网络'
   return (
     <label className="field">
       代理配置
-      <select name="proxy_id" defaultValue={value || ''}>
+      <NativeSelect name="proxy_id" defaultValue={value || ''}>
         <option value="">{site ? '继承站点 · ' + inherited : '默认网络'}</option>
         {proxies.map(proxy => <option key={proxy.proxy_id} value={proxy.proxy_id}>{proxy.name}</option>)}
-      </select>
+      </NativeSelect>
       {!proxies.length && <small>可在「全局设置」中添加代理。</small>}
     </label>
   )
@@ -195,12 +150,12 @@ export function SiteEditor({
     })
   }
   return (
-    <Modal title={site ? '编辑站点' : '添加站点'} close={form.close}>
+    <Modal title={site ? '编辑站点' : '添加站点'} close={form.close} busy={form.busy}>
       <form onSubmit={submit}>
         <div className="form-body">
           <label className="field">
             站点名称
-            <input
+            <Input
               name="name"
               required
               maxLength={120}
@@ -211,15 +166,15 @@ export function SiteEditor({
           </label>
           <label className="field">
             站点类型
-            <select value={kind} disabled={locked} onChange={e => setKind(e.target.value as Site['kind'])}>
+            <NativeSelect value={kind} disabled={locked} onChange={e => setKind(e.target.value as Site['kind'])}>
               {Object.entries(siteKindLabels).map(([value, name]) => (
                 <option key={value} value={value}>{name}</option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label className="field">
             站点地址
-            <input
+            <Input
               type="url"
               required
               value={url}
@@ -231,8 +186,7 @@ export function SiteEditor({
           </label>
           {!locked && url.trim().toLowerCase().startsWith('http://') && (
             <label className="check-field">
-              <input
-                type="checkbox"
+              <Checkbox
                 name="allow"
                 required
                 defaultChecked={site?.base_url.startsWith('http://')}
@@ -245,7 +199,7 @@ export function SiteEditor({
           {kind === 'custom-http' && <CustomHTTPFields config={site?.custom_http} />}
           <label className="field">
             站点时区
-            <input name="zone" required list="zones" defaultValue={site?.timezone ?? 'Asia/Shanghai'} />
+            <Input name="zone" required list="zones" defaultValue={site?.timezone ?? 'Asia/Shanghai'} />
             <small>按目标站点的时区确定签到日期。</small>
           </label>
           <datalist id="zones">
@@ -265,7 +219,7 @@ export function SiteEditor({
           <PlanField value={cron} change={setCron} />
           <label className="field">
             随机延迟窗口（分钟）
-            <input
+            <Input
               type="number"
               name="random_delay_minutes"
               required
@@ -288,8 +242,9 @@ function TokenField({ rotate = false }: { rotate?: boolean }) {
       {rotate ? '新的控制台访问令牌' : '控制台访问令牌'}
       <span className="input-icon">
         <KeyRound size={16} />
-        <input
+        <Input
           type="password"
+          className="pl-9"
           name="token"
           required
           maxLength={8192}
@@ -356,14 +311,14 @@ export function AccountEditor({
     <Modal
       title={rotate ? '更换凭据' : account ? '编辑账号' : '添加账号'}
       sub={site.name + (account ? ' / ' + account.name : '')}
-      close={form.close}
+      close={form.close} busy={form.busy}
     >
       <form onSubmit={submit}>
         <div className="form-body">
           {!rotate && (
             <label className="field">
               账号名称
-              <input
+              <Input
                 name="name"
                 required
                 maxLength={120}
@@ -376,17 +331,17 @@ export function AccountEditor({
           {(!account || rotate) && (custom && site.custom_http ? <CustomHTTPCredentials config={site.custom_http} configured={account?.custom_credential_fields} /> : agent ? (
             <>
               <label className="field">用户名或邮箱{rotate ? '（可选）' : ''}
-                <input name="username" required={!rotate} autoComplete="off" spellCheck={false} />
+                <Input name="username" required={!rotate} autoComplete="off" spellCheck={false} />
                 {rotate && <small>留空沿用原登录名。</small>}
               </label>
               <label className="field">{rotate ? '新密码' : '登录密码'}
-                <input name="password" type="password" required autoComplete="new-password" />
+                <Input name="password" type="password" required autoComplete="new-password" />
                 <small>签到任务使用此密码登录站点。保存后可手动运行首次签到。</small>
               </label>
             </>
           ) : anyRouter ? (
             <label className="field">Cookie
-              <input name="cookie" type="password" required maxLength={16384} autoComplete="new-password" spellCheck={false} placeholder="session=xxx" />
+              <Input name="cookie" type="password" required maxLength={16384} autoComplete="new-password" spellCheck={false} placeholder="session=xxx" />
               <small>填写本人账号的登录 Cookie，格式为 session=xxx。系统会在签到前自动获取防护 Cookie。</small>
             </label>
           ) : panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
@@ -394,7 +349,7 @@ export function AccountEditor({
           {(!rotate || anyRouter) && !panel && !agent && !custom && (
             <label className="field">
               {anyRouter ? '站点用户 ID（New-Api-User）' : '站点用户 ID（可选）'}
-              <input
+              <Input
                 name="remote_user_id"
                 required={anyRouter}
                 inputMode="numeric"
@@ -436,7 +391,7 @@ export function AccountPlanEditor({ site, account, close, saved }: {
     })
   }
   return (
-    <Modal title="编辑签到计划" sub={`${site.name} / ${account.name} · ${site.timezone}`} close={form.close}>
+    <Modal title="编辑签到计划" sub={`${site.name} / ${account.name} · ${site.timezone}`} close={form.close} busy={form.busy}>
       <form onSubmit={submit}>
         <div className="form-body">
           <PlanField value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} />

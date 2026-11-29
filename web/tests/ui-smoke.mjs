@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict'
+import { spawn, execFileSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright'
+import { checkPerformance } from './ui-performance.mjs'
+
+// Run against the production assets embedded in a fresh, isolated Go instance.
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const directory = await mkdtemp(join(tmpdir(), 'signplex-ui-'))
+const binary = join(directory, process.platform === 'win32' ? 'signplex.exe' : 'signplex')
+const adminToken = 'ui-smoke-admin-token'
+let server, browser
+try {
+  execFileSync('go', ['build', '-mod=readonly', '-o', binary, './cmd/signplex'], { cwd: root, stdio: 'inherit' })
+  server = spawn(binary, [], {
+    cwd: directory,
+    windowsHide: true,
+    env: {
+      ...process.env,
+      SIGNPLEX_LISTEN: '127.0.0.1:0',
+      SIGNPLEX_DATA_DIR: join(directory, 'data'),
+      SIGNPLEX_ADMIN_TOKEN: adminToken,
+      SIGNPLEX_KEY_FILE: '',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const baseURL = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Server startup timed out')), 15000)
+    let output = ''
+    server.stdout.on('data', chunk => {
+      output += chunk
+      const match = output.match(/http:\/\/127\.0\.0\.1:\d+/)
+      if (match) { clearTimeout(timeout); resolve(match[0]) }
+    })
+    server.once('error', error => { clearTimeout(timeout); reject(error) })
+    server.once('exit', code => { clearTimeout(timeout); reject(new Error(`Server exited: ${code}`)) })
+  })
+  browser = await chromium.launch({
+    headless: true,
+    ...(process.env.SIGNPLEX_TEST_BROWSER ? { executablePath: process.env.SIGNPLEX_TEST_BROWSER } : {}),
+  })
+  const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })
+  const page = await context.newPage()
+  page.setDefaultTimeout(10000)
+  const errors = [], warnings = [], nativeDialogs = []
+  page.on('pageerror', error => errors.push(String(error)))
+  page.on('console', event => { if (event.type() === 'warning') warnings.push(event.text()) })
+  page.on('dialog', async dialog => { nativeDialogs.push(dialog.message()); await dialog.dismiss() })
+  await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
+  await page.goto('/#/sites')
+  async function login() {
+    await page.getByLabel('管理令牌', { exact: true }).fill(adminToken)
+    await page.getByRole('button', { name: '登录工作区', exact: true }).click()
+    await page.getByRole('heading', { name: '登录管理面板', exact: true }).waitFor({ state: 'detached' })
+  }
+  await page.getByLabel('管理令牌', { exact: true }).fill('invalid-token')
+  await page.getByRole('button', { name: '登录工作区', exact: true }).click()
+  await page.getByRole('alert').filter({ hasText: '管理令牌不正确' }).waitFor()
+  await login()
+  assert.ok((await context.cookies()).some(cookie => cookie.name === 'signplex_session' && cookie.httpOnly))
+
+  // Native validation and Radix's form input must agree on the HTTP consent value.
+  await page.getByRole('button', { name: '添加站点', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('站点名称', { exact: true }).fill('组件回归站点')
+  await dialog.getByLabel('站点地址', { exact: true }).fill('http://ui-test.invalid')
+  await dialog.getByRole('button', { name: 'Cron', exact: true }).click()
+  await dialog.getByLabel('Cron 表达式').fill('0 0 1 1 *')
+  assert.equal(await dialog.locator('form').evaluate(form => form.checkValidity()), false)
+  await dialog.getByRole('checkbox', { name: '允许通过明文 HTTP 发送账号凭据' }).check()
+  assert.equal(await dialog.locator('form').evaluate(form => new FormData(form).get('allow')), 'on')
+  assert.equal(await dialog.locator('form').evaluate(form => form.checkValidity()), true)
+
+  let releaseSave, submitted
+  const saveGate = new Promise(resolve => { releaseSave = resolve })
+  await page.route('**/api/v1/sites', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    submitted = route.request().postDataJSON()
+    await saveGate
+    await route.fulfill({ response: await route.fetch() })
+  })
+  await dialog.getByRole('button', { name: '创建站点', exact: true }).click()
+  try {
+    await dialog.getByRole('button', { name: '保存中…', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    assert.equal(await dialog.count(), 1)
+    assert.equal(await dialog.getByRole('button', { name: '关闭', exact: true }).isDisabled(), true)
+  } finally { releaseSave() }
+  await dialog.waitFor({ state: 'detached' })
+  assert.equal(submitted.allow_http, true)
+  await page.unroute('**/api/v1/sites')
+  await page.locator('[data-sonner-toast]').filter({ hasText: '站点已创建' }).waitFor()
+  assert.equal(await page.locator('[data-sonner-toaster]').evaluate(e => getComputedStyle(e).position), 'fixed')
+  await page.getByRole('heading', { name: '组件回归站点', exact: true }).waitFor()
+  const sitePath = new URL(page.url()).hash.slice(1)
+  assert.ok(sitePath.startsWith('/sites/'))
+  const paused = await context.request.patch('/api/v1' + sitePath, { data: { enabled: false } })
+  assert.ok(paused.ok())
+
+  // The cancel button gets focus; a rejected deletion stays open and can be retried.
+  const remove = page.getByRole('button', { name: '删除站点', exact: true })
+  await remove.click()
+  const confirm = page.getByRole('alertdialog')
+  assert.equal(await confirm.getByRole('button', { name: '取消', exact: true }).evaluate(e => e === document.activeElement), true)
+  await confirm.getByRole('button', { name: '取消', exact: true }).click()
+  await confirm.waitFor({ state: 'detached' })
+  assert.equal(await remove.evaluate(e => e === document.activeElement), true)
+  await remove.click()
+  let releaseDelete, deletes = 0
+  const deleteGate = new Promise(resolve => { releaseDelete = resolve })
+  const deletePattern = '**/api/v1' + sitePath
+  await page.route(deletePattern, async route => {
+    if (route.request().method() !== 'DELETE') return route.continue()
+    deletes++
+    await deleteGate
+    await route.fulfill({ status: 409, json: { error: '测试：任务正在执行，请稍后重试' } })
+  })
+  await confirm.getByRole('button', { name: '确认删除站点', exact: true }).click()
+  try {
+    await confirm.getByRole('button', { name: '处理中…', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    assert.equal(await confirm.count(), 1)
+    assert.equal(await confirm.getByRole('button', { name: '取消', exact: true }).isDisabled(), true)
+  } finally { releaseDelete() }
+  await confirm.getByRole('alert').filter({ hasText: '任务正在执行' }).waitFor()
+  assert.equal(deletes, 1)
+  await page.unroute(deletePattern)
+  await confirm.getByRole('button', { name: '确认删除站点', exact: true }).click()
+  await confirm.waitFor({ state: 'detached' })
+  await page.getByRole('heading', { name: '站点与账号', exact: true }).waitFor()
+  const overview = await context.request.get('/api/v1/overview')
+  assert.equal((await overview.json()).sites.length, 0)
+
+  // Mobile portals must stay within the viewport and retain keyboard focus.
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const [route, button] of [['/sites', '添加站点'], ['/runs', '批量清理'], ['/settings', '添加渠道']]) {
+    await page.goto('/#' + route)
+    const trigger = page.getByRole('button', { name: button, exact: true })
+    await trigger.click()
+    await dialog.waitFor()
+    const box = await dialog.boundingBox()
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 391 && box.y + box.height <= 845)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press('Tab')
+      assert.equal(await dialog.evaluate(e => e.contains(document.activeElement)), true)
+    }
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+    assert.equal(await trigger.evaluate(e => e === document.activeElement), true)
+  }
+
+  // Store lifetime follows authentication, while route changes dismiss overlays.
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('/#/sites')
+  await page.getByRole('button', { name: '添加站点', exact: true }).click()
+  await page.evaluate(() => { location.hash = '/accounts' })
+  await dialog.waitFor({ state: 'detached' })
+  await page.getByRole('heading', { name: '账号总览', exact: true }).waitFor()
+  const seeded = await context.request.post('/api/v1/sites', { data: {
+    name: '会话状态回归', base_url: 'https://session-test.invalid', timezone: 'UTC', default_cron: '0 0 1 1 *',
+  } })
+  assert.ok(seeded.ok())
+  await page.goto('/#/sites')
+  await page.getByRole('button', { name: '刷新数据', exact: true }).click()
+  await page.getByRole('link').filter({ hasText: '会话状态回归' }).waitFor()
+  await page.getByRole('button', { name: '添加站点', exact: true }).click()
+  await dialog.getByLabel('站点名称', { exact: true }).fill('过期会话草稿')
+  await context.clearCookies()
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await page.getByRole('heading', { name: '登录管理面板', exact: true }).waitFor()
+  assert.equal(await dialog.count(), 0)
+  assert.equal(await page.locator('[data-sonner-toast]').count(), 0)
+
+  let releaseOverview
+  const overviewGate = new Promise(resolve => { releaseOverview = resolve })
+  await page.route('**/api/v1/overview', async route => {
+    await overviewGate
+    await route.fulfill({ response: await route.fetch() })
+  })
+  await login()
+  try {
+    await page.getByText('正在读取工作区…', { exact: true }).waitFor()
+    assert.equal(await page.getByText('会话状态回归', { exact: true }).count(), 0)
+  } finally { releaseOverview() }
+  await page.getByRole('link').filter({ hasText: '会话状态回归' }).waitFor()
+  await page.unroute('**/api/v1/overview')
+  await page.getByRole('button', { name: '添加站点', exact: true }).click()
+  assert.equal(await dialog.getByLabel('站点名称', { exact: true }).inputValue(), '')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await page.locator('.sidebar').getByRole('button', { name: '退出登录', exact: true }).click()
+  await page.getByRole('heading', { name: '登录管理面板', exact: true }).waitFor()
+  assert.equal((await (await context.request.get('/api/v1/session')).json()).authenticated, false)
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0)
+  await login()
+  await page.getByRole('link').filter({ hasText: '会话状态回归' }).waitFor()
+  assert.deepEqual(errors, [])
+  assert.deepEqual(warnings, [])
+  assert.deepEqual(nativeDialogs, [])
+  console.log('UI smoke checks passed: authentication/expiry/logout, store reset/navigation, form validation/submission, pending guards, destructive cancel/error/retry, toast layout and mobile focus/overflow.')
+  await checkPerformance(browser, baseURL, adminToken)
+} finally {
+  if (browser) await browser.close()
+  if (server && server.exitCode === null) {
+    const exited = new Promise(resolve => server.once('exit', resolve))
+    server.kill()
+    await exited
+  }
+  await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+}

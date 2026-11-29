@@ -1,0 +1,100 @@
+@theme {
+  --font-sans: 'Geist Variable', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+
+  /* Match the existing layout widths; Tailwind's standard breakpoints remain available. */
+  --breakpoint-compact: 38.125rem;
+  --breakpoint-tablet: 50rem;
+  --breakpoint-desktop: 67.5rem;
+  --breakpoint-wide: 93.75rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-foreground-strong: var(--foreground-strong);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-border: var(--primary-border);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-hover: var(--destructive-hover);
+  --color-destructive-muted: var(--destructive-muted);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-neutral: var(--neutral);
+  --color-neutral-foreground: var(--neutral-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --radius-sm: var(--input-radius);
+  --radius-md: var(--control-radius);
+  --radius-lg: var(--radius);
+  --radius-xl: var(--dialog-radius);
+}
+
+@layer base {
+  :root {
+    --background: #f6f6fa;
+    --foreground: #272635;
+    --foreground-strong: #292838;
+    --card: #fff;
+    --card-foreground: var(--foreground);
+    --popover: #fff;
+    --popover-foreground: var(--foreground-strong);
+    --primary: #624acb;
+    --primary-foreground: #fff;
+    --primary-hover: #513bb4;
+    --primary-border: #5842bd;
+    --secondary: #fff;
+    --secondary-foreground: #464254;
+    --muted: #f0eff3;
+    --muted-foreground: #676777;
+    --accent: #f9f7ff;
+    --accent-foreground: #4731ad;
+    --destructive: #b42336;
+    --destructive-foreground: #fff;
+    --destructive-hover: #941b2c;
+    --destructive-muted: #fff1f2;
+    --border: #e7e6ed;
+    --input: #d8d6e1;
+    --ring: #a898fb;
+    --success: #e5f4ec;
+    --success-foreground: #287350;
+    --warning: #fff0d9;
+    --warning-foreground: #995b16;
+    --info: #eee9fb;
+    --info-foreground: #7052ac;
+    --neutral: var(--muted);
+    --neutral-foreground: #656171;
+    --sidebar: #201e32;
+    --sidebar-foreground: #dcd9ea;
+    --sidebar-accent: #403752;
+    --sidebar-accent-foreground: #f4ecff;
+    --sidebar-border: #39364a;
+    --radius: 15px;
+    --input-radius: 7px;
+    --control-radius: 8px;
+    --dialog-radius: 16px;
+  }
+}

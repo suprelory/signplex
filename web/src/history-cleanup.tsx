@@ -1,9 +1,16 @@
+import { Card } from '@/components/ui/card'
 import { useEffect, useRef, useState } from 'react'
 import { Eraser, LoaderCircle } from 'lucide-react'
 import { api, clock, message } from './api'
 import type { SiteView } from './api'
 import { Modal, PanelHead, Problem } from './ui'
-import type { Controls } from './ui'
+import { useControls } from '@/stores/ui'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Checkbox } from '@/components/ui/checkbox'
+import { usePolling } from '@/hooks/use-polling'
 
 interface CleanupScope {
   site_id: string
@@ -61,34 +68,29 @@ function JobResult({ job }: { job: CleanupJob }) {
 function DaysInput({ value, change, disabled }: { value: string; change: (value: string) => void; disabled?: boolean }) {
   return <div className="field">
     <label htmlFor="cleanup-days">清理多少天前的记录</label>
-    <input id="cleanup-days" type="number" min="1" max="36500" step="1" required value={value} disabled={disabled} onChange={e => change(e.target.value)} />
-    <div className="head-actions cleanup-presets">{[7, 30, 90, 180].map(days => <button key={days} type="button" className="secondary compact" disabled={disabled} aria-pressed={value === String(days)} onClick={() => change(String(days))}>{days} 天</button>)}</div>
+    <Input id="cleanup-days" type="number" min="1" max="36500" step="1" required value={value} disabled={disabled} onChange={e => change(e.target.value)} />
+    <div className="head-actions cleanup-presets">{[7, 30, 90, 180].map(days => <Button key={days} type="button" variant="outline" size="sm" disabled={disabled} aria-pressed={value === String(days)} onClick={() => change(String(days))}>{days} 天</Button>)}</div>
   </div>
 }
 
-export function HistoryCleanupSettings({ revision, ui }: { revision: number; ui: Controls }) {
+export function HistoryCleanupSettings() {
+  const revision = useWorkspaceStore(state => state.revision)
+  const ui = useControls()
   const [settings, setSettings] = useState<CleanupSettings | null>(null)
   const [draft, setDraft] = useState<{ enabled: boolean; days: string; revision: number } | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  useEffect(() => {
-    const ctrl = new AbortController()
-    async function load() {
-      try {
-        const result = await api<CleanupSettings>(settingsPath, 'GET', undefined, ctrl.signal)
-        if (!ctrl.signal.aborted) { setSettings(result); setError('') }
-      } catch (err) { if (!ctrl.signal.aborted) setError(message(err)) }
-    }
-    void load()
-    const timer = window.setInterval(() => void load(), 3000)
-    return () => { ctrl.abort(); clearInterval(timer) }
-  }, [revision])
+  usePolling(async signal => {
+    const result = await api<CleanupSettings>(settingsPath, 'GET', undefined, signal)
+    if (!signal.aborted) { setSettings(result); setError('') }
+    return pending(result.active_job) ? 3000 : 60000
+  }, [revision], { enabled: !saving, onError: err => setError(message(err)) })
   const enabled = draft?.enabled ?? settings?.enabled ?? false
   const days = draft?.days ?? String(settings?.retention_days ?? 30)
   function change(update: Partial<{ enabled: boolean; days: string }>) {
     if (settings) setDraft({ enabled, days, revision: draft?.revision ?? settings.revision, ...update })
   }
-  return <section className="panel">
+  return <Card asChild><section className="panel">
     <PanelHead title="签到记录清理" icon={Eraser} />
     <form className="form-body" onSubmit={async event => {
       event.preventDefault()
@@ -100,49 +102,45 @@ export function HistoryCleanupSettings({ revision, ui }: { revision: number; ui:
       } catch (err) { setError(message(err)) }
       finally { setSaving(false) }
     }}>
-      <label className="check"><input type="checkbox" checked={enabled} disabled={!settings || saving} onChange={e => change({ enabled: e.target.checked })} />启用自动清理</label>
+      <label className="check"><Checkbox checked={enabled} disabled={!settings || saving} onCheckedChange={checked => change({ enabled: checked === true })} />启用自动清理</label>
       <DaysInput value={days} change={days => change({ days })} disabled={!settings || saving} />
       <p className="hint">按每条记录保存的时区和业务日期计算，截止日期当天保留。启用后每天清理一次，修改策略后在下一轮后台检查时生效。</p>
       <p className="hint">永久清理符合期限的签到详情，包括已停止重试的失败、需处理和结果未知记录，清理后无法继续核对。正在执行的任务和未完成的通知会跳过。账号配置、余额快照和通知投递历史保留。</p>
       {settings && <p className="hint">下次自动清理：{settings.enabled ? settings.active_job?.trigger === 'automatic' ? '本次任务结束后安排' : timeLabel(settings.next_run_at) : '未启用'}。手动批量清理可前往<a className="text-link cleanup-link" href="#/runs">执行记录</a>。</p>}
       {error && <Problem text={error} />}
-      <div className="head-actions"><button className="primary" disabled={!draft || saving || !!ui.busy}>{saving ? '保存中…' : '保存清理设置'}</button>{draft && <button className="secondary" type="button" disabled={saving} onClick={() => { setDraft(null); setError('') }}>放弃修改</button>}</div>
+      <div className="head-actions"><Button type="submit" variant="default" disabled={!draft || saving || !!ui.busy}>{saving ? '保存中…' : '保存清理设置'}</Button>{draft && <Button variant="outline" type="button" disabled={saving} onClick={() => { setDraft(null); setError('') }}>放弃修改</Button>}</div>
       {settings?.active_job && <JobResult job={settings.active_job} />}
       {settings?.last_job && <JobResult job={settings.last_job} />}
     </form>
-  </section>
+  </section></Card>
 }
 
 export function HistoryCleanup({ sites, siteID, accountID, changed }: { sites: SiteView[]; siteID: string; accountID: string; changed: () => void }) {
+  const revision = useWorkspaceStore(state => state.revision)
+  const [reload, setReload] = useState(0)
   const [open, setOpen] = useState(false)
   const [job, setJob] = useState<CleanupJob | null>(null)
   const [error, setError] = useState('')
   const changedRef = useRef(changed)
   changedRef.current = changed
   const previous = useRef<CleanupJob | null>(null)
-  useEffect(() => {
-    const ctrl = new AbortController()
-    async function load() {
-      try {
-        const result = await api<CleanupSettings>(settingsPath, 'GET', undefined, ctrl.signal)
-        if (ctrl.signal.aborted) return
-        const next = result.active_job ?? result.last_job
-        if (previous.current && next && (previous.current.id !== next.id || previous.current.deleted !== next.deleted || previous.current.state !== next.state)) changedRef.current()
-        previous.current = next; setJob(next); setError('')
-      } catch (err) { if (!ctrl.signal.aborted) setError(message(err)) }
-    }
-    void load()
-    const timer = window.setInterval(() => void load(), 2000)
-    return () => { ctrl.abort(); clearInterval(timer) }
-  }, [])
+  usePolling(async signal => {
+    const result = await api<CleanupSettings>(settingsPath, 'GET', undefined, signal)
+    if (signal.aborted) return false
+    const next = result.active_job ?? result.last_job
+    const old = previous.current
+    previous.current = next; setJob(next); setError('')
+    if (old && next && (old.id !== next.id || old.deleted !== next.deleted || old.state !== next.state)) changedRef.current()
+    return pending(next) ? 2000 : 60000
+  }, [revision, reload], { onError: err => setError(message(err)) })
   return <>
     <div className="cleanup-toolbar">
-      <button className="secondary danger" disabled={pending(job)} onClick={() => setOpen(true)}><Eraser />批量清理</button>
+      <Button variant="destructive-outline" disabled={pending(job)} onClick={() => setOpen(true)}><Eraser />批量清理</Button>
       {job && <details className="cleanup-details"><summary>{states[job.state]} · 已清理 {job.deleted} 条 · 跳过 {job.skipped} 条</summary><JobResult job={job} /></details>}
     </div>
     {error && <Problem text={error} />}
     {job?.state === 'failed' && <Problem text="上次清理未全部完成，已完成的批次已保存。请查看服务日志后重新预览。" />}
-    {open && <CleanupDialog sites={sites} initialSite={siteID} initialAccount={accountID} close={() => setOpen(false)} started={next => { previous.current = next; setJob(next); setOpen(false); changedRef.current() }} />}
+    {open && <CleanupDialog sites={sites} initialSite={siteID} initialAccount={accountID} close={() => setOpen(false)} started={next => { previous.current = next; setJob(next); setOpen(false); setReload(n => n + 1); changedRef.current() }} />}
   </>
 }
 
@@ -167,7 +165,7 @@ function CleanupDialog({ sites, initialSite, initialAccount, close, started }: {
   }, [])
   const selected = sites.find(s => s.site_id === site)
   const scopeName = selected ? selected.name + (account ? ' / ' + (selected.accounts.find(a => a.account_id === account)?.name ?? account) : ' / 全部账号') : '全部站点 / 全部账号'
-  return <Modal title="批量清理签到记录" close={() => { if (!busy) close() }}>
+  return <Modal title="批量清理签到记录" busy={busy} close={() => { if (!busy) close() }}>
     <form className="form-body" onSubmit={async event => {
       event.preventDefault()
       if (busy) return
@@ -180,11 +178,11 @@ function CleanupDialog({ sites, initialSite, initialAccount, close, started }: {
     }}>
       {!preview ? <>
         <div className="form-grid">
-          <label className="field">站点<select value={site} disabled={busy} onChange={e => { setSite(e.target.value); setAccount('') }}><option value="">全部站点</option>{sites.map(s => <option key={s.site_id} value={s.site_id}>{s.name}</option>)}</select></label>
-          <label className="field">账号<select value={account} disabled={busy || !selected} onChange={e => setAccount(e.target.value)}><option value="">全部账号</option>{selected?.accounts.map(a => <option key={a.account_id} value={a.account_id}>{a.name}</option>)}</select></label>
+          <label className="field">站点<NativeSelect value={site} disabled={busy} onChange={e => { setSite(e.target.value); setAccount('') }}><option value="">全部站点</option>{sites.map(s => <option key={s.site_id} value={s.site_id}>{s.name}</option>)}</NativeSelect></label>
+          <label className="field">账号<NativeSelect value={account} disabled={busy || !selected} onChange={e => setAccount(e.target.value)}><option value="">全部账号</option>{selected?.accounts.map(a => <option key={a.account_id} value={a.account_id}>{a.name}</option>)}</NativeSelect></label>
         </div>
-        <label className="field">清理范围<select value={mode} disabled={busy} onChange={e => setMode(e.target.value)}><option value="days">清理 N 天前的记录</option><option value="date">清理指定日期之前的记录</option></select></label>
-        {mode === 'days' ? <DaysInput value={days} change={value => { editedDays.current = true; setDays(value) }} disabled={busy} /> : <label className="field">截止日期<input type="date" required value={before} disabled={busy} onChange={e => setBefore(e.target.value)} /><small>严格早于此日期，当天和未来记录始终保留。</small></label>}
+        <label className="field">清理范围<NativeSelect value={mode} disabled={busy} onChange={e => setMode(e.target.value)}><option value="days">清理 N 天前的记录</option><option value="date">清理指定日期之前的记录</option></NativeSelect></label>
+        {mode === 'days' ? <DaysInput value={days} change={value => { editedDays.current = true; setDays(value) }} disabled={busy} /> : <label className="field">截止日期<Input type="date" required value={before} disabled={busy} onChange={e => setBefore(e.target.value)} /><small>严格早于此日期，当天和未来记录始终保留。</small></label>}
         <p className="hint">按业务日期批量清理所有符合条件的记录，覆盖全部分页。账号配置、余额快照和通知投递历史保留。</p>
       </> : <>
         <p><strong>清理范围：{scopeName}</strong></p>
@@ -196,9 +194,9 @@ function CleanupDialog({ sites, initialSite, initialAccount, close, started }: {
       </>}
       {error && <Problem text={error} />}
       <footer className="modal-footer">
-        <button className="secondary" type="button" disabled={busy} onClick={close}>取消</button>
-        {preview && <button className="secondary" type="button" disabled={busy} onClick={() => { setPreview(null); setError('') }}>重新选择</button>}
-        <button className={preview ? 'secondary danger' : 'primary'} disabled={busy || !!preview && preview.eligible === 0}>{busy && <LoaderCircle className="spin" />}{busy ? '处理中…' : preview ? '确认清理' : '预览清理范围'}</button>
+        <Button variant="outline" type="button" disabled={busy} onClick={close}>取消</Button>
+        {preview && <Button variant="outline" type="button" disabled={busy} onClick={() => { setPreview(null); setError('') }}>重新选择</Button>}
+        <Button type="submit" variant={preview ? 'destructive' : 'default'} disabled={busy || !!preview && preview.eligible === 0}>{busy && <LoaderCircle className="spin" />}{busy ? '处理中…' : preview ? '确认清理' : '预览清理范围'}</Button>
       </footer>
     </form>
   </Modal>

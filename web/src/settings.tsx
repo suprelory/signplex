@@ -1,38 +1,32 @@
-import { useEffect, useState } from 'react'
+import { Card } from '@/components/ui/card'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, message } from './api'
-import type { SiteView } from './api'
 import { PageHead, Problem } from './ui'
-import type { Controls } from './ui'
+import { useControls } from '@/stores/ui'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { ProxiesPanel } from './proxies'
 import { VerificationPlatformsPanel } from './verification-platforms'
 import { NotificationsPanel } from './notifications'
 import { HistoryCleanupSettings } from './history-cleanup'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
+import { usePolling } from '@/hooks/use-polling'
 
 type Settings = { user_agent: string }
 
-export function GlobalSettings({ revision, sites, asOf, refresh, ui }: {
-  revision: number; sites: SiteView[]; asOf: number; refresh: () => Promise<void>; ui: Controls
-}) {
+export function GlobalSettings() {
+  const revision = useWorkspaceStore(state => state.revision)
+  const ui = useControls()
   const [current, setCurrent] = useState<string | null>(null)
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState('')
   const saving = ui.busy === 'settings'
-  useEffect(() => {
-    if (saving) return
-    const ctrl = new AbortController()
-    api<Settings>('/settings', 'GET', undefined, ctrl.signal)
-      .then((settings) => {
-        if (!ctrl.signal.aborted) {
-          setCurrent(settings.user_agent)
-          setError('')
-        }
-      })
-      .catch((err) => {
-        if (!ctrl.signal.aborted) setError(message(err))
-      })
-    return () => ctrl.abort()
-  }, [revision, saving])
+  usePolling(async signal => {
+    const settings = await api<Settings>('/settings', 'GET', undefined, signal)
+    if (!signal.aborted) { setCurrent(settings.user_agent); setError('') }
+    return 60000
+  }, [revision], { enabled: !saving, onError: err => setError(message(err)) })
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -49,12 +43,12 @@ export function GlobalSettings({ revision, sites, asOf, refresh, ui }: {
   return (
     <>
       <PageHead title="全局设置" />
-      <form className="panel form-body" onSubmit={save}>
+      <Card asChild><form className="panel form-body" onSubmit={save}>
         <div className="field">
           <label htmlFor="user-agent">User-Agent</label>
-          <textarea
+          <Textarea
             id="user-agent"
-            className="mono"
+            className="font-mono"
             aria-describedby="user-agent-hint"
             rows={3}
             spellCheck={false}
@@ -69,15 +63,15 @@ export function GlobalSettings({ revision, sites, asOf, refresh, ui }: {
         {error && <Problem text={error} />}
         {current === null && !error && <p className="hint" role="status">正在读取设置…</p>}
         <div className="head-actions">
-          <button className="primary" disabled={!!ui.busy || draft === null || draft === current}>
+          <Button type="submit" variant="default" disabled={!!ui.busy || draft === null || draft === current}>
             {saving ? '保存中…' : '保存设置'}
-          </button>
+          </Button>
         </div>
-      </form>
-      <HistoryCleanupSettings revision={revision} ui={ui} />
-      <VerificationPlatformsPanel revision={revision} ui={ui} />
-      <NotificationsPanel sites={sites} revision={revision} refresh={refresh} ui={ui} />
-      <ProxiesPanel sites={sites} asOf={asOf} refresh={refresh} ui={ui} />
+      </form></Card>
+      <HistoryCleanupSettings />
+      <VerificationPlatformsPanel />
+      <NotificationsPanel />
+      <ProxiesPanel />
     </>
   )
 }

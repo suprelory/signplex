@@ -1,12 +1,17 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
+import { Card } from '@/components/ui/card'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { LoaderCircle, Network, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { api, APIError, effectiveProxyID, label, message, sitePath } from './api'
 import type { Account, ProxyConfig, ProxyTestResult, SiteView } from './api'
-import { FormEnd, useSave } from './editors'
+import { FormEnd, useSave } from '@/components/form'
 import { LocationValue, useProxyLocations } from './proxy-locations'
-import { Empty, Modal, PanelHead, ProxiesContext, TextLink } from './ui'
-import type { Controls } from './ui'
+import { Empty, Modal, PanelHead, TextLink } from './ui'
+import { useControls } from '@/stores/ui'
+import { useProxies, useSites, useWorkspaceStore } from '@/stores/workspace'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 interface Usage {
   accounts: number
@@ -36,10 +41,12 @@ function proxyUsage(sites: SiteView[]) {
   return index
 }
 
-export function ProxiesPanel({ sites, asOf, refresh, ui }: {
-  sites: SiteView[]; asOf: number; refresh: () => Promise<void>; ui: Controls
-}) {
-  const proxies = useContext(ProxiesContext)
+export function ProxiesPanel() {
+  const sites = useSites()
+  const proxies = useProxies()
+  const asOf = useWorkspaceStore(state => state.data?.as_of ?? 0)
+  const refresh = useWorkspaceStore(state => state.refresh)
+  const ui = useControls()
   const usage = useMemo(() => proxyUsage(sites), [sites])
   const [referenceID, setReferenceID] = useState('')
   const selected = proxies.find(p => p.proxy_id === referenceID)
@@ -50,55 +57,53 @@ export function ProxiesPanel({ sites, asOf, refresh, ui }: {
       ui.notify('请先更改引用此代理的站点、账号或通知渠道设置')
       return
     }
-    if (!window.confirm('删除代理「' + proxy.name + '」？')) return
-    ui.act('delete-proxy-' + proxy.proxy_id, async () => {
+    ui.confirm({ title: '删除代理', description: '删除代理「' + proxy.name + '」及其认证信息？此操作无法撤销。', actionLabel: '确认删除代理', work: async () => {
       try {
         await api('/proxies/' + proxy.proxy_id, 'DELETE')
       } catch (err) {
         if (err instanceof APIError && err.status === 409) {
           await refresh()
-          setReferenceID(proxy.proxy_id)
         }
         throw err
       }
       ui.notify('代理已删除')
-    })
+    } })
   }
   return (
-    <section className="panel proxy-panel">
+    <Card asChild><section className="panel proxy-panel">
       <PanelHead title="代理配置" icon={Network}>
-        <button className="secondary compact" onClick={() => ui.open({ kind: 'proxy' })}>
+        <Button variant="outline" size="sm" onClick={() => ui.open({ kind: 'proxy' })}>
           <Plus /> 添加代理
-        </button>
+        </Button>
       </PanelHead>
       {proxies.length ? (
         <div className="table-scroll">
-          <table className="proxy-table">
-            <thead><tr><th>代理</th><th>出口地理位置</th><th>引用账号</th><th>操作</th></tr></thead>
-            <tbody>{proxies.map(proxy => {
+          <Table className="proxy-table">
+            <TableHeader><TableRow><TableHead>代理</TableHead><TableHead>出口地理位置</TableHead><TableHead>引用账号</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
+            <TableBody>{proxies.map(proxy => {
               const references = usage.get(proxy.proxy_id)
               const reading = readings[proxy.proxy_id]
               const locating = reading?.revision === proxy.revision && reading.pending
               return (
-                <tr key={proxy.proxy_id}>
-                  <td><strong>{proxy.name}</strong><small className="mono">{proxy.address}</small>
-                    <small>{proxy.authenticated ? '已配置认证' : '未配置认证'}</small></td>
-                  <td data-label="出口地理位置"><LocationValue proxy={proxy} reading={reading} /></td>
-                  <td data-label="引用账号">
-                    <button className="text-link" onClick={() => setReferenceID(proxy.proxy_id)}>{references?.accounts ?? 0} 个账号</button>
+                <TableRow key={proxy.proxy_id}>
+                  <TableCell><strong>{proxy.name}</strong><small className="font-mono">{proxy.address}</small>
+                    <small>{proxy.authenticated ? '已配置认证' : '未配置认证'}</small></TableCell>
+                  <TableCell data-label="出口地理位置"><LocationValue proxy={proxy} reading={reading} /></TableCell>
+                  <TableCell data-label="引用账号">
+                    <Button variant="link" size="inline" onClick={() => setReferenceID(proxy.proxy_id)}>{references?.accounts ?? 0} 个账号</Button>
                     <small>{references?.defaults ?? 0} 个默认站点 · {proxy.notification_channels} 个通知渠道</small>
-                  </td>
-                  <td><div className="head-actions">
-                    <button className="quiet" disabled={locating} onClick={() => void load(proxy, true)}>
+                  </TableCell>
+                  <TableCell><div className="head-actions">
+                    <Button variant="ghost" size="inline" disabled={locating} onClick={() => void load(proxy, true)}>
                       <RefreshCw className={locating ? 'spin' : ''} />{locating ? '定位中' : '刷新位置'}
-                    </button>
-                    <button className="quiet" onClick={() => ui.open({ kind: 'proxy', proxy })}><Pencil /> 编辑</button>
-                    <button className="quiet" disabled={!!ui.busy} onClick={() => remove(proxy)}><Trash2 /> 删除</button>
-                  </div></td>
-                </tr>
+                    </Button>
+                    <Button variant="ghost" size="inline" onClick={() => ui.open({ kind: 'proxy', proxy })}><Pencil /> 编辑</Button>
+                    <Button variant="ghost" size="inline" disabled={!!ui.busy} onClick={() => remove(proxy)}><Trash2 /> 删除</Button>
+                  </div></TableCell>
+                </TableRow>
               )
-            })}</tbody>
-          </table>
+            })}</TableBody>
+          </Table>
         </div>
       ) : <Empty icon={Network} title="还没有代理配置" detail="添加代理后，可在站点和账号设置中选择。" />}
       {selected && (
@@ -121,7 +126,7 @@ export function ProxiesPanel({ sites, asOf, refresh, ui }: {
           </div>
         </Modal>
       )}
-    </section>
+    </section></Card>
   )
 }
 
@@ -174,21 +179,21 @@ export function ProxyEditor({ proxy, close, saved }: {
     })
   }
   return (
-    <Modal title={proxy ? '编辑代理' : '添加代理'} close={form.close}>
+    <Modal title={proxy ? '编辑代理' : '添加代理'} close={form.close} busy={form.busy}>
       <form onSubmit={submit}>
         <div className="form-body">
           <label className="field">代理名称
-            <input required autoFocus name="name" maxLength={120} defaultValue={proxy?.name} />
+            <Input required autoFocus name="name" maxLength={120} defaultValue={proxy?.name} />
           </label>
           <label className="field">代理地址
-            <input className="mono" name="url" type="url" required={!proxy} autoComplete="off" value={address}
+            <Input className="font-mono" name="url" type="url" required={!proxy} autoComplete="off" value={address}
               onChange={e => { setAddress(e.target.value); clearTest() }}
               autoCapitalize="none" spellCheck={false} placeholder={proxy?.address ?? 'socks5h://user:password@proxy.example.com:1080'} />
             <small>支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H。{proxy ? '留空沿用已保存的地址和认证信息，替换时请填写完整地址。' : '需要认证时，请在地址中填写用户名和密码。'}</small>
           </label>
           <div className="proxy-test">
             <label className="field">测试目标 URL
-              <input className="mono" type="text" inputMode="url" autoComplete="off" spellCheck={false}
+              <Input className="font-mono" type="text" inputMode="url" autoComplete="off" spellCheck={false}
                 value={target} onChange={e => { setTarget(e.target.value); clearTest() }}
                 onKeyDown={e => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
@@ -197,8 +202,8 @@ export function ProxyEditor({ proxy, close, saved }: {
                   }
                 }} />
             </label>
-            <button type="button" className="secondary compact" disabled={testDisabled}
-              onClick={() => void test()}>{testing ? <LoaderCircle className="spin" /> : <Play />}{testing ? '测试中…' : '测试代理'}</button>
+            <Button type="button" variant="outline" size="sm" disabled={testDisabled}
+              onClick={() => void test()}>{testing ? <LoaderCircle className="spin" /> : <Play />}{testing ? '测试中…' : '测试代理'}</Button>
             {feedback && <p className="hint" role="status">{feedback}</p>}
           </div>
         </div>

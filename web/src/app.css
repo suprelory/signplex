@@ -1,0 +1,17 @@
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import './theme.css';
+@import 'tw-animate-css';
+@import 'sonner/dist/styles.css' layer(components);
+@import './styles.css' layer(components);
+@import './components.css' layer(components);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+
+@source '../index.html';
+@source './';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Keep the existing native form/list defaults while components migrate.
+   Preflight is intentionally omitted; utility classes can override legacy styles. */

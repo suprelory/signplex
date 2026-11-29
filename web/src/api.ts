@@ -199,12 +199,18 @@ export class APIError extends Error {
   constructor(readonly status: number, text: string) { super(text) }
 }
 
+let sessionVersion = 0
+export function invalidateSessionRequests() {
+  sessionVersion++
+}
+
 export async function api<T>(
   path: string,
   method = 'GET',
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  const version = sessionVersion
   const response = await fetch('/api/v1' + path, {
     method,
     signal,
@@ -212,8 +218,11 @@ export async function api<T>(
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
+  const result = response.status === 204 ? undefined : await response.json().catch(() => ({}))
+  signal?.throwIfAborted()
+  // Even uncancelled writes from an earlier session must not affect a new one.
+  if (version !== sessionVersion) throw new DOMException('会话已变化，请重新操作', 'AbortError')
   if (response.status === 204) return undefined as T
-  const result = await response.json().catch(() => ({}))
   if (!response.ok) {
     if (response.status === 401 && path !== '/session') window.dispatchEvent(new Event('signplex:login'))
     throw new APIError(response.status, result.error || `请求失败（HTTP ${response.status}）`)

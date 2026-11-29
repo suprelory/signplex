@@ -1,11 +1,15 @@
+import { TableRow, TableCell, Table, TableHeader, TableHead, TableBody } from '@/components/ui/table'
+import { Card } from '@/components/ui/card'
 import { useMemo, useState } from 'react'
 import { Check, LoaderCircle, Pencil, Play, Trash2, UsersRound } from 'lucide-react'
 import { accountPath, clock, completed, formatUSD, label, planLabel, sitePath } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
-import { execute, remove } from './sites'
+import { execute, remove } from '@/lib/site-actions'
 import { Pagination, usePagination } from './pagination'
 import { Empty, ListSearch, PageHead, SiteIcon, StateTag, TextLink } from './ui'
-import type { Controls } from './ui'
+import { useControls } from '@/stores/ui'
+import { useBalances, useSites } from '@/stores/workspace'
+import { Button } from '@/components/ui/button'
 
 interface AccountRow {
   site: SiteView
@@ -36,7 +40,8 @@ function RunTime({ at, zone, empty }: { at: number | null; zone: string; empty: 
   )
 }
 
-function AccountListRow({ row, reading, ui }: { row: AccountRow; reading?: AccountBalance; ui: Controls }) {
+function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBalance }) {
+  const ui = useControls()
   const { site, account, state } = row
   const plan = planLabel(account.cron_override || site.default_cron, site.random_delay_minutes)
   const planSource = account.cron_override ? '账号自定义' : '继承站点'
@@ -44,9 +49,9 @@ function AccountListRow({ row, reading, ui }: { row: AccountRow; reading?: Accou
   const working = ui.busy === accountPath(site, account) + '/runs' || state === 'checking' || state === 'submitting'
   const done = completed(state)
   return (
-    <tr>
-      <td><strong>{account.name}</strong></td>
-      <td className="account-site">
+    <TableRow>
+      <TableCell><strong>{account.name}</strong></TableCell>
+      <TableCell className="account-site">
         <a className="identity" href={'#' + sitePath(site)}>
           <SiteIcon site={site} />
           <span>
@@ -54,26 +59,26 @@ function AccountListRow({ row, reading, ui }: { row: AccountRow; reading?: Accou
             <small>{site.base_url}</small>
           </span>
         </a>
-      </td>
-      <td data-label="今日状态">
+      </TableCell>
+      <TableCell data-label="今日状态">
         <StateTag value={state} emptyLabel={paused || '待签到'} />
         {state && paused && <small>{paused}</small>}
-      </td>
-      <td data-label="余额（USD）">
+      </TableCell>
+      <TableCell data-label="余额（USD）">
         <BalanceValue row={row} reading={reading} />
-      </td>
-      <td data-label="最近运行时间" className="account-run-time">
+      </TableCell>
+      <TableCell data-label="最近运行时间" className="account-run-time">
         <RunTime at={account.last_run_at} zone={site.timezone} empty="尚未运行" />
-      </td>
-      <td data-label="下次运行时间" className="account-run-time">
+      </TableCell>
+      <TableCell data-label="下次运行时间" className="account-run-time">
         <RunTime
           at={paused ? null : account.next_due_at}
           zone={site.timezone}
           empty={paused ? '已暂停' : '暂无计划'}
         />
-        <button
+        <Button
           type="button"
-          className="quiet account-plan"
+          variant="ghost" size="inline" className="account-plan h-auto whitespace-normal text-left"
           aria-label={`编辑签到计划，${site.name} / ${account.name}，${plan} · ${planSource}`}
           title="编辑签到计划"
           disabled={!!ui.busy}
@@ -81,38 +86,36 @@ function AccountListRow({ row, reading, ui }: { row: AccountRow; reading?: Accou
         >
           <span>{plan} · {planSource}</span>
           <Pencil aria-hidden="true" />
-        </button>
-      </td>
-      <td className="account-action">
+        </Button>
+      </TableCell>
+      <TableCell className="account-action">
         <div className="head-actions">
-          <button
-            className="secondary compact"
+          <Button
+            variant="outline" size="sm"
             disabled={!!ui.busy || !!paused || working || done}
             title={paused || undefined}
             onClick={() => execute(ui, site, account)}
           >
             {working ? <LoaderCircle className="spin" /> : done ? <Check /> : <Play />}
             {working ? '签到中…' : done ? '已签到' : site.kind === 'agentrouter' ? '登录并签到' : '立即签到'}
-          </button>
-          <button
-            className="quiet danger"
+          </Button>
+          <Button
+            variant="destructive-ghost" size="sm"
             disabled={!!ui.busy}
             aria-label={`删除账号，${site.name} / ${account.name}`}
             onClick={() => remove(ui, site, account)}
           >
             <Trash2 />删除
-          </button>
+          </Button>
         </div>
-      </td>
-    </tr>
+      </TableCell>
+    </TableRow>
   )
 }
 
-export function Accounts({ sites, balances, ui }: {
-  sites: SiteView[]
-  balances: Record<string, AccountBalance>
-  ui: Controls
-}) {
+export function Accounts() {
+  const sites = useSites()
+  const balances = useBalances()
   const [search, setSearch] = useState('')
   const rows = useMemo(() => {
     const accounts = sites.flatMap((site) => site.accounts.map((account) => {
@@ -136,7 +139,7 @@ export function Accounts({ sites, balances, ui }: {
           }} />
         )}
       </PageHead>
-      <section className="panel accounts-panel">
+      <Card asChild><section className="panel accounts-panel">
         {!rows.length ? (
           <Empty icon={UsersRound} title="还没有账号" detail="进入站点详情即可添加账号。">
             <TextLink href="#/sites">前往站点与账号</TextLink>
@@ -145,28 +148,28 @@ export function Accounts({ sites, balances, ui }: {
           <Empty icon={UsersRound} title="没有匹配的账号" detail="试试其他账号名、站点名或地址。" />
         ) : (
           <div className="table-scroll">
-            <table className="accounts-table" aria-label="全部账号">
-              <thead>
-                <tr>
-                  <th>账号名</th>
-                  <th>站点</th>
-                  <th>今日状态</th>
-                  <th>余额（USD）</th>
-                  <th>最近运行时间</th>
-                  <th>下次运行时间</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table className="accounts-table" aria-label="全部账号">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>账号名</TableHead>
+                  <TableHead>站点</TableHead>
+                  <TableHead>今日状态</TableHead>
+                  <TableHead>余额（USD）</TableHead>
+                  <TableHead>最近运行时间</TableHead>
+                  <TableHead>下次运行时间</TableHead>
+                  <TableHead>操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {matches.slice(paging.offset, paging.offset + paging.pageSize).map((row) => (
-                  <AccountListRow key={row.account.account_id} row={row} reading={balances[row.account.account_id]} ui={ui} />
+                  <AccountListRow key={row.account.account_id} row={row} reading={balances[row.account.account_id]} />
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         )}
         <Pagination {...paging} />
-      </section>
+      </section></Card>
     </>
   )
 }

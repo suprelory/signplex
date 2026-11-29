@@ -1,28 +1,17 @@
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowUpRight, Box, Check, CircleAlert, OctagonPause, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { completed, label, sitePath } from './api'
-import type { Account, Batch, ProxyConfig, SiteView } from './api'
-
-export const ProxiesContext = createContext<ProxyConfig[]>([])
-export function useProxy(id: string) {
-  return useContext(ProxiesContext).find((p) => p.proxy_id === id)
-}
-
-export type DialogState =
-  | { kind: 'site'; site?: SiteView }
-  | { kind: 'proxy'; proxy?: ProxyConfig }
-  | { kind: 'account' | 'token'; site: SiteView; account?: Account }
-  | { kind: 'plan'; site: SiteView; account: Account }
-  | { kind: 'run'; id: number }
-  | { kind: 'batch'; batch: Batch }
-export interface Controls {
-  open: (dialog: DialogState) => void
-  busy: string
-  act: (key: string, work: () => Promise<void>) => void
-  notify: (text: string, error?: boolean) => void
-}
+import type { SiteView } from './api'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Badge } from '@/components/ui/badge'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { useDialogFocus } from '@/hooks/use-dialog-focus'
+import { CardHeader, CardTitle } from '@/components/ui/card'
+import { useProxy } from '@/stores/workspace'
 export function Brand() {
   return (
     <span className="brand">
@@ -60,12 +49,12 @@ export function PanelHead({
   icon?: LucideIcon
 }) {
   return (
-    <div className="panel-heading">
-      <h2>
+    <CardHeader className="panel-heading">
+      <CardTitle asChild><h2>
         {Icon && <Icon size={19} />} {title}
-      </h2>
+      </h2></CardTitle>
       {children}
-    </div>
+    </CardHeader>
   )
 }
 export function ListSearch({ label, placeholder, value, onChange }: {
@@ -77,7 +66,7 @@ export function ListSearch({ label, placeholder, value, onChange }: {
   return (
     <label className="search">
       <Search size={16} />
-      <input type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+      <Input className="min-h-0 border-0 bg-transparent p-0 shadow-none" type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
     </label>
   )
 }
@@ -105,25 +94,25 @@ export function Empty({
 }
 export function StateTag({ value, emptyLabel = '未执行' }: { value?: string; emptyLabel?: string }) {
   const tone = completed(value)
-    ? 'good'
+    ? 'success'
     : ['failed', 'needs_action', 'unknown', 'expired'].includes(value ?? '')
-      ? 'warn'
+      ? 'warning'
       : value
         ? 'info'
         : 'neutral'
   return (
-    <span className={'tag ' + tone}>
-      <i />
+    <Badge variant={tone}>
+      <i className="size-1.5 rounded-full bg-current" />
       {value ? label(value) : emptyLabel}
-    </span>
+    </Badge>
   )
 }
 export function Enabled({ on }: { on: boolean }) {
   return (
-    <span className={'tag ' + (on ? 'good' : 'neutral')}>
-      <i />
+    <Badge variant={on ? 'success' : 'neutral'}>
+      <i className="size-1.5 rounded-full bg-current" />
       {on ? '已启用' : '已暂停'}
-    </span>
+    </Badge>
   )
 }
 export function SiteIcon({ site }: { site: SiteView }) {
@@ -159,10 +148,10 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
 }
 export function Problem({ text }: { text: string }) {
   return (
-    <div className="problem" role="alert">
+    <Alert variant="destructive" className="problem w-auto">
       <CircleAlert size={17} />
-      {text}
-    </div>
+      <AlertDescription>{text}</AlertDescription>
+    </Alert>
   )
 }
 export function PauseIcon({ enabled }: { enabled: boolean }) {
@@ -173,55 +162,38 @@ export function Modal({
   sub,
   children,
   close,
+  busy = false,
 }: {
   title: string
   sub?: string
   children: ReactNode
   close: () => void
+  busy?: boolean
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  const id = useId()
-  useEffect(() => {
-    const dialog = ref.current!
-    const previous = document.activeElement
-    dialog.showModal()
-    return () => {
-      dialog.close()
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
-    }
-  }, [])
+  const restoreFocus = useDialogFocus()
+  const descriptionID = useId()
   return (
-    <dialog
-      ref={ref}
-      className="modal"
-      aria-labelledby={id}
-      onCancel={(event) => {
-        event.preventDefault()
-        close()
-      }}
-      onClick={(event) => {
-        if (event.target === ref.current) {
-          const { left, right, top, bottom } = ref.current!.getBoundingClientRect()
-          if (
-            event.clientX < left ||
-            event.clientX > right ||
-            event.clientY < top ||
-            event.clientY > bottom
-          )
-            close()
-        }
-      }}
-    >
-      <div className="modal-head">
-        <div>
-          <h2 id={id}>{title}</h2>
-          {sub && <p>{sub}</p>}
+    <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
+      <DialogContent
+        className="modal block max-w-[480px] max-h-[min(90dvh,800px)] overflow-y-auto p-0 has-[.custom-http-fields]:max-w-[860px]"
+        showCloseButton={false}
+        aria-describedby={sub ? descriptionID : undefined}
+        aria-busy={busy}
+        onCloseAutoFocus={restoreFocus}
+        onEscapeKeyDown={event => { if (busy) event.preventDefault() }}
+        onPointerDownOutside={event => { if (busy) event.preventDefault() }}
+      >
+        <div className="modal-head">
+          <div>
+            <DialogTitle>{title}</DialogTitle>
+            {sub && <DialogDescription id={descriptionID}>{sub}</DialogDescription>}
+          </div>
+          <Button variant="ghost" size="icon-sm" aria-label="关闭" disabled={busy} onClick={close}>
+            <X size={19} />
+          </Button>
         </div>
-        <button type="button" className="icon-button" aria-label="关闭" onClick={close}>
-          <X size={19} />
-        </button>
-      </div>
-      {children}
-    </dialog>
+        {children}
+      </DialogContent>
+    </Dialog>
   )
 }

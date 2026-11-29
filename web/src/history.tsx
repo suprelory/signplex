@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
+import { Card } from '@/components/ui/card'
+import { useState } from 'react'
 import {
   ChevronRight,
   ClipboardList,
@@ -12,9 +14,16 @@ import { api, challengeKinds, clock, completed, formatUSD, message, resultLabel 
 import type { Attempt, Batch, Page, Run, SiteView } from './api'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
-import type { Controls } from './ui'
-import { verificationResults } from './verification-platforms'
+import { useUIStore } from '@/stores/ui'
+import { useSites, useWorkspaceStore } from '@/stores/workspace'
+import { verificationResults } from '@/lib/verification-labels'
 import { HistoryCleanup } from './history-cleanup'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { usePolling } from '@/hooks/use-polling'
+
+const running = (state: string) => ['pending', 'checking', 'submitting', 'verifying'].includes(state)
 
 function reward(run: Run) {
   const value = run.reward_value
@@ -37,7 +46,11 @@ function receiptDateMessage(run: Run) {
   return ''
 }
 
-export function History({ sites, revision, ui }: { sites: SiteView[]; revision: number; ui: Controls }) {
+export function History() {
+  const sites = useSites()
+  const revision = useWorkspaceStore(state => state.revision)
+  const refresh = useWorkspaceStore(state => state.refresh)
+  const open = useUIStore(state => state.open)
   const [site, setSite] = useState('')
   const [account, setAccount] = useState('')
   const [day, setDay] = useState('')
@@ -50,19 +63,13 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
     site_id: site, account_id: account, day, offset: String(paging.offset), limit: String(paging.pageSize),
   }).toString()
   const page = result?.query === query ? result.data : null
-  useEffect(() => {
-    const ctrl = new AbortController()
-    setError('')
-    api<Page>('/runs?' + query, 'GET', undefined, ctrl.signal)
-      .then((data) => {
-        if (!ctrl.signal.aborted) setResult({ query, data })
-      })
-      .catch((err) => {
-        if (!ctrl.signal.aborted) setError(message(err))
-      })
-    return () => ctrl.abort()
-  }, [query, revision, cleanupRevision])
+  usePolling(async signal => {
+    const data = await api<Page>('/runs?' + query, 'GET', undefined, signal)
+    if (!signal.aborted) { setResult({ query, data }); setError('') }
+    return data.items.some(run => running(run.state)) ? 5000 : 60000
+  }, [query, revision, cleanupRevision], { onError: err => setError(message(err)) })
   function filter(change: () => void) {
+    setError('')
     setResult(null)
     paging.setPage(1)
     change()
@@ -73,16 +80,16 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
         <HistoryCleanup sites={sites} siteID={site} accountID={account} changed={() => {
           paging.setPage(1)
           setCleanupRevision(n => n + 1)
-          ui.act('history-cleanup-refresh', async () => {})
+          void refresh({ invalidate: false })
         }} />
       </PageHead>
-      <section className="panel">
+      <Card asChild><section className="panel">
         <PanelHead title="签到记录" icon={ClipboardList} />
         <div className="filters">
           <ListFilter size={17} />
           <label>
             站点
-            <select
+            <NativeSelect
               aria-label="按站点筛选"
               value={site}
               onChange={(e) =>
@@ -98,11 +105,11 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
                   {s.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label>
             账号
-            <select
+            <NativeSelect
               aria-label="按账号筛选"
               disabled={!selected}
               value={account}
@@ -114,15 +121,15 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
                   {a.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label>
             业务日期
-            <input type="date" value={day} onChange={(e) => filter(() => setDay(e.target.value))} />
+            <Input type="date" value={day} onChange={(e) => filter(() => setDay(e.target.value))} />
           </label>
           {(site || day) && (
-            <button
-              className="quiet"
+            <Button
+              variant="ghost" size="inline"
               onClick={() =>
                 filter(() => {
                   setSite('')
@@ -132,7 +139,7 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
               }
             >
               重置
-            </button>
+            </Button>
           )}
         </div>
         {error ? (
@@ -153,47 +160,47 @@ export function History({ sites, revision, ui }: { sites: SiteView[]; revision: 
           />
         ) : (
           <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>业务日期</th>
-                  <th>站点 / 账号</th>
-                  <th>签到状态</th>
-                  <th>触发方式</th>
-                  <th>签到奖励</th>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>业务日期</TableHead>
+                  <TableHead>站点 / 账号</TableHead>
+                  <TableHead>签到状态</TableHead>
+                  <TableHead>触发方式</TableHead>
+                  <TableHead>签到奖励</TableHead>
                   <th aria-label="详情" />
-                </tr>
-              </thead>
-              <tbody>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {page.items.map((run) => (
-                  <tr key={run.run_id}>
-                    <td className="numeric">{run.target_day}</td>
-                    <td>
+                  <TableRow key={run.run_id}>
+                    <TableCell className="numeric">{run.target_day}</TableCell>
+                    <TableCell>
                       <strong>{run.account_name}</strong>
                       <small>{sites.find((s) => s.site_id === run.site_id)?.name}</small>
-                    </td>
-                    <td>
+                    </TableCell>
+                    <TableCell>
                       <StateTag value={run.state} />
                       {run.challenge && <small>{challengeKinds[run.challenge]}</small>}
-                    </td>
-                    <td>{run.first_trigger === 'manual' ? '手动' : '定时'}</td>
-                    <td className="numeric">
+                    </TableCell>
+                    <TableCell>{run.first_trigger === 'manual' ? '手动' : '定时'}</TableCell>
+                    <TableCell className="numeric">
                       {reward(run)}
-                    </td>
-                    <td>
-                      <button className="quiet" onClick={() => ui.open({ kind: 'run', id: run.run_id })}>
+                    </TableCell>
+                    <TableCell>
+                      <Button variant="ghost" size="inline" onClick={() => open({ kind: 'run', id: run.run_id })}>
                         详情
                         <ChevronRight size={14} />
-                      </button>
-                    </td>
-                  </tr>
+                      </Button>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         )}
         <Pagination {...paging} />
-      </section>
+      </section></Card>
     </>
   )
 }
@@ -232,18 +239,11 @@ export function RunDetail({
     lastAction.challenge && challengeKinds[lastAction.challenge]
   const dateMessage = run && receiptDateMessage(run)
   const showOriginal = run && !completed(run.state) && (challenge || run.receipt_only || dateMessage)
-  useEffect(() => {
-    const ctrl = new AbortController()
-    setError('')
-    api<Run>(path, 'GET', undefined, ctrl.signal)
-      .then((r) => {
-        if (!ctrl.signal.aborted) setRun(r)
-      })
-      .catch((err) => {
-        if (!ctrl.signal.aborted) setError(message(err))
-      })
-    return () => ctrl.abort()
-  }, [path, reload])
+  usePolling(async signal => {
+    const result = await api<Run>(path, 'GET', undefined, signal)
+    if (!signal.aborted) { setRun(result); setError('') }
+    return running(result.state) ? 3000 : result.next_try_at ? 30000 : false
+  }, [path, reload], { enabled: !busy, onError: err => setError(message(err)) })
   async function verify() {
     setBusy(true)
     setError('')
@@ -262,6 +262,7 @@ export function RunDetail({
       title={'任务 #' + id}
       sub={(run && run.account_name + ' / ' + run.target_day) || undefined}
       close={close}
+      busy={busy}
     >
       <div className="form-body">
         {error && <Problem text={error} />}
@@ -357,23 +358,24 @@ export function RunDetail({
         )}
       </div>
       <footer className="modal-footer">
-        <button className="secondary" onClick={close}>
+        <Button variant="outline" disabled={busy} onClick={close}>
           关闭
-        </button>
-        {showOriginal && site && <a className="secondary" href={site.base_url} target="_blank" rel="noopener noreferrer">
+        </Button>
+        {showOriginal && site && <Button asChild variant="outline"><a href={site.base_url} target="_blank" rel="noopener noreferrer">
           <ExternalLink />打开原站
-        </a>}
+        </a></Button>}
         {run && !run.receipt_only && !completed(run.state) && (
-          <button className="primary" disabled={busy} onClick={verify}>
+          <Button variant="default" disabled={busy} onClick={verify}>
             {busy ? <LoaderCircle className="spin" /> : <RotateCw />}只读核对
-          </button>
+          </Button>
         )}
       </footer>
     </Modal>
   )
 }
 
-export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => void; ui: Controls }) {
+export function BatchResult({ batch, close }: { batch: Batch; close: () => void }) {
+  const open = useUIStore(state => state.open)
   const summary = [`完成 ${batch.completed} / ${batch.total} 个账号`]
   if (batch.accounts.some((r) => r.site_kind === 'new-api' || r.reward_source === 'custom_usd')) {
     summary.push(batch.new_reward_usd == null ? '本次新领奖励暂无法换算为 USD' : '本次新领 ' + formatUSD(batch.new_reward_usd))
@@ -386,7 +388,7 @@ export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => v
     >
       <div className="form-body batch-list">
         {batch.accounts.map((r) => (
-          <button key={r.run_id} onClick={() => ui.open({ kind: 'run', id: r.run_id })}>
+          <Button variant="outline" className="h-auto w-full justify-start whitespace-normal text-left" key={r.run_id} onClick={() => open({ kind: 'run', id: r.run_id })}>
             <span>
               <strong>{r.account_name}</strong>
               <small>{receiptDateMessage(r) || (r.reason ? resultLabel(r.reason, r.challenge, r.site_kind) : r.target_day)}</small>
@@ -394,13 +396,13 @@ export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => v
             </span>
             <StateTag value={r.state} />
             <ChevronRight size={15} />
-          </button>
+          </Button>
         ))}
       </div>
       <footer className="modal-footer">
-        <button className="primary" onClick={close}>
+        <Button variant="default" onClick={close}>
           完成
-        </button>
+        </Button>
       </footer>
     </Modal>
   )

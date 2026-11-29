@@ -1,3 +1,4 @@
+import { Card } from '@/components/ui/card'
 import { useState } from 'react'
 import {
   ArrowLeft,
@@ -12,13 +13,18 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { accountPath, api, clock, eligible, label, planLabel, resultLabel, siteKindLabels, sitePath } from './api'
-import type { Account, AccountTest, Batch, SiteView } from './api'
-import { SiteTable } from './dashboard'
+import type { Account, AccountTest, SiteView } from './api'
+import { SiteTable } from '@/components/site-table'
+import { execute, remove } from '@/lib/site-actions'
 import { Pagination, usePagination } from './pagination'
-import { Empty, Enabled, ListSearch, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag, useProxy } from './ui'
-import type { Controls } from './ui'
+import { Empty, Enabled, ListSearch, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag } from './ui'
+import { useControls, type Controls } from '@/stores/ui'
+import { useProxy, useSites } from '@/stores/workspace'
+import { Button } from '@/components/ui/button'
 
-export function Sites({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
+export function Sites() {
+  const sites = useSites()
+  const ui = useControls()
   const [search, setSearch] = useState('')
   const query = search.trim().toLowerCase()
   const matches = sites.filter((s) => (s.name + ' ' + s.base_url).toLowerCase().includes(query))
@@ -26,12 +32,12 @@ export function Sites({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
   return (
     <>
       <PageHead title="站点与账号" sub="管理站点、账号凭据和签到计划">
-        <button className="primary" onClick={() => ui.open({ kind: 'site' })}>
+        <Button variant="default" onClick={() => ui.open({ kind: 'site' })}>
           <Plus />
           添加站点
-        </button>
+        </Button>
       </PageHead>
-      <section className="panel">
+      <Card asChild><section className="panel">
         <PanelHead title={'全部站点 · ' + sites.length} icon={Globe2}>
           {sites.length > 0 && (
             <ListSearch label="搜索站点" placeholder="搜索名称或地址" value={search} onChange={(value) => {
@@ -50,18 +56,11 @@ export function Sites({ sites, ui }: { sites: SiteView[]; ui: Controls }) {
           />
         )}
         <Pagination {...paging} />
-      </section>
+      </section></Card>
     </>
   )
 }
 
-export function execute(ui: Controls, site: SiteView, account?: Account) {
-  const base = account ? accountPath(site, account) : sitePath(site)
-  ui.act(base + '/runs', async () => {
-    const batch = await api<Batch>(base + '/runs', 'POST')
-    ui.open({ kind: 'batch', batch })
-  })
-}
 function toggle(ui: Controls, site: SiteView, account?: Account) {
   const entity = account ?? site
   const path = account ? accountPath(site, account) : sitePath(site)
@@ -71,20 +70,8 @@ function toggle(ui: Controls, site: SiteView, account?: Account) {
   })
 }
 
-export function remove(ui: Controls, site: SiteView, account?: Account) {
-  const prompt = account
-    ? `删除「${site.name}」下的账号「${account.name}」？\n\n将永久删除该账号的凭据、签到记录和关联通知记录，此操作无法撤销。`
-    : `删除站点「${site.name}」？\n\n将永久删除该站点及其全部 ${site.accounts.length} 个账号、凭据、签到记录和关联通知记录，此操作无法撤销。`
-  if (!window.confirm(prompt)) return
-  const path = account ? accountPath(site, account) : sitePath(site)
-  ui.act('delete-' + path, async () => {
-    await api(path, 'DELETE')
-    ui.notify((account ? '账号「' + account.name : '站点「' + site.name) + '」已删除')
-    if (!account) window.location.hash = '/sites'
-  })
-}
-
-function AccountCard({ site, account, ui }: { site: SiteView; account: Account; ui: Controls }) {
+function AccountCard({ site, account }: { site: SiteView; account: Account }) {
+  const ui = useControls()
   const proxy = useProxy(account.proxy_id || site.proxy_id)
   const path = accountPath(site, account)
   const on = site.enabled && account.enabled
@@ -144,16 +131,16 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
         </div>
       </dl>
       <div className="card-actions">
-        <button
-          className="secondary compact"
+        <Button
+          variant="outline" size="sm"
           disabled={!!ui.busy || !on}
           onClick={() => execute(ui, site, account)}
         >
           <Play />
           {ui.busy === path + '/runs' ? '签到中…' : site.kind === 'agentrouter' ? '登录并签到' : '立即签到'}
-        </button>
-        <button
-          className="quiet"
+        </Button>
+        <Button
+          variant="ghost" size="inline"
           disabled={!!ui.busy}
           onClick={() =>
             ui.act(path + '/test', async () => {
@@ -169,31 +156,32 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
         >
           <Unplug />
           {ui.busy === path + '/test' ? '测试中…' : site.kind === 'agentrouter' ? '测试会话' : '测试连接'}
-        </button>
+        </Button>
       </div>
       <div className="card-foot">
-        <button onClick={() => ui.open({ kind: 'account', site, account })}>
+        <Button variant="ghost" size="inline" onClick={() => ui.open({ kind: 'account', site, account })}>
           <Pencil />
           编辑
-        </button>
-        <button onClick={() => ui.open({ kind: 'token', site, account })}>
+        </Button>
+        <Button variant="ghost" size="inline" onClick={() => ui.open({ kind: 'token', site, account })}>
           <KeyRound />
           更换凭据
-        </button>
-        <button disabled={!!ui.busy} onClick={() => toggle(ui, site, account)}>
+        </Button>
+        <Button variant="ghost" size="inline" disabled={!!ui.busy} onClick={() => toggle(ui, site, account)}>
           <PauseIcon enabled={account.enabled} />
           {account.enabled ? '暂停' : '启用'}
-        </button>
-        <button className="danger" disabled={!!ui.busy} onClick={() => remove(ui, site, account)}>
+        </Button>
+        <Button variant="destructive-ghost" size="inline" disabled={!!ui.busy} onClick={() => remove(ui, site, account)}>
           <Trash2 />
           删除
-        </button>
+        </Button>
       </div>
     </article>
   )
 }
 
-export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
+export function SiteDetail({ site }: { site: SiteView }) {
+  const ui = useControls()
   const proxy = useProxy(site.proxy_id)
   const paging = usePagination(site.accounts.length)
   return (
@@ -211,22 +199,22 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         }
         sub={site.base_url}
       >
-        <button className="secondary danger" disabled={!!ui.busy} onClick={() => remove(ui, site)}>
+        <Button variant="destructive-outline" disabled={!!ui.busy} onClick={() => remove(ui, site)}>
           <Trash2 />
           删除站点
-        </button>
-        <button className="secondary" onClick={() => ui.open({ kind: 'site', site })}>
+        </Button>
+        <Button variant="outline" onClick={() => ui.open({ kind: 'site', site })}>
           <Pencil />
           编辑站点
-        </button>
-        <button
-          className="primary"
+        </Button>
+        <Button
+          variant="default"
           disabled={!!ui.busy || !eligible(site).length}
           onClick={() => execute(ui, site)}
         >
           <Play />
           {ui.busy === sitePath(site) + '/runs' ? '签到中…' : '站点签到'}
-        </button>
+        </Button>
       </PageHead>
       <section className="site-strip">
         <div><span>代理配置</span><strong>{proxy?.name ?? '默认网络'}</strong></div>
@@ -246,24 +234,24 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
           <span>站点状态</span>
           <Enabled on={site.enabled} />
         </div>
-        <button className="quiet" disabled={!!ui.busy} onClick={() => toggle(ui, site)}>
+        <Button variant="ghost" size="inline" disabled={!!ui.busy} onClick={() => toggle(ui, site)}>
           <PauseIcon enabled={site.enabled} />
           {site.enabled ? '暂停站点' : '启用站点'}
-        </button>
+        </Button>
       </section>
-      <section className="panel">
+      <Card asChild><section className="panel">
         <PanelHead title={'站内账号 · ' + site.accounts.length} icon={UsersRound}>
-          <button className="secondary compact" onClick={() => ui.open({ kind: 'account', site })}>
+          <Button variant="outline" size="sm" onClick={() => ui.open({ kind: 'account', site })}>
             <Plus />
             添加账号
-          </button>
+          </Button>
         </PanelHead>
         {site.kind === 'agentrouter' && <p className="inline-note">AgentRouter 登录可能发放当日额度。「测试会话」和余额查询只使用已保存的会话。</p>}
         {!site.enabled && <div className="inline-note">站点已暂停，所属账号的签到计划已暂停执行。</div>}
         {site.accounts.length ? (
           <div className="account-grid">
             {site.accounts.slice(paging.offset, paging.offset + paging.pageSize).map((account) => (
-              <AccountCard key={account.account_id} {...{ site, account, ui }} />
+              <AccountCard key={account.account_id} {...{ site, account }} />
             ))}
           </div>
         ) : (
@@ -274,7 +262,7 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
           />
         )}
         <Pagination {...paging} />
-      </section>
+      </section></Card>
     </>
   )
 }

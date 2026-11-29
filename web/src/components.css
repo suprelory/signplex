@@ -1,0 +1,45 @@
+/* Explicit control defaults while the legacy pages still omit Preflight. */
+[data-slot='button'],
+[data-slot='badge'],
+[data-slot='checkbox'],
+[data-slot='input'],
+[data-slot='textarea'],
+[data-slot='native-select'],
+[data-slot='card'],
+[data-slot='dialog-content'],
+[data-slot='alert-dialog-content'],
+[data-slot='alert'] {
+  border-style: solid;
+}
+[data-slot='input'], [data-slot='textarea'], [data-slot='native-select'] {
+  box-sizing: border-box;
+}
+[data-slot='native-select-wrapper'] { display: grid; }
+.filters [data-slot='native-select-wrapper'], .pager [data-slot='native-select-wrapper'] { max-width: 200px; }
+.search [data-slot='input'] { min-height: 0; border: 0; padding: 0; background: transparent; box-shadow: none; }
+.check, .check-field { display: flex; align-items: center; gap: 8px; }
+.check { font-size: 13px; line-height: 1.6; }
+.notification-options .check { display: flex; grid-template-columns: none; }
+.card-foot { display: flex; flex-wrap: wrap; gap: 4px; }
+.side-bottom [data-slot='button'] { align-self: start; color: var(--sidebar-foreground); }
+.account-head [data-slot='badge'], .batch-list [data-slot='badge'] { margin-left: auto; }
+.empty [data-slot='button'] { margin-top: 6px; }
+.onboard > [data-slot='button'] { margin-left: auto; }
+.auth form > [data-slot='button'] { width: 100%; }
+.modal { margin: 0; }
+.modal-head { position: sticky; top: 0; z-index: 1; background: var(--popover); }
+.modal-head [data-slot='dialog-title'] { font-size: 20px; line-height: 1.3; }
+.modal-head [data-slot='dialog-description'] { line-height: 1.6; margin-top: 5px; }
+.modal-footer { display: flex; flex-wrap: wrap; }
+[data-slot='dialog-overlay'], [data-slot='alert-dialog-overlay'] { backdrop-filter: blur(3px); }
+.content > .problem { margin-bottom: 15px; }
+.notification-panel [data-slot='table-cell']:last-child .head-actions { justify-content: flex-end; }
+[data-sonner-toaster] { font-family: var(--font-sans); }
+[data-sonner-toast] button { border-style: solid; }
+
+@media (max-width: 610px) {
+  .onboard > [data-slot='button'] { margin-left: 0; }
+  .modal-head { padding-inline: 16px; }
+  .modal .form-body, .modal-footer { padding-inline: 16px; }
+  .filters > label { min-width: 0; }
+}

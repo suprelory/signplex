@@ -1,0 +1,257 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
+import { api } from '../src/api'
+import { useSessionStore } from '../src/stores/session'
+import { useUIStore } from '../src/stores/ui'
+import { useWorkspaceStore } from '../src/stores/workspace'
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
+
+const fetchMock = vi.fn<typeof fetch>()
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+const overview = (as_of = 1) => ({ as_of, sites: [], proxies: [], balances: {}, activity: [] })
+const authenticated = { authenticated: true, protected: true }
+const loggedOut = { authenticated: false, protected: true }
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock)
+  vi.stubGlobal('window', { location: { hash: '#/sites' }, dispatchEvent: vi.fn() })
+  fetchMock.mockReset()
+  useSessionStore.getState().expire()
+  vi.clearAllMocks()
+})
+afterEach(() => {
+  useSessionStore.getState().expire()
+  vi.unstubAllGlobals()
+})
+
+describe('workspace requests', () => {
+  it('joins a running refresh for background polls without invalidating page queries again', async () => {
+    useWorkspaceStore.getState().reset(true)
+    const first = deferred<Response>()
+    fetchMock.mockReturnValueOnce(first.promise).mockResolvedValueOnce(Response.json(overview(2)))
+    const refresh = useWorkspaceStore.getState().refresh()
+    const poll = useWorkspaceStore.getState().poll(new AbortController().signal)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false)
+    first.resolve(Response.json(overview()))
+    await Promise.all([refresh, poll])
+    await useWorkspaceStore.getState().poll(new AbortController().signal)
+    expect(useWorkspaceStore.getState()).toMatchObject({ data: overview(2), revision: 1 })
+  })
+
+  it('cancels background work when the poll owner pauses', async () => {
+    useWorkspaceStore.getState().reset(true)
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    const controller = new AbortController()
+    const poll = useWorkspaceStore.getState().poll(controller.signal)
+    controller.abort()
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(useWorkspaceStore.getState().loading).toBe(false)
+    pending.resolve(Response.json(overview()))
+    await poll
+    expect(useWorkspaceStore.getState().data).toBeNull()
+  })
+
+  it('keeps the newest refresh when responses arrive out of order', async () => {
+    useWorkspaceStore.getState().reset(true)
+    const first = deferred<Response>()
+    fetchMock.mockReturnValueOnce(first.promise).mockResolvedValueOnce(Response.json(overview(2)))
+    const old = useWorkspaceStore.getState().refresh()
+    const oldSignal = fetchMock.mock.calls[0][1]?.signal
+    await useWorkspaceStore.getState().refresh()
+    expect(oldSignal?.aborted).toBe(true)
+    first.resolve(Response.json(overview(1)))
+    await old
+    expect(useWorkspaceStore.getState()).toMatchObject({ data: overview(2), revision: 1, loading: false, error: '' })
+  })
+
+  it('keeps cached data on failure and recovers on a later refresh', async () => {
+    useWorkspaceStore.getState().reset(true)
+    fetchMock.mockResolvedValueOnce(Response.json(overview()))
+      .mockResolvedValueOnce(Response.json({ error: '暂时不可用' }, { status: 503 }))
+      .mockResolvedValueOnce(Response.json(overview(3)))
+    await useWorkspaceStore.getState().refresh()
+    await useWorkspaceStore.getState().refresh()
+    expect(useWorkspaceStore.getState()).toMatchObject({ data: overview(), error: '暂时不可用', loading: false, revision: 1 })
+    await useWorkspaceStore.getState().refresh()
+    expect(useWorkspaceStore.getState()).toMatchObject({ data: overview(3), error: '', revision: 2 })
+  })
+
+  it('discards a pending request after session expiry and suppresses its late 401', async () => {
+    useWorkspaceStore.getState().reset(true)
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    const refresh = useWorkspaceStore.getState().refresh()
+    useSessionStore.getState().expire()
+    pending.resolve(Response.json({ error: '未登录' }, { status: 401 }))
+    await refresh
+    await useWorkspaceStore.getState().refresh()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(window.dispatchEvent).not.toHaveBeenCalled()
+    expect(useWorkspaceStore.getState()).toMatchObject({ data: null, error: '', loading: false, revision: 0 })
+  })
+})
+
+describe('session lifecycle', () => {
+  it('ignores a late 401 from a previous session but dispatches a current 401', async () => {
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(Response.json(authenticated))
+    const stale = api('/settings', 'PUT', { user_agent: 'old' }).catch(error => error)
+    await useSessionStore.getState().login('new-token')
+    pending.resolve(Response.json({ error: '旧会话已过期' }, { status: 401 }))
+    expect(await stale).toMatchObject({ name: 'AbortError' })
+    expect(window.dispatchEvent).not.toHaveBeenCalled()
+    expect(useSessionStore.getState().session).toEqual(authenticated)
+    fetchMock.mockResolvedValueOnce(Response.json({ error: '请重新登录' }, { status: 401 }))
+    await expect(api('/settings')).rejects.toThrow('请重新登录')
+    expect(window.dispatchEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'signplex:login' }))
+  })
+
+  it('discards successful writes that finish after their session ends', async () => {
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    const stale = api('/sites/old', 'DELETE').catch(error => error)
+    useSessionStore.getState().expire()
+    pending.resolve(new Response(null, { status: 204 }))
+    expect(await stale).toMatchObject({ name: 'AbortError' })
+  })
+
+  it('retries initial connection failures and clears state only after successful logout', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('断开连接')).mockResolvedValueOnce(Response.json(authenticated))
+    await useSessionStore.getState().load()
+    expect(useSessionStore.getState().error).toBe('断开连接')
+    await useSessionStore.getState().load()
+    expect(useSessionStore.getState()).toMatchObject({ session: authenticated, error: '' })
+    fetchMock.mockResolvedValueOnce(Response.json(overview()))
+    await useWorkspaceStore.getState().refresh()
+    const dialog = { kind: 'site' } as const
+    useUIStore.getState().open(dialog)
+    fetchMock.mockResolvedValueOnce(Response.json({ error: '退出失败' }, { status: 503 }))
+    await useSessionStore.getState().logout()
+    expect(useSessionStore.getState().session).toEqual(authenticated)
+    expect(useWorkspaceStore.getState().data).toEqual(overview())
+    expect(useUIStore.getState().dialog).toBe(dialog)
+    expect(toast.error).toHaveBeenCalledWith('退出失败')
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await useSessionStore.getState().logout()
+    expect(useSessionStore.getState()).toMatchObject({ session: loggedOut, loggingOut: false })
+    expect(useWorkspaceStore.getState().data).toBeNull()
+    expect(useUIStore.getState()).toMatchObject({ dialog: null, confirmation: null, busy: '' })
+  })
+
+  it('rejects invalid credentials and ignores an obsolete login response', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ error: '令牌错误' }, { status: 401 }))
+    await expect(useSessionStore.getState().login('invalid')).rejects.toThrow('令牌错误')
+    expect(useSessionStore.getState().session).toEqual(loggedOut)
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    const login = useSessionStore.getState().login('old-token')
+    useSessionStore.getState().expire()
+    pending.resolve(Response.json(authenticated))
+    await login
+    expect(useSessionStore.getState().session).toEqual(loggedOut)
+    expect(useWorkspaceStore.getState().data).toBeNull()
+    expect(useSessionStore.getState()).not.toHaveProperty('token')
+  })
+
+  it('prevents duplicate logout requests', async () => {
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    const first = useSessionStore.getState().logout()
+    await useSessionStore.getState().logout()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    pending.resolve(new Response(null, { status: 204 }))
+    await first
+  })
+})
+
+describe('shared UI actions', () => {
+  it('locks synchronously against duplicate actions and refreshes once on success', async () => {
+    useWorkspaceStore.getState().reset(true)
+    fetchMock.mockResolvedValueOnce(Response.json(overview()))
+    const pending = deferred<void>()
+    const work = vi.fn(() => pending.promise)
+    const { act } = useUIStore.getState()
+    const first = act('run', work)
+    await act('run', work)
+    expect(work).toHaveBeenCalledTimes(1)
+    expect(useUIStore.getState().busy).toBe('run')
+    pending.resolve()
+    await first
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(useUIStore.getState().busy).toBe('')
+  })
+
+  it('reports a failed action and unlocks for retry', async () => {
+    const { act } = useUIStore.getState()
+    await act('run', async () => { throw new Error('签到失败') })
+    expect(toast.error).toHaveBeenCalledWith('签到失败')
+    expect(useUIStore.getState().busy).toBe('')
+    expect(fetchMock).not.toHaveBeenCalled()
+    const retry = vi.fn(async () => {})
+    await act('run', retry)
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
+  it('prevents an old session action from changing the new session UI or busy state', async () => {
+    const oldUI = useUIStore.getState()
+    const pending = deferred<void>()
+    const oldAction = oldUI.act('old', async () => {
+      await pending.promise
+      oldUI.open({ kind: 'site' })
+      oldUI.notify('旧任务已完成')
+      oldUI.navigate('/sites/old')
+    })
+    useSessionStore.getState().expire()
+    const next = deferred<void>()
+    const nextAction = useUIStore.getState().act('new', () => next.promise)
+    pending.resolve()
+    await oldAction
+    expect(useUIStore.getState()).toMatchObject({ dialog: null, busy: 'new' })
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe('#/sites')
+    next.resolve()
+    await nextAction
+  })
+
+  it('does not close a replacement dialog or navigate back when an old editor finishes', async () => {
+    useWorkspaceStore.getState().reset(true)
+    const { open, closeDialog, saved, confirm, closeConfirmation } = useUIStore.getState()
+    const old = { kind: 'site' } as const
+    const next = { kind: 'proxy' } as const
+    open(old)
+    open(next)
+    closeDialog(old)
+    expect(useUIStore.getState().dialog).toBe(next)
+    fetchMock.mockResolvedValueOnce(Response.json(overview()))
+    await saved(old, '站点已创建', 'old')
+    expect(useUIStore.getState().dialog).toBe(next)
+    expect(window.location.hash).toBe('#/sites')
+    const first = { title: '删除', description: '旧请求', actionLabel: '删除', work: async () => {} }
+    const second = { ...first, description: '新请求' }
+    confirm(first)
+    confirm(second)
+    closeConfirmation(first)
+    expect(useUIStore.getState().confirmation).toBe(second)
+  })
+
+  it('does not override navigation while waiting for the post-save refresh', async () => {
+    useWorkspaceStore.getState().reset(true)
+    const dialog = { kind: 'site' } as const
+    useUIStore.getState().open(dialog)
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    const save = useUIStore.getState().saved(dialog, '站点已创建', 'created')
+    window.location.hash = '#/settings'
+    pending.resolve(Response.json(overview()))
+    await save
+    expect(window.location.hash).toBe('#/settings')
+  })
+})

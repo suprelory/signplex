@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { api, clock, label, message } from './api'
 import type { ProxyConfig, ProxyLocation } from './api'
+import { usePageActive } from '@/hooks/use-page-active'
 
 interface Reading {
   revision: number
@@ -17,6 +18,7 @@ function latest(proxy: ProxyConfig, reading?: Reading) {
 }
 
 export function useProxyLocations(proxies: ProxyConfig[], asOf: number) {
+  const available = usePageActive()
   const [readings, setReadings] = useState<Record<string, Reading>>({})
   const requests = useRef(new Map<string, { revision: number; controller: AbortController }>())
   const load = useCallback(async (proxy: ProxyConfig, force: boolean) => {
@@ -48,6 +50,12 @@ export function useProxyLocations(proxies: ProxyConfig[], asOf: number) {
     requests.current.get(proxy.proxy_id)?.revision !== proxy.revision &&
     (latest(proxy, readings[proxy.proxy_id])?.refresh_at ?? 0) <= asOf))
   useEffect(() => {
+    if (!available) {
+      for (const { controller } of requests.current.values()) controller.abort()
+      requests.current.clear()
+      setReadings(previous => Object.fromEntries(Object.entries(previous).map(([id, reading]) => [id, { ...reading, pending: false }])))
+      return
+    }
     let closed = false
     const queue = due().values()
     async function next() {
@@ -59,7 +67,7 @@ export function useProxyLocations(proxies: ProxyConfig[], asOf: number) {
     void next()
     void next()
     return () => { closed = true }
-  }, [proxies, asOf, load])
+  }, [proxies, asOf, load, available])
   useEffect(() => {
     const active = requests.current
     return () => {
@@ -82,7 +90,7 @@ export function LocationValue({ proxy, reading }: { proxy: ProxyConfig; reading?
   return (
     <>
       <span>{location?.exit_ip ? place || '地区未知' : current?.pending ? '正在定位…' : error ? '暂未取得位置' : '待定位'}</span>
-      {location?.exit_ip && <small className="mono">{location.exit_ip}</small>}
+      {location?.exit_ip && <small className="font-mono">{location.exit_ip}</small>}
       {location?.observed_at && <small>{error ? '上次定位' : '定位时间'} · {clock(location.observed_at, undefined, 'full')}</small>}
       {error && <small className="proxy-error">{error}</small>}
     </>

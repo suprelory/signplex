@@ -34,6 +34,11 @@ jobs:
         with:
           go-version-file: .go-version
       - uses: ./.github/actions/build-web
+      - name: Test web state and polling
+        working-directory: web
+        run: |
+          manager=$(node -p 'require("./package.json").packageManager')
+          npm exec --yes --package="$manager" -- pnpm test
       - name: Check formatting and module files
         if: runner.os == 'Linux'
         run: |

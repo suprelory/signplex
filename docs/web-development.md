@@ -1,0 +1,106 @@
+# Web 前端开发
+
+前端使用 React、TypeScript、Vite、Tailwind CSS 4、shadcn/ui 和 Zustand 5。在 `web` 目录执行 `pnpm install --frozen-lockfile` 安装依赖，`pnpm dev` 启动开发服务，`pnpm run build` 执行类型检查并构建。开发服务将 `/api` 转发到 `http://127.0.0.1:8080`，需要同时运行 Go 服务。
+
+构建产物仍在 `web/dist`，由 Go 的 `embed` 打入程序。Tailwind 只参与构建，不增加浏览器端 JavaScript 运行时，也不需要 CDN。
+
+## 样式入口与层级
+
+`src/main.tsx` 统一引入 `src/app.css`：
+
+| 文件或层级 | 用途 |
+| --- | --- |
+| Tailwind `theme` 层 | 默认设计变量、间距和标准断点 |
+| `src/theme.css` | SignPlex 主题变量、工具类映射、字体和附加断点 |
+| `src/styles.css`，`components` 层 | 现有基础规则、组件布局和响应式样式 |
+| `src/components.css`，`components` 层 | shadcn 组件与现有布局的适配、原生控件基础规则 |
+| Sonner 样式，`components` 层 | 操作提示、移动端定位和堆叠 |
+| Tailwind `utilities` 层 | 新组件使用的工具类，可覆盖旧组件的普通样式声明 |
+
+顺序固定为 `theme → base → components → utilities`。业务样式应归入对应层，不要在入口追加未分层的全局规则，否则普通声明会优先于工具类。现有减少动画的 `!important` 规则继续生效。
+
+当前有意不引入 Tailwind Preflight：现有表单和列表仍使用浏览器默认样式与项目自己的基础规则。通用组件显式设置边框、内边距和字体；弹窗统一使用 Radix Dialog，不再使用原生 `<dialog>`。暗色变体限定到 `.dark`，当前界面固定使用浅色主题。
+
+源码扫描限定为 `src` 和 `index.html`。使用完整的工具类名称，例如 `bg-primary text-primary-foreground`；动态状态使用完整类名的映射，不要拼接 `bg-${color}` 之类无法静态识别的类名。
+
+## 主题变量
+
+颜色保持当前紫色主题，集中定义在 `src/theme.css` 的 `:root` 中，经 `@theme inline` 映射到工具类。旧组件也引用相同的变量。
+
+| 语义 | 工具类示例 |
+| --- | --- |
+| 页面背景、正文 | `bg-background text-foreground` |
+| 卡片、弹层 | `bg-card text-card-foreground`、`bg-popover text-popover-foreground` |
+| 主操作、次要操作 | `bg-primary text-primary-foreground`、`bg-secondary text-secondary-foreground` |
+| 弱化背景、辅助文字 | `bg-muted text-muted-foreground` |
+| 危险操作 | `text-destructive`、`hover:bg-destructive-muted` |
+| 边框、输入框边框、焦点 | `border-border`、`border-input`、`outline-ring` |
+| 成功、警告、提示、暂停 | `bg-success text-success-foreground`，其他状态对应 `warning`、`info`、`neutral` |
+| 侧栏 | `bg-sidebar text-sidebar-foreground` |
+
+`--muted` 表示背景色；辅助文字使用 `--muted-foreground`。旧的 `--ink`、`--line`、`--violet` 分别由 `--foreground-strong`、`--border`、`--primary` 替代。
+
+`font-sans` 保留 Geist 与中文系统字体回退，`font-mono` 保留原有等宽字体。圆角映射为 `rounded-sm`（输入框，7px）、`rounded-md`（控件，8px）、`rounded-lg`（面板，15px）、`rounded-xl`（弹窗，16px）。字体文件继续随应用打包。
+
+Tailwind 标准断点保留，另提供 `compact`（38.125rem）、`tablet`（50rem）、`desktop`（67.5rem）、`wide`（93.75rem），在默认 16px 根字号下分别对应现有 610、800、1080、1500px 布局宽度。旧媒体查询保持原样；迁移时需检查临界宽度，因为 Tailwind 的 `max-*` 使用严格小于条件。
+
+## 通用组件
+
+应用图标使用 [mark.svg](../web/public/mark.svg)：深浅紫色叠片表示多站点，白色勾号表示签到完成。侧栏、登录页、移动端品牌标记与浏览器 favicon 共用此文件；优先使用 SVG 以保持小尺寸清晰。[512px PNG](assets/signplex-icon.png) 可用于外部展示，[设计预览](assets/icon-preview.png) 包含深浅背景和 16–64px 效果，其可编辑源文件为 [icon-preview.svg](assets/icon-preview.svg)。
+
+`components.json` 指向现有 Vite 项目，`@/` 对应 `src/`。`src/components/ui` 基于 shadcn/ui 的 New York 组件源码，按项目主题做了调整，交互使用按需引入的 Radix 包。保留的 MIT 许可在 `public/shadcn-license.txt`，随构建产物打包。后续使用 shadcn CLI 添加或更新组件时，需审查差异，避免覆盖项目的布局和交互约定。
+
+- `Button` 统一普通、边框、轻量和危险操作，以及尺寸和禁用状态。默认 `type="button"`，提交按钮必须显式指定 `type="submit"`。`asChild` 可保留链接语义。
+- `Input`、`Textarea` 和 `NativeSelect` 保留原生 `name`、`required`、`disabled` 和 `FormData` 行为。`Checkbox` 使用 `onCheckedChange`，布尔值按 `checked === true` 处理；有 `name` 的复选框通过 Radix 的原生输入参与表单提交。
+- `Card`、`Table`、`Badge` 和 `Alert` 统一面板、表格、状态和错误提示。表格外层继续保留 `.table-scroll`，账号和代理表格的小屏卡片布局继续由页面样式控制。
+- 业务弹窗使用 `ui.tsx` 的 `Modal`，内部采用 `Dialog`。传入 `busy` 阻止提交期间的关闭、Escape 和遮罩点击，关闭后返回触发按钮；复杂 HTTP 表单允许更宽的弹层，长表单在视口内滚动。
+- 删除等危险操作调用 `ui.confirm({ title, description, actionLabel, work })`。`work` 应直接返回请求 Promise，不要嵌套吞掉异常的 `ui.act`；确认框等待成功后关闭并刷新，失败时显示错误并允许重试。初始焦点放在取消按钮。
+- 成功和失败提示通过 `ui.notify` 使用 Sonner 队列。移动端提示避开底部导航，提示层位于弹窗之下。
+
+Vite 对 `react`、`react-dom` 使用 `dedupe`，避免链接依赖或路径大小写差异导致重复 React 实例。仅过滤纯客户端应用中无效的依赖 `use client` 构建提示，其余警告正常显示。
+
+## 共享状态
+
+`src/stores` 使用 Zustand 管理会话和跨组件共享状态，页面通过 selector 订阅，不再从根组件逐层传递 `ui`、`revision` 和刷新回调，也不再使用代理 Context。
+
+| Store | 职责 |
+| --- | --- |
+| `session.ts` | 会话检查、登录、退出、会话过期，以及关联 store 的清理 |
+| `workspace.ts` | `/overview` 快照、站点／账号／代理／余额、加载错误、刷新版本和请求取消 |
+| `ui.ts` | 共享弹窗、危险操作确认、操作锁、通知和保存后的跳转 |
+
+读取单个字段使用 `useWorkspaceStore(state => state.revision)` 一类 selector；常用集合通过 `useSites()`、`useProxies()`、`useBalances()` 读取。多个界面操作可以使用 `useControls()`，内部通过 `useShallow` 保持选中结果稳定。只需要打开弹窗的组件应单独订阅 `useUIStore(state => state.open)`。`WorkspaceDialogs` 负责渲染共享弹窗，弹窗变化无需更新整个工作区。
+
+工作区每分钟刷新，并在页面重新可见或网络恢复时检查。后台检查复用进行中的刷新；手动刷新和写入后的刷新取消旧请求，只有当前请求可以更新数据。后台快照更新不增加 `revision`，各页面独立安排轮询，避免每次总览刷新又触发所有接口。手动刷新与写操作仍通过 `revision` 使当前页面重新取数；清理进度使用 `refresh({ invalidate: false })` 更新总览并单独刷新记录列表，避免再次请求清理状态。刷新失败保留已有快照并显示错误。写操作使用 `ui.act(key, work)`，操作锁同步读取 store，完成后刷新；确认框的错误与重试仍由 `ConfirmDialog` 管理。
+
+退出登录成功或收到 401 时，清除工作区数据、弹窗、操作锁和提示，取消工作区请求。API 层同时使旧会话请求的结果失效，防止迟到的 401 退出新会话。会话切换会使旧的界面操作回调失效，避免旧任务完成后重新打开弹窗、改变新会话的操作锁或跳转。异步操作应使用当前组件捕获的 `ui` 回调，不要在请求结束后重新读取新会话的 actions。保存回调只关闭对应的弹窗，并在用户未离开原页面时跳转到新站点。
+
+所有 store 仅保存在内存中，不使用 `persist`，管理令牌、账号凭据和表单草稿不进入 store。表单字段、搜索筛选、分页、单页详情及其请求仍由组件管理；路由继续以 URL hash 为准。
+
+## 轮询与按需加载
+
+页面请求通过 `usePolling` 和 `lib/polling.ts` 安排。回调返回下一次等待的毫秒数，返回 `false` 停止定时查询；页面重新可见或网络恢复时仍检查一次。下一次查询从上次完成后计算，慢请求不会叠加。页面隐藏、离线、依赖变化或组件卸载时取消请求与定时器。失败按 5、10、20、40、60 秒退避，上限 60 秒，成功后恢复正常间隔。请求必须传入回调提供的 `AbortSignal`，错误交给 `onError`，不要在回调中吞掉异常。
+
+| 数据 | 可见页面中的刷新策略 |
+| --- | --- |
+| 工作区、User-Agent、验证平台 | 60 秒 |
+| 清理状态 | 有任务时 2 秒（执行记录）或 3 秒（设置）；空闲时 60 秒 |
+| 签到记录 | 当前页有进行中的任务时 5 秒，否则 60 秒 |
+| 签到详情 | 执行中 3 秒，等待后续重试 30 秒，结束后停止定时查询 |
+| 通知渠道 | 30 秒，修改后立即刷新 |
+| 投递历史 | 展开后才查询；当前页有未完成投递时 5 秒，否则 30 秒 |
+| 投递详情 | 未完成时 5 秒，完成后停止定时查询 |
+
+通知渠道与投递历史分别请求、分别处理错误；输入批次编号、任务编号时等待 300 毫秒，避免每次键入都请求。筛选期间不展示旧条件的结果，收起历史即取消其请求。代理定位继续限制为两个自动请求并发，隐藏或离线时停止，恢复后补查到期节点。
+
+总览、站点、账号、执行记录、设置使用动态 `import()`，共享站点／账号编辑器在打开弹窗时加载。通用表单、站点表格、站点操作和验证结果文本独立于页面模块，避免静态依赖将其他页面提前带入首屏。`components/lazy-view.tsx` 提供加载提示和错误恢复；失败可重试，部署更新后旧资源不可用时可刷新页面。弹窗在等待模块时也可关闭，并通过 `DialogTriggerContext` 保持焦点返回原按钮。
+
+## 验证与浏览器
+
+执行 `pnpm test` 运行状态与轮询回归测试，覆盖并发请求、错误恢复、重复操作、会话清理、轮询暂停／恢复／退避，以及旧回调不得影响新会话或新弹窗。CI 在 Linux 和 Windows 上执行这些测试。
+
+修改主题或层级后，执行 `pnpm run build`，并检查桌面和移动端的登录、列表、设置、原生表单及弹窗。删除确认、清理预览、焦点返回和窄屏横向溢出是组件迁移时需要关注的交互。
+
+安装测试浏览器后（`pnpm exec playwright install chromium`）运行 `pnpm test:ui`。脚本构建前端和 Go 程序，在临时目录启动带登录保护的隔离实例，验证登录／退出／会话过期、缓存与弹窗清理、表单必填与提交、提交期间禁止关闭、删除取消与失败重试、提示定位和移动端焦点；同时检查分包请求、慢速模块取消、加载失败重试、隐藏／离线期间请求次数、筛选防抖和任务完成后的降频。需要本机 Go 环境；如使用已有 Chromium 浏览器，可设置 `SIGNPLEX_TEST_BROWSER` 为浏览器可执行文件路径。
+
+Tailwind CSS 4 的核心浏览器要求为 Chrome 111、Safari 16.4、Firefox 128 或更新版本，应用还需满足 Vite 构建目标与所用 Web API 的要求。参考 [Tailwind 兼容性说明](https://tailwindcss.com/docs/compatibility)。
