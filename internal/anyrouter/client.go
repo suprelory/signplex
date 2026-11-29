@@ -139,7 +139,7 @@ func (c *Client) request(ctx context.Context, method, path string, id int64, bod
 	const limit = 2 << 20
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return fail("network")
+		return r, outbound.BodyReadFailure(req, resp, err)
 	}
 	if len(raw) > limit {
 		return fail("response_too_large")

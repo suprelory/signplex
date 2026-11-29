@@ -19,6 +19,8 @@ import (
 	"signplex/internal/anyrouter"
 	"signplex/internal/checkin"
 	"signplex/internal/customhttp"
+	"signplex/internal/diagnostics"
+	"signplex/internal/secret"
 	"signplex/internal/service"
 	"signplex/internal/sub2api"
 	webui "signplex/web"
@@ -35,6 +37,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 		r.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Request-ID", secret.ID())
 				next.ServeHTTP(w, r)
 			})
 		})
@@ -143,14 +146,24 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 		fail(w, 400, invalid.Error())
 	default:
 		if s.runner.Logger != nil && r.Context().Err() == nil {
-			s.runner.Logger.ErrorContext(r.Context(), "management operation failed", "error", err)
+			s.runner.Logger.ErrorContext(r.Context(), "management operation failed",
+				"request_id", w.Header().Get("X-Request-ID"), "method", r.Method,
+				"route", chi.RouteContext(r.Context()).RoutePattern(), "http_status", http.StatusInternalServerError, diagnostics.Error(err))
 		}
-		fail(w, 500, "操作未能完成，请检查服务日志")
+		fail(w, 500, "操作未能完成，请在服务日志中查看请求 ID "+w.Header().Get("X-Request-ID"))
 	}
 }
 
 func siteID(r *http.Request) string    { return chi.URLParam(r, "site") }
 func accountID(r *http.Request) string { return chi.URLParam(r, "account") }
+
+func (s server) requestRunner(w http.ResponseWriter) checkin.Runner {
+	runner := s.runner
+	if runner.Logger != nil {
+		runner.Logger = runner.Logger.With("request_id", w.Header().Get("X-Request-ID"))
+	}
+	return runner
+}
 
 // An omitted reference leaves the selection alone; null and "" reset it.
 type proxyReference struct{ value *string }
@@ -467,7 +480,7 @@ func (s server) rotate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) test(w http.ResponseWriter, r *http.Request) {
-	v, e := s.runner.TestAccount(r.Context(), accountID(r))
+	v, e := s.requestRunner(w).TestAccount(r.Context(), accountID(r))
 	s.result(w, r, 200, v, e)
 }
 
@@ -476,7 +489,7 @@ func (s server) run(w http.ResponseWriter, r *http.Request) {
 	if account != "" {
 		site = ""
 	}
-	v, e := s.runner.Execute(r.Context(), site, account, false)
+	v, e := s.requestRunner(w).Execute(r.Context(), site, account, false)
 	s.result(w, r, 200, v, e)
 }
 
@@ -530,6 +543,6 @@ func (s server) verify(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, e := s.runner.Verify(r.Context(), id)
+	v, e := s.requestRunner(w).Verify(r.Context(), id)
 	s.result(w, r, 200, v, e)
 }

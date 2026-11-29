@@ -16,6 +16,7 @@ import (
 
 	"signplex/internal/api"
 	"signplex/internal/checkin"
+	"signplex/internal/diagnostics"
 	"signplex/internal/newapi"
 	"signplex/internal/service"
 	"signplex/internal/store"
@@ -98,11 +99,10 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 		return err
 	}
 	defer db.DB.Close()
-	config := service.Config{Store: db}
+	config := service.Config{Store: db, Logger: slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level}))}
 	runner := checkin.Runner{
 		Config: config,
 		Client: newapi.New(nil, config.UserAgent),
-		Logger: slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level})),
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -147,7 +147,7 @@ func scanEveryMinute(ctx context.Context, scan func() error, logger *slog.Logger
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		if err := scan(); err != nil && ctx.Err() == nil {
-			logger.ErrorContext(ctx, message, "error", err)
+			logger.ErrorContext(ctx, message, diagnostics.Error(err))
 		}
 		select {
 		case <-ctx.Done():

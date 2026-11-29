@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
+	"signplex/internal/diagnostics"
 	"signplex/internal/newapi"
 	"signplex/internal/outbound"
 	"signplex/internal/verification"
@@ -116,7 +118,8 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 		if err = w.verificationFence(ctx, j, provider, revision); err != nil {
 			return outbound.TurnstileToken{}, turnstileFailure("verification_config_changed"), nil
 		}
-		res, err := w.DB.ExecContext(ctx, "INSERT INTO verification_tasks(run_id,provider,started_at) VALUES(?,?,?)", j.ID, provider, w.Now().Unix())
+		started := w.Now()
+		res, err := w.DB.ExecContext(ctx, "INSERT INTO verification_tasks(run_id,provider,started_at) VALUES(?,?,?)", j.ID, provider, started.Unix())
 		if err != nil {
 			return outbound.TurnstileToken{}, nil, err
 		}
@@ -141,6 +144,9 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 		if err != nil {
 			return outbound.TurnstileToken{}, nil, err
 		}
+		outcome.Log(ctx, w.Logger, "verification task finished",
+			slog.Int64("run_id", j.ID), slog.String("site_id", j.SiteID), slog.String("account_id", j.AccountID),
+			slog.String("provider", provider), slog.Int64("elapsed_ms", w.Now().Sub(started).Milliseconds()))
 		if outcome.Code == "ok" {
 			return token, nil, nil
 		}
@@ -160,7 +166,10 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 
 func (w Runner) hasVerification(ctx context.Context) bool {
 	var enabled bool
-	_ = w.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM verification_platforms WHERE enabled=1 AND api_key_box IS NOT NULL)").Scan(&enabled)
+	err := w.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM verification_platforms WHERE enabled=1 AND api_key_box IS NOT NULL)").Scan(&enabled)
+	if err != nil && w.Logger != nil && ctx.Err() == nil {
+		w.Logger.ErrorContext(ctx, "could not read verification platform configuration", diagnostics.Error(err))
+	}
 	return enabled
 }
 

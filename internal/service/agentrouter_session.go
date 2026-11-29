@@ -236,6 +236,8 @@ func (s *AgentSession) ApplyLogin(ctx context.Context, tx *sql.Tx, r agentrouter
 func (s *AgentSession) readFailure(ctx context.Context, f *outbound.Failure, unverifiedLogin int64) *outbound.Failure {
 	if f != nil && (f.Code == "session_expired" || f.Code == "identity_changed") {
 		ctx = context.WithoutCancel(ctx)
+		var changedRun int64
+		var day, zone string
 		err := s.config.Write(ctx, func(tx *sql.Tx) error {
 			now := s.config.Now().Unix()
 			if err := s.update(ctx, tx, "session_box=NULL,reason=?,revision=revision+1,session_updated_at=?", f.Code, now); err != nil {
@@ -243,15 +245,23 @@ func (s *AgentSession) readFailure(ctx context.Context, f *outbound.Failure, unv
 			}
 			// Only a positively conflicting identity can invalidate a receipt that had no user ID.
 			if f.Code == "identity_changed" && unverifiedLogin > 0 {
-				_, err := tx.ExecContext(ctx, `UPDATE runs SET state='unknown',reason='identity_changed',remote_day=NULL,submit_ack=0,updated_at=?
+				err := tx.QueryRowContext(ctx, `UPDATE runs SET state='unknown',reason='identity_changed',remote_day=NULL,submit_ack=0,updated_at=?
  WHERE id=(SELECT run_id FROM attempts WHERE id=? AND step='submit') AND account_id=? AND submit_version=?
- AND state='confirmed' AND reason='login_receipt' AND lease_id IS NULL`, now, unverifiedLogin, s.account.ID, s.account.Version)
+ AND state='confirmed' AND reason='login_receipt' AND lease_id IS NULL RETURNING id,target_day,timezone`, now, unverifiedLogin, s.account.ID, s.account.Version).Scan(&changedRun, &day, &zone)
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
 				return err
 			}
 			return nil
 		})
 		if err != nil {
 			return cookieError(err)
+		}
+		if changedRun != 0 && s.config.Logger != nil {
+			s.config.Logger.WarnContext(ctx, "check-in receipt invalidated", "site_id", s.account.SiteID, "account_id", s.account.ID,
+				"run_id", changedRun, "target_day", day, "timezone", zone, "credential_version", s.account.Version,
+				"previous_state", "confirmed", "state", "unknown", "reason", "identity_changed")
 		}
 		s.revision++
 		s.state = agentrouter.Session{}

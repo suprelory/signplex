@@ -62,6 +62,8 @@ docker compose ps
 
 打开 <http://127.0.0.1:8080>，使用管理令牌登录。若端口已被占用，可在 `.env` 中设置 `SIGNPLEX_HOST_PORT=8081`，再次执行 `docker compose up -d` 后通过 <http://127.0.0.1:8081> 访问。使用 `docker compose logs -f signplex` 查看服务日志。
 
+默认的 `WARN` 会记录需处理的签到结果、回执日期冲突和验证平台异常。按 `run_id` 可关联同一次签到和平台任务，按 `account_id` 可对照账号的测试连接结果。要查看正常步骤，在 `.env` 设置 `SIGNPLEX_LOG_LEVEL=INFO` 后执行 `docker compose up -d`。排查重复核对和退避时间时使用 `DEBUG`。管理接口遇到内部错误时，面板提示中的请求 ID 对应日志的 `request_id`。
+
 升级发布镜像时，按需在 `.env` 中修改镜像标签，然后执行以下命令。
 
 ```sh

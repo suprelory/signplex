@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -415,6 +416,7 @@ func TestRejectedSolvedTokenDoesNotCreateMoreTasks(t *testing.T) {
 
 func TestInterruptedVerificationRequiresManualRetry(t *testing.T) {
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("interrupted task reached upstream") })
+	logs := captureLogs(f, slog.LevelWarn)
 	a := f.account(t, "member", "token")
 	res, err := f.DB.Exec(`INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,created_at,updated_at,lease_id,lease_until) VALUES(?,?,'UTC','scheduled','checking',0,0,'dead',0)`, a.ID, today)
 	if err != nil {
@@ -428,6 +430,12 @@ func TestInterruptedVerificationRequiresManualRetry(t *testing.T) {
 	r, err := f.process(t.Context(), id, "auto", &probeCache{}, nil)
 	if err != nil || r.State != "needs_action" || r.Reason != "verification_interrupted" || creates.Load() != 0 {
 		t.Fatal(r, err)
+	}
+	if _, err := f.process(t.Context(), id, "auto", &probeCache{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rows := readLogs(t, logs); len(rows) != 1 || rows[0]["operation"] != "recovery" || rows[0]["reason"] != r.Reason || rows[0]["run_id"] != float64(id) {
+		t.Fatal(rows)
 	}
 	h, err := f.History(t.Context(), "", "", "", id)
 	if err != nil || h[0].VerificationTasks[0].Code != "interrupted" {

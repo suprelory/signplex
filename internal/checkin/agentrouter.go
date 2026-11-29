@@ -24,7 +24,7 @@ func (w Runner) testAgent(ctx context.Context, site service.Site, a service.Acco
 	p, f := s.Profile(ctx)
 	r.HTTP = p.HTTP
 	if f != nil {
-		r.Status, r.Challenge = f.Code, f.Challenge
+		r.Status, r.Challenge, r.network = f.Code, f.Challenge, f.Network
 		return r, nil
 	}
 	if !s.HasSession() {
@@ -240,7 +240,7 @@ func (w Runner) recordAgentLogin(ctx context.Context, j claim, r agentrouter.Rec
 			o.reason = string(r.Checked)
 		}
 	} else {
-		o.reason, o.challenge, o.detail = f.Code, f.Challenge, f.Detail
+		o.reason, o.challenge, o.detail, o.network = f.Code, f.Challenge, f.Detail, f.Network
 		switch {
 		case f.Code == "password_rejected":
 			o.state, o.clearSubmit = "needs_action", true

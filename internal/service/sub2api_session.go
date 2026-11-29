@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -135,13 +136,14 @@ func (p *PanelSession) exchange(parent context.Context, s sessionState, owner st
 		failure = &outbound.Failure{Code: "refresh_invalid", HTTP: failure.HTTP}
 	}
 	now := p.config.Now().UnixMilli()
+	var next int64
 	save := func(tx *sql.Tx) error {
 		var res sql.Result
 		var err error
 		if failure != nil {
 			terminal := terminalSession(failure.Code)
 			delay := max(time.Minute<<min(s.failures, 6), failure.RetryAfter)
-			next := now + delay.Milliseconds()
+			next = now + delay.Milliseconds()
 			res, err = tx.ExecContext(ctx, `UPDATE sub2api_sessions SET refresh_owner=NULL,lease_until_ms=NULL,last_refresh_ms=?,refresh_result=?,
     refresh_due_ms=?,failures=failures+1,needs_credentials=? WHERE account_id=? AND revision=? AND refresh_owner=?`,
 				now, failure.Code, next, terminal, p.account.ID, s.revision, owner)
@@ -183,6 +185,22 @@ func (p *PanelSession) exchange(parent context.Context, s sessionState, owner st
 			return nil
 		}
 		if err == nil {
+			if failure != nil && p.config.Logger != nil {
+				level := slog.LevelWarn
+				attrs := []slog.Attr{slog.String("site_id", p.site.ID), slog.String("account_id", p.account.ID),
+					slog.Int("credential_version", s.version), slog.String("reason", failure.Code)}
+				if !terminalSession(failure.Code) {
+					level = slog.LevelDebug
+					attrs = append(attrs, slog.Time("next_try_at", time.UnixMilli(next).UTC()))
+				}
+				if failure.HTTP > 0 {
+					attrs = append(attrs, slog.Int("http_status", failure.HTTP))
+				}
+				if failure.Network.Cause != "" {
+					attrs = append(attrs, slog.String("network_cause", failure.Network.Cause))
+				}
+				p.config.Logger.LogAttrs(ctx, level, "session refresh failed", attrs...)
+			}
 			return failure
 		}
 		if ctx.Err() != nil {
@@ -202,6 +220,10 @@ func (p *PanelSession) markTerminal(ctx context.Context, revision int, code stri
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return &outbound.Failure{Code: "credential_changed"}
+	}
+	if p.config.Logger != nil {
+		p.config.Logger.WarnContext(ctx, "session needs credentials", "site_id", p.site.ID, "account_id", p.account.ID,
+			"credential_version", p.account.Version, "reason", code)
 	}
 	return &outbound.Failure{Code: code}
 }

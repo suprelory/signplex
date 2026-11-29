@@ -137,7 +137,7 @@ func (c *Client) requestData(ctx context.Context, method, url string, credential
 		return fail("auth_invalid")
 	}
 	if readErr != nil {
-		return fail("network")
+		return nil, status, outbound.BodyReadFailure(req, resp, readErr)
 	}
 	if len(body) > limit {
 		return fail("response_too_large")

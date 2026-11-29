@@ -29,9 +29,6 @@ func (s server) clearVerificationKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) refreshVerificationBalance(w http.ResponseWriter, r *http.Request) {
-	p, err := s.runner.RefreshVerificationBalance(r.Context(), chi.URLParam(r, "provider"), nil)
-	if err == nil && s.runner.Logger != nil {
-		s.runner.Logger.InfoContext(r.Context(), "verification platform balance tested", "provider", p.Provider, "result", p.LastResult, "http_status", p.LastHTTP)
-	}
+	p, err := s.requestRunner(w).RefreshVerificationBalance(r.Context(), chi.URLParam(r, "provider"), nil)
 	s.result(w, r, http.StatusOK, p, err)
 }

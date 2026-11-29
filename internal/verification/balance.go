@@ -24,7 +24,7 @@ type Snapshot struct {
 	ExpiresAt *time.Time        `json:"expires_at,omitempty"`
 }
 
-func ReadBalance(ctx context.Context, provider, key string, transport http.RoundTripper, userAgent func(context.Context) (string, error)) (*Snapshot, int, string) {
+func ReadBalance(ctx context.Context, provider, key string, transport http.RoundTripper, userAgent func(context.Context) (string, error)) (*Snapshot, Outcome) {
 	var req *http.Request
 	var err error
 	switch provider {
@@ -34,10 +34,10 @@ func ReadBalance(ctx context.Context, provider, key string, transport http.Round
 		body, _ := json.Marshal(map[string]string{"clientKey": key})
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, "https://solver.000.moe/getBalance", bytes.NewReader(body))
 	default:
-		return nil, 0, "unknown_provider"
+		return nil, Outcome{Code: "unknown_provider"}
 	}
 	if err != nil {
-		return nil, 0, "invalid_url"
+		return nil, Outcome{Code: "invalid_url"}
 	}
 	if provider == PigeonW {
 		req.Header.Set("Authorization", "Bearer "+key)
@@ -46,33 +46,33 @@ func ReadBalance(ctx context.Context, provider, key string, transport http.Round
 	}
 	resp, f := outbound.Send(outbound.NewHTTPClient(transport), userAgent, false, req)
 	if f != nil {
-		return nil, f.HTTP, f.Code
+		return nil, Outcome{Code: f.Code, HTTP: f.HTTP, NetworkCause: f.Network.Cause}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode/100 == 3 {
-		return nil, resp.StatusCode, failureCode(provider, resp.StatusCode, "")
+		return nil, responseFailure(provider, resp.StatusCode, "")
 	}
 	const limit = 32 << 10
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if resp.StatusCode/100 != 2 && (err != nil || len(body) > limit) {
-		return nil, resp.StatusCode, failureCode(provider, resp.StatusCode, "")
+		return nil, responseFailure(provider, resp.StatusCode, "")
 	}
 	if err != nil {
-		return nil, resp.StatusCode, "network"
+		return nil, Outcome{Code: "network", HTTP: resp.StatusCode, NetworkCause: outbound.BodyReadFailure(req, resp, err).Network.Cause}
 	}
 	if len(body) > limit {
-		return nil, resp.StatusCode, "response_too_large"
+		return nil, Outcome{Code: "response_too_large", HTTP: resp.StatusCode}
 	}
 	root, _ := checkinrule.Decode(body)
 	fields, _ := root.(map[string]any)
 	errorID, validID := fields["errorId"].(json.Number)
 	code, _ := fields["errorCode"].(string)
 	if resp.StatusCode/100 != 2 || code != "" || (validID && !checkinrule.Equal(errorID, json.Number("0"))) {
-		return nil, resp.StatusCode, failureCode(provider, resp.StatusCode, code)
+		return nil, responseFailure(provider, resp.StatusCode, code)
 	}
 	balance, valid := decimal(fields["balance"])
 	if !validID || !valid {
-		return nil, resp.StatusCode, "invalid_response"
+		return nil, Outcome{Code: "invalid_response", HTTP: resp.StatusCode}
 	}
 	s := &Snapshot{Balance: balance}
 	if provider == PigeonW {
@@ -88,7 +88,7 @@ func ReadBalance(ctx context.Context, provider, key string, transport http.Round
 			}
 		}
 	}
-	return s, resp.StatusCode, "ok"
+	return s, Outcome{Code: "ok", HTTP: resp.StatusCode}
 }
 
 // Only numeric JSON fields are eligible for storage and display.
@@ -100,49 +100,57 @@ func decimal(value any) (string, bool) {
 	return checkinrule.Decimal(n)
 }
 
-func failureCode(provider string, status int, code string) string {
+func responseFailure(provider string, status int, code string) Outcome {
+	o := Outcome{HTTP: status}
 	if status == http.StatusTooManyRequests {
-		return "rate_limit"
+		o.Code = "rate_limit"
+		return o
 	}
 	if status/100 == 3 {
-		return "redirect"
+		o.Code = "redirect"
+		return o
 	}
 	switch code {
 	case "ERROR_KEY_DOES_NOT_EXIST":
-		return "key_invalid"
+		o.Code = "key_invalid"
 	case "ERROR_ZERO_BALANCE":
-		return "insufficient_balance"
+		o.Code = "insufficient_balance"
 	case "ERROR_NO_SLOT_AVAILABLE":
-		return "platform_busy"
+		o.Code = "platform_busy"
 	case "ERROR_KEY_DENIED_ACCESS":
 		if provider == PigeonW {
-			return "account_disabled"
+			o.Code = "account_disabled"
 		}
 	case "ERROR_ACCOUNT_EXPIRED":
 		if provider == PigeonW {
-			return "account_expired"
+			o.Code = "account_expired"
 		}
 	case "ERROR_SERVICE_UNAVAILABLE":
 		if provider == PigeonW {
-			return "platform_unavailable"
+			o.Code = "platform_unavailable"
 		}
 	case "ERROR_SERVICE_UNAVALIABLE": // SolverQ's documented spelling
 		if provider == SolverQ {
-			return "platform_unavailable"
+			o.Code = "platform_unavailable"
 		}
+	}
+	if o.Code != "" {
+		o.UpstreamCode = code // Only the exact provider codes recognized above are safe.
+		return o
 	}
 	switch {
 	case status == http.StatusUnauthorized:
-		return "key_invalid"
+		o.Code = "key_invalid"
 	case status == http.StatusForbidden:
-		return "forbidden"
+		o.Code = "forbidden"
 	case status == http.StatusPaymentRequired:
-		return "insufficient_balance"
+		o.Code = "insufficient_balance"
 	case status >= 500:
-		return "platform_unavailable"
+		o.Code = "platform_unavailable"
 	case status/100 == 2:
-		return "business_error"
+		o.Code = "business_error"
 	default:
-		return "http_error"
+		o.Code = "http_error"
 	}
+	return o
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -35,6 +36,8 @@ func verificationConfig(t *testing.T) Config {
 func TestPlatformBalanceContractsAndSnapshots(t *testing.T) {
 	ctx := t.Context()
 	c := verificationConfig(t)
+	var logs bytes.Buffer
+	c.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	if _, err := c.SetUserAgent(ctx, "SignPlex-test"); err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +109,12 @@ func TestPlatformBalanceContractsAndSnapshots(t *testing.T) {
 			}
 			return resp, nil
 		}))
+		var entry map[string]any
+		if strings.Contains(logs.String(), "test-key") || strings.Contains(logs.String(), "private") ||
+			json.Unmarshal(logs.Bytes(), &entry) != nil || entry["phase"] != "balance" || entry["result"] != tc.result {
+			t.Fatal("missing or unsanitized balance log", tc.id, tc.result)
+		}
+		logs.Reset()
 		if err != nil || reads-before != 1 || p.LastResult != tc.result || p.LastHTTP != tc.status || p.Snapshot == nil ||
 			p.Snapshot.Balance != tc.want || p.TestedAt == nil || *p.TestedAt != now || p.ObservedAt == nil {
 			t.Fatalf("%s: unexpected balance result %+v, err %v", tc.id, p, err)

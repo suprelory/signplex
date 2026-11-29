@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"time"
 
+	"signplex/internal/diagnostics"
 	"signplex/internal/newapi"
 	"signplex/internal/outbound"
 	"signplex/internal/service"
@@ -19,8 +20,14 @@ func (w Runner) saveBalance(ctx context.Context, j claim, b service.AccountBalan
 	if f != nil {
 		b = service.AccountBalance{Reason: f.Code}
 	}
-	if err := w.SaveCheckinBalance(context.WithoutCancel(ctx), j.account, j.attempt, b); err != nil && w.Logger != nil {
-		w.Logger.WarnContext(ctx, "could not save check-in balance", "account_id", j.AccountID, "run_id", j.ID, "error", err)
+	err := w.SaveCheckinBalance(context.WithoutCancel(ctx), j.account, j.attempt, b)
+	if w.Logger == nil {
+		return
+	}
+	if err != nil {
+		w.Logger.WarnContext(ctx, "could not save check-in balance", "account_id", j.AccountID, "run_id", j.ID, diagnostics.Error(err))
+	} else if b.Reason != "" {
+		w.Logger.InfoContext(ctx, "check-in balance unavailable", "site_id", j.SiteID, "account_id", j.AccountID, "run_id", j.ID, "reason", b.Reason)
 	}
 }
 

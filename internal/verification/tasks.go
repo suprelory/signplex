@@ -30,11 +30,6 @@ type TaskClient struct {
 	Timeout      time.Duration
 }
 
-type Outcome struct {
-	Code string
-	HTTP int
-}
-
 type taskReply struct {
 	ErrorID   *int   `json:"errorId"`
 	ErrorCode string `json:"errorCode"`
@@ -48,7 +43,9 @@ type taskReply struct {
 
 // Solve creates at most one task. check fences configuration before every request.
 // No platform response text, key, task ID or solution is suitable for logging.
-func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge Challenge, check func(context.Context) error) (outbound.TurnstileToken, Outcome) {
+func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge Challenge, check func(context.Context) error) (token outbound.TurnstileToken, outcome Outcome) {
+	phase := "validate"
+	defer func() { outcome.Phase = phase }()
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = TaskTimeout
@@ -68,6 +65,7 @@ func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge C
 	}
 	var created taskReply
 	var o Outcome
+	phase = "create"
 	switch provider {
 	case PigeonW:
 		q := url.Values{"url": {challenge.PageURL}, "sitekey": {challenge.SiteKey}}
@@ -102,6 +100,7 @@ func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge C
 	}
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
+	phase = "poll"
 	for {
 		select {
 		case <-ctx.Done():
@@ -172,12 +171,12 @@ func (c TaskClient) request(ctx context.Context, provider, key, method, endpoint
 		if ctx.Err() != nil {
 			return reply, canceled(ctx)
 		}
-		return reply, Outcome{Code: f.Code, HTTP: f.HTTP}
+		return reply, Outcome{Code: f.Code, HTTP: f.HTTP, NetworkCause: f.Network.Cause}
 	}
 	defer resp.Body.Close()
 	o := Outcome{Code: "ok", HTTP: resp.StatusCode}
 	if resp.StatusCode/100 == 3 || resp.StatusCode == 429 {
-		o.Code = failureCode(provider, resp.StatusCode, "")
+		o = responseFailure(provider, resp.StatusCode, "")
 		return reply, o
 	}
 	const limit = 64 << 10
@@ -185,19 +184,22 @@ func (c TaskClient) request(ctx context.Context, provider, key, method, endpoint
 	if err != nil || len(raw) > limit || json.Unmarshal(raw, &reply) != nil {
 		o.Code = "invalid_response"
 		if resp.StatusCode/100 != 2 {
-			o.Code = failureCode(provider, resp.StatusCode, "")
+			o = responseFailure(provider, resp.StatusCode, "")
+		}
+		if err != nil {
+			o.NetworkCause = outbound.BodyReadFailure(req, resp, err).Network.Cause
 		}
 		return reply, o
 	}
 	if resp.StatusCode/100 != 2 || reply.ErrorID != nil && *reply.ErrorID != 0 || reply.ErrorCode != "" {
-		o.Code = failureCode(provider, resp.StatusCode, reply.ErrorCode)
+		o = responseFailure(provider, resp.StatusCode, reply.ErrorCode)
 		switch reply.ErrorCode {
 		case "ERROR_CAPTCHA_UNSOLVABLE":
-			o.Code = "unsolvable"
+			o.Code, o.UpstreamCode = "unsolvable", reply.ErrorCode
 		case "ERROR_WRONG_CAPTCHA_ID", "ERROR_TASK_NOT_FOUND":
-			o.Code = "task_expired"
+			o.Code, o.UpstreamCode = "task_expired", reply.ErrorCode
 		case "ERROR_INVALID_TASK_DATA", "ERROR_TASK_NOT_SUPPORTED":
-			o.Code = "invalid_task"
+			o.Code, o.UpstreamCode = "invalid_task", reply.ErrorCode
 		}
 	}
 	return reply, o

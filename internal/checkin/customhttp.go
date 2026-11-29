@@ -234,7 +234,7 @@ func (w Runner) processCustomHTTP(ctx context.Context, j claim) (Run, error) {
 		}
 	}
 	if f != nil && !duplicate {
-		o.reason, o.challenge = f.Code, f.Challenge
+		o.reason, o.challenge, o.network = f.Code, f.Challenge, f.Network
 		if f.NeedsAction() || f.Code == "forbidden" || f.Code == "custom_response_conflict" {
 			o.state = "unknown"
 		}
@@ -290,7 +290,7 @@ func (w Runner) testCustomHTTP(ctx context.Context, s service.Site, a service.Ac
 	r.HTTP, r.Field, r.Value, r.Day = state.HTTP, state.Field, state.Value, state.Day
 	switch {
 	case f != nil:
-		r.Status, r.Detail, r.Challenge = f.Code, f.Detail, f.Challenge
+		r.Status, r.Detail, r.Challenge, r.network = f.Code, f.Detail, f.Challenge, f.Network
 	case state.Signed:
 		r.Status = "already_signed"
 	default:

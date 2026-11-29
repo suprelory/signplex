@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -22,6 +24,34 @@ func testRunner(t *testing.T) checkin.Runner {
 	}
 	t.Cleanup(func() { db.DB.Close() })
 	return checkin.Runner{Config: service.Config{Store: db}}
+}
+
+func TestManagementErrorIdentifiesRequestWithoutLoggingInputs(t *testing.T) {
+	runner := testRunner(t)
+	var logs bytes.Buffer
+	runner.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	handler := New(runner, "")
+	if err := runner.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/sites/private-fixture-path/accounts?token=private-fixture-query", nil)
+	request.RemoteAddr = "127.0.0.1:4321"
+	request.Header.Set("X-Request-ID", "private-fixture-untrusted-id")
+	request.AddCookie(&http.Cookie{Name: "session", Value: "private-fixture-cookie"})
+	reply := httptest.NewRecorder()
+	handler.ServeHTTP(reply, request)
+	id := reply.Header().Get("X-Request-ID")
+	if reply.Code != 500 || id == "" || !strings.Contains(reply.Body.String(), id) || strings.Contains(logs.String(), "private-fixture") {
+		t.Fatal("missing correlation ID or unsanitized management error")
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry["request_id"] != id || entry["method"] != "GET" || entry["route"] != "/api/v1/sites/{site}/accounts" ||
+		entry["http_status"] != 500.0 || entry["level"] != "ERROR" {
+		t.Fatal(entry)
+	}
 }
 
 func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {

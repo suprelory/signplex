@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"strconv"
@@ -66,7 +67,10 @@ type Account struct {
 	LastRunAt              *int64 `json:"last_run_at"`
 	Box                    []byte `json:"-"`
 }
-type Config struct{ *store.Store }
+type Config struct {
+	*store.Store
+	Logger *slog.Logger
+}
 
 // InvalidInput is a configuration error suitable for display in a form.
 type InvalidInput string

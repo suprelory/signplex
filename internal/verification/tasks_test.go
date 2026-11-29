@@ -107,10 +107,12 @@ func TestTaskFailuresAreBoundedAndSanitized(t *testing.T) {
 			})}
 			token, o := c.Solve(t.Context(), PigeonW, "key", Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
 			wantCalls := 1
+			phase := "create"
 			if tc.poll {
 				wantCalls++
+				phase = "poll"
 			}
-			if token.Value != "" || o.Code != tc.want || calls != wantCalls || strings.Contains(fmt.Sprint(o), "secret") {
+			if token.Value != "" || o.Code != tc.want || o.Phase != phase || calls != wantCalls || strings.Contains(fmt.Sprint(o), "secret") {
 				t.Fatal(o, calls)
 			}
 		})

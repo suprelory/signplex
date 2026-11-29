@@ -77,7 +77,7 @@ func (c *Client) PrepareProtection(ctx context.Context) (int, *outbound.Failure)
 			return fail("protection_invalid")
 		}
 		if readErr != nil {
-			return fail("network")
+			return code, outbound.BodyReadFailure(req, resp, readErr)
 		}
 		if len(raw) > limit {
 			return fail("response_too_large")

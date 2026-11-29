@@ -26,13 +26,13 @@ func (w Runner) testAnyRouter(ctx context.Context, site service.Site, a service.
 	defer session.Close(ctx)
 	r.HTTP, f = session.PrepareProtection(ctx)
 	if f != nil {
-		r.Status, r.Challenge, r.Endpoint = f.Code, f.Challenge, anyrouter.ProtectionPath
+		r.Status, r.Challenge, r.Endpoint, r.network = f.Code, f.Challenge, anyrouter.ProtectionPath, f.Network
 		return r, nil
 	}
 	profile, f := session.Profile(ctx)
 	r.HTTP = profile.HTTP
 	if f != nil {
-		r.Status, r.Challenge, r.Endpoint = f.Code, f.Challenge, anyrouter.ProfilePath
+		r.Status, r.Challenge, r.Endpoint, r.network = f.Code, f.Challenge, anyrouter.ProfilePath, f.Network
 		return r, nil
 	}
 	r.Status, r.SessionValid, r.VerifiedUserID = "session_valid", true, profile.ID
@@ -46,7 +46,7 @@ func (w Runner) testAnyRouter(ctx context.Context, site service.Site, a service.
 		r.HTTP, r.Field, r.Value = s.HTTP, s.Field, s.Value
 		switch {
 		case f != nil:
-			r.Status, r.Challenge = f.Code, f.Challenge
+			r.Status, r.Challenge, r.network = f.Code, f.Challenge, f.Network
 			r.Endpoint, _, _ = strings.Cut(site.AnyRouter.StatusPath, "?")
 		case s.Signed:
 			r.Status = "already_signed"
@@ -90,6 +90,8 @@ func (w Runner) beginAnyRouterRead(ctx context.Context, j *claim, previous resul
 		return err
 	})
 	if err == nil {
+		previous.state = state
+		w.logStep(ctx, *j, j.operation(), previous)
 		j.State, j.started = state, now
 	}
 	return err
@@ -226,7 +228,7 @@ func (w Runner) processAnyRouter(ctx context.Context, j claim) (Run, error) {
 	}
 	o := result{state: "verifying", reason: string(receipt.Outcome), http: httpCode, rewardValue: receipt.Reward, rewardSource: "receipt", accepted: receipt.Outcome == anyrouter.Accepted}
 	if f != nil {
-		o.reason, o.challenge = f.Code, f.Challenge
+		o.reason, o.challenge, o.network = f.Code, f.Challenge, f.Network
 		if f.RetryAfter > 0 {
 			at := w.Now().Add(f.RetryAfter).Unix()
 			o.next = &at

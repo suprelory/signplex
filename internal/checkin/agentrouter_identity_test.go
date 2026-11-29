@@ -3,6 +3,7 @@ package checkin
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -155,6 +156,7 @@ func TestAgentRouterUndatedReceiptSurvivesUnavailableProfileUntilIdentityContrad
 	if run.State != "confirmed" || !run.accepted || run.RemoteDay != run.Day {
 		t.Fatal("optional read discarded receipt", run)
 	}
+	logs := captureLogs(f, slog.LevelWarn)
 	stage.Store(2)
 	preview, err := f.TestAccount(t.Context(), a.ID)
 	if err != nil || preview.Status != "identity_changed" {
@@ -163,6 +165,10 @@ func TestAgentRouterUndatedReceiptSurvivesUnavailableProfileUntilIdentityContrad
 	updated, err := get(t.Context(), f.DB, run.ID)
 	if err != nil || updated.State != "unknown" || updated.Reason != "identity_changed" || updated.accepted || updated.version == nil || posts.Load() != 2 {
 		t.Fatal("conflicting identity kept prior attribution", updated, err)
+	}
+	rows := readLogs(t, logs)
+	if len(rows) != 2 || rows[0]["msg"] != "check-in receipt invalidated" || rows[0]["run_id"] != float64(run.ID) || rows[0]["state"] != "unknown" {
+		t.Fatal(rows)
 	}
 }
 

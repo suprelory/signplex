@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
 	"math/big"
 	"sort"
 	"strconv"
@@ -22,7 +21,6 @@ import (
 type Runner struct {
 	service.Config
 	Client       *newapi.Client
-	Logger       *slog.Logger
 	Verification *verification.TaskClient
 }
 type Run struct {

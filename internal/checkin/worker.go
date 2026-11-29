@@ -39,6 +39,8 @@ func (c *probeCache) read(ctx context.Context, client *newapi.Client, url, route
 
 type claim struct {
 	Run
+	priorState       string
+	priorReason      string
 	route            outbound.Route
 	site             service.Site
 	account          service.Account
@@ -63,6 +65,7 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 			return x
 		}
 		now := w.Now()
+		j.priorState, j.priorReason, j.started = j.State, j.Reason, now
 		if j.Complete() || j.leaseUntil != nil && *j.leaseUntil > now.Unix() {
 			return nil
 		}
@@ -186,7 +189,6 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 			return nil
 		}
 		j.State = state
-		j.started = now
 		endpoint := ""
 		if j.site.Kind == anyrouter.Kind && !(j.verify && j.site.AnyRouter.StatusPath == "") {
 			endpoint = anyrouter.ProtectionPath
@@ -201,11 +203,15 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		j.attempt, x = res.LastInsertId()
 		return x
 	})
+	if err == nil && j.lease == "" && (j.State != j.priorState || j.Reason != j.priorReason) {
+		w.logStep(ctx, j, "recovery", result{state: j.State, reason: j.Reason, tries: j.retries})
+	}
 	return
 }
 
 type result struct {
 	day           string
+	network       outbound.NetworkError
 	challenge     string
 	accepted      bool
 	receiptQuota  *int64
@@ -279,14 +285,14 @@ endpoint=COALESCE(NULLIF(?,''),endpoint),response_detail=NULLIF(?,'') WHERE id=?
 	r.NewlySigned = err == nil && o.state == "signed"
 	r.justSucceeded = success && err == nil && x == nil && r.State == o.state &&
 		r.version != nil && *r.version == j.account.Version
-	if err == nil && x == nil && w.Logger != nil {
-		w.Logger.InfoContext(ctx, "check-in step finished", "site_id", j.SiteID, "account_id", j.AccountID, "run_id", j.ID, "step", j.State, "state", r.State, "reason", r.Reason, "elapsed_ms", w.Now().Sub(j.started).Milliseconds())
+	if err == nil {
+		w.logStep(ctx, j, j.operation(), o)
 	}
 	return r, x
 }
 
 func (w Runner) readFailure(j claim, f *newapi.Failure) result {
-	o := result{state: "failed", reason: f.Code, http: f.HTTP, challenge: f.Challenge, detail: f.Detail, tries: j.retries + 1}
+	o := result{state: "failed", reason: f.Code, http: f.HTTP, challenge: f.Challenge, detail: f.Detail, network: f.Network, tries: j.retries + 1}
 	if j.verify {
 		o.state = "unknown"
 	} else if f.NeedsAction() {
@@ -326,6 +332,8 @@ func (w Runner) beginSubmit(ctx context.Context, j *claim, statusHTTP int) (bloc
 }
 
 func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, endpoint string) (blocked result, err error) {
+	var started time.Time
+	var previous result
 	err = w.Write(ctx, func(tx *sql.Tx) error {
 		now := w.Now()
 		a, x := service.AccountByID(ctx, tx, j.AccountID)
@@ -447,9 +455,13 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 			return x
 		}
 		j.attempt, x = res.LastInsertId()
-		j.State, j.started, j.readEndpoint = "submitting", now, ""
+		started, previous = now, result{state: "submitting", reason: code, http: statusHTTP}
 		return x
 	})
+	if err == nil && !started.IsZero() {
+		w.logStep(ctx, *j, j.operation(), previous)
+		j.State, j.started, j.readEndpoint = "submitting", started, ""
+	}
 	return
 }
 
@@ -603,7 +615,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	}
 	o := result{state: "verifying", http: code}
 	if f != nil {
-		o.reason, o.detail, o.challenge = f.Code, f.Detail, f.Challenge
+		o.reason, o.detail, o.challenge, o.network = f.Code, f.Detail, f.Challenge, f.Network
 		if f.UncertainWrite {
 			o.state = "unknown"
 		} else if f.NeedsAction() {
@@ -668,6 +680,7 @@ func (w Runner) finishQuota(ctx context.Context, j claim, state string, httpCode
 }
 
 type AccountTest struct {
+	network        outbound.NetworkError
 	Detail         string          `json:"detail,omitempty"`
 	Endpoint       string          `json:"endpoint,omitempty"`
 	Challenge      string          `json:"challenge,omitempty"`
@@ -692,6 +705,16 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	if err != nil {
 		return r, err
 	}
+	started := w.Now()
+	r, err = w.testAccount(ctx, s, a)
+	if err == nil {
+		w.logAccountTest(ctx, s, a, r, started)
+	}
+	return r, err
+}
+
+func (w Runner) testAccount(ctx context.Context, s service.Site, a service.Account) (AccountTest, error) {
+	r := AccountTest{AccountID: a.ID}
 	route, err := w.ProxyRoute(ctx, a.EffectiveProxyID(s))
 	if err != nil {
 		r.Status = "proxy_unavailable"
@@ -713,7 +736,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 		r.HTTP, r.Field, r.Value, r.Day = state.HTTP, state.Field, state.Value, state.Day
 		switch {
 		case f != nil:
-			r.Status, r.Challenge = f.Code, f.Challenge
+			r.Status, r.Challenge, r.network = f.Code, f.Challenge, f.Network
 		case state.Signed:
 			r.Status = "already_signed"
 		default:
@@ -732,7 +755,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	r.Endpoint = newapi.CapabilitiesPath
 	flags, f := client.Capabilities(ctx, s.BaseURL)
 	if f != nil {
-		r.Status, r.HTTP, r.Detail, r.Challenge = f.Code, f.HTTP, f.Detail, f.Challenge
+		r.Status, r.HTTP, r.Detail, r.Challenge, r.network = f.Code, f.HTTP, f.Detail, f.Challenge, f.Network
 		return r, nil
 	}
 	if !flags.Enabled {
@@ -746,7 +769,7 @@ func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error)
 	state, f := client.Status(ctx, s.BaseURL, credentials, w.Now().In(loc).Format(time.DateOnly), loc, w.Now)
 	r.Endpoint, r.HTTP = state.Endpoint, state.HTTP
 	if f != nil {
-		r.Status, r.Detail, r.Challenge = f.Code, f.Detail, f.Challenge
+		r.Status, r.Detail, r.Challenge, r.network = f.Code, f.Detail, f.Challenge, f.Network
 		return r, nil
 	}
 	r.Field, r.Value = "data.checked_in", json.RawMessage(strconv.FormatBool(state.Today))

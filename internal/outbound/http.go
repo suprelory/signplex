@@ -4,17 +4,25 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"time"
 )
 
+// NetworkError describes a transport failure without copying the URL or error text.
+type NetworkError struct {
+	Cause  string
+	Method string
+}
+
 type Failure struct {
 	Code           string
 	HTTP           int
 	RetryAfter     time.Duration
 	Challenge      string // Recognized verification-page signature, never upstream text.
+	Network        NetworkError
 	Detail         string // Local diagnostic with fixed protocol field names, never response values.
 	UncertainWrite bool   // A challenge page or server error after a POST cannot establish an application-level rejection.
 }
@@ -68,15 +76,21 @@ func Send(client *http.Client, userAgent func(context.Context) (string, error), 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		network := NetworkError{Cause: transportCause(err), Method: req.Method}
 		if errors.Is(err, ErrAuth) {
-			return nil, &Failure{Code: "proxy_auth", HTTP: http.StatusProxyAuthRequired}
+			return nil, &Failure{Code: "proxy_auth", HTTP: http.StatusProxyAuthRequired, Network: network}
 		}
 		if proxied {
-			return nil, &Failure{Code: "proxy_unavailable"}
+			return nil, &Failure{Code: "proxy_unavailable", Network: network}
 		}
-		return nil, &Failure{Code: "network"}
+		return nil, &Failure{Code: "network", Network: network}
 	}
 	return resp, nil
+}
+
+func BodyReadFailure(req *http.Request, resp *http.Response, err error) *Failure {
+	return &Failure{Code: "network", HTTP: resp.StatusCode, RetryAfter: RetryAfter(resp.Header.Get("Retry-After")),
+		Network: NetworkError{Cause: transportCause(err), Method: req.Method}}
 }
 
 // ProbeGET makes an anonymous diagnostic request and returns a sanitized failure category.
@@ -94,24 +108,53 @@ func ProbeGET(ctx context.Context, client *http.Client, target, ua string) (*htt
 		resp.Body.Close()
 		return nil, &Failure{Code: "proxy_auth", HTTP: http.StatusProxyAuthRequired}
 	}
-	if errors.Is(err, ErrAuth) {
-		return nil, &Failure{Code: "proxy_auth", HTTP: http.StatusProxyAuthRequired}
+	cause := transportCause(err)
+	switch cause {
+	case "proxy_auth":
+		return nil, &Failure{Code: cause, HTTP: http.StatusProxyAuthRequired}
+	case "timeout", "tls_error":
+		return nil, &Failure{Code: cause}
+	default:
+		return nil, &Failure{Code: "proxy_unavailable", Network: NetworkError{Cause: cause, Method: req.Method}}
 	}
-	if e, ok := errors.AsType[net.Error](err); ok && e.Timeout() {
-		return nil, &Failure{Code: "timeout"}
+}
+
+// The wrapped error can contain the complete URL, proxy credentials or host.
+func transportCause(err error) string {
+	if errors.Is(err, ErrAuth) {
+		return "proxy_auth"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	// A url.Error may report Timeout=false when an intermediate wrapper
+	// doesn't implement net.Error, even though the underlying error does.
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		if e, ok := cause.(net.Error); ok && e.Timeout() {
+			return "timeout"
+		}
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return "dns_error"
 	}
 	var cert *tls.CertificateVerificationError
 	var record tls.RecordHeaderError
 	var alert tls.AlertError
 	if errors.As(err, &cert) || errors.As(err, &record) || errors.As(err, &alert) {
-		return nil, &Failure{Code: "tls_error"}
+		return "tls_error"
 	}
 	// x/net's SOCKS dialer exposes these two authentication errors without a typed code.
 	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
 		switch cause.Error() {
 		case "username/password authentication failed", "no acceptable authentication methods":
-			return nil, &Failure{Code: "proxy_auth"}
+			return "proxy_auth"
 		}
 	}
-	return nil, &Failure{Code: "proxy_unavailable"}
+	if op, ok := errors.AsType[*net.OpError](err); ok && (op.Op == "dial" || op.Op == "connect") {
+		return "connect_error"
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "connection_closed"
+	}
+	return "network"
 }

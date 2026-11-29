@@ -95,7 +95,7 @@ func (w Runner) processSub2API(ctx context.Context, j claim) (Run, error) {
 	case receipt.Duplicate:
 		o.reason = "duplicate"
 	case f != nil:
-		o.reason, o.challenge = f.Code, f.Challenge
+		o.reason, o.challenge, o.network = f.Code, f.Challenge, f.Network
 		if f.Challenge == outbound.Turnstile {
 			o.state = "unknown"
 		}

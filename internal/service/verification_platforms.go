@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -136,10 +137,10 @@ func (c Config) RefreshVerificationBalance(ctx context.Context, provider string,
 	}
 
 	var snapshot *verification.Snapshot
-	var httpStatus int
-	outcome := "credential_unreadable"
+	started := c.Now()
+	outcome := verification.Outcome{Code: "credential_unreadable"}
 	if key, err := c.Vault.Token(verificationKeyScope, provider, box); err == nil {
-		snapshot, httpStatus, outcome = verification.ReadBalance(ctx, provider, key, transport, c.UserAgent)
+		snapshot, outcome = verification.ReadBalance(ctx, provider, key, transport, c.UserAgent)
 	}
 	var raw *string
 	if snapshot != nil {
@@ -155,9 +156,14 @@ func (c Config) RefreshVerificationBalance(ctx context.Context, provider string,
 		SET tested_at=?, last_result=?, last_http=?, snapshot=COALESCE(?,snapshot),
 		    observed_at=CASE WHEN ? IS NULL THEN observed_at ELSE ? END
 		WHERE provider=? AND enabled=1 AND revision=? AND probe_seq=? RETURNING `+platformColumns,
-		now, outcome, httpStatus, raw, raw, now, provider, revision, seq))
+		now, outcome.Code, outcome.HTTP, raw, raw, now, provider, revision, seq))
 	if errors.Is(err, sql.ErrNoRows) {
 		return VerificationPlatform{}, ErrPlatformChanged
+	}
+	if err == nil {
+		outcome.Phase = "balance"
+		outcome.Log(ctx, c.Logger, "verification platform balance tested",
+			slog.String("provider", provider), slog.Int64("elapsed_ms", c.Now().Sub(started).Milliseconds()))
 	}
 	return p, err
 }
