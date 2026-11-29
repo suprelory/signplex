@@ -1,6 +1,6 @@
 # PigeonW 与 SolverQ 平台 API 参考
 
-2026-11-28 分别登录两家平台，核对 PigeonW「接口文档」和 SolverQ「使用文档」的正文、计费说明、示例及错误表。下文按平台能力、账务规则、余额查询和异常处理整理。JSON 金额取自文档示例，本次只访问文档页面。[PigeonW 接口文档](https://cloudflare.pigeonw.com/#/docs) · [SolverQ 使用文档](https://solver.000.moe/#docs)
+接口、计费和错误码的核对日期为 2026-11-28。示例金额来自平台文档。SignPlex 使用其中的余额查询和异步 Turnstile 任务接口。[PigeonW 接口文档](https://cloudflare.pigeonw.com/#/docs) · [SolverQ 使用文档](https://solver.000.moe/#docs)
 
 ## 能力对照
 
@@ -12,7 +12,7 @@
 | Google reCAPTCHA Enterprise | 明确列出评分型 | 未列出 |
 | Cloudflare 站点访问验证 | 有单独说明，并说明与其他项目组合时的计费 | 未列为独立服务 |
 
-「未列出」表示登录态文档没有给出相应能力的契约。PigeonW 对 Enterprise 的说明限于评分型，最终是否接受验证结果由目标站决定。[PigeonW 接口文档](https://cloudflare.pigeonw.com/#/docs) · [SolverQ 使用文档](https://solver.000.moe/#docs)
+「未列出」表示平台文档未给出对应接口。PigeonW 对 Enterprise 的说明限于评分型。
 
 ## 计费和结果保留
 
@@ -22,11 +22,11 @@
 | 结算 | 组合成功时，结果中的 `billing_units` 表示实际扣费单位。组合失败不交付部分结果，也不扣费 | 失败、超时或 10 分钟内未领取结果的任务自动退还积分 |
 | 结果保留 | 文档给出的默认保留时间为任务结束后 10 分钟 | 结果在服务端保留 5 分钟 |
 
-SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出现在未领取结果的退费规则中。PigeonW 的 `billing_units` 描述一次操作的消耗，账户剩余额度由余额接口的 `balance` 表示。金额和期限以平台当期文档为准。[PigeonW 接口文档](https://cloudflare.pigeonw.com/#/docs) · [SolverQ 使用文档](https://solver.000.moe/#docs)
+SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出现在未领取结果的退费规则中。PigeonW 的 `billing_units` 描述一次操作的消耗，账户剩余额度由余额接口的 `balance` 表示。金额和期限以平台当期文档为准。
 
 ## 余额查询的鉴权
 
-网页登录会话用于进入控制台阅读文档。两家的余额 API 都使用各自的平台令牌，但传递位置不同。服务端可据下表选择请求格式。[PigeonW 接口文档](https://cloudflare.pigeonw.com/#/docs) · [SolverQ 使用文档](https://solver.000.moe/#docs)
+PigeonW 的余额接口通过请求头传递平台令牌，SolverQ 通过 JSON 请求体传递。
 
 ### PigeonW 余额与限额
 
@@ -37,7 +37,7 @@ SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出�
 | 请求体 | 无 |
 | 成功标记 | 示例返回数值 `errorId: 0` |
 
-登录态接口文档给出的成功响应如下。[PigeonW 接口文档](https://cloudflare.pigeonw.com/#/docs)
+PigeonW 余额查询的成功响应示例。
 
 ```json
 {
@@ -71,7 +71,7 @@ SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出�
 | 鉴权 | JSON 请求体中的 `clientKey` |
 | 成功标记 | 数值 `errorId: 0`，`balance` 为积分余额 |
 
-请求体只需要 SolverQ 平台令牌。[SolverQ 使用文档](https://solver.000.moe/#docs)
+请求体只需要 SolverQ 平台令牌。
 
 ```json
 {
@@ -79,7 +79,7 @@ SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出�
 }
 ```
 
-使用文档给出的成功响应如下。[SolverQ 使用文档](https://solver.000.moe/#docs)
+SolverQ 余额查询的成功响应示例。
 
 ```json
 {
@@ -92,7 +92,7 @@ SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出�
 
 ## Turnstile 任务接口
 
-以下为本项目使用的异步任务契约。接口来源为两家的官方文档；调用方式也可对照 [Octopus Plus 求解适配器](https://github.com/suprelory/octopus-plus/tree/main/internal/turnstile)。本项目不调用其他验证码或站点 clearance 接口。
+SignPlex 在服务端创建任务并查询结果。请求与响应字段可对照项目实现和上游参考实现。[SignPlex 平台客户端](../internal/verification/tasks.go) · [Octopus Plus 固定版本](https://github.com/suprelory/octopus-plus/tree/2158e125a61b63475d5ca79098fa4c6596bea16e/internal/turnstile)
 
 ### PigeonW 创建与查询
 
@@ -119,7 +119,7 @@ SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出�
 {"errorId":0,"status":"ready","solution":{"token":"0.example-token"}}
 ```
 
-处理中可没有 `errorId`；失败时可没有 `status`，应先判断错误码。成功结果不包含 User-Agent。[PigeonW 文档](https://cloudflare.pigeonw.com/#/docs)
+处理中可没有 `errorId`；失败时可没有 `status`，应先判断错误码。成功结果不包含 User-Agent。
 
 ### SolverQ 创建与查询
 
@@ -157,7 +157,7 @@ SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出�
 {"errorId":0,"status":"ready","solution":{"token":"0.example-token","userAgent":"Mozilla/5.0 ..."}}
 ```
 
-通常需 15–30 秒。token 只使用一次，有效期约 300 秒，应在取得后尽快提交。`solution.userAgent` 为求解所用 UA，需要匹配 UA 的站点应随该请求使用。SolverQ 也提供同步 `/solve`，本项目使用异步接口。[SolverQ 文档](https://solver.000.moe/#docs)
+通常需 15–30 秒。token 只使用一次，有效期约 300 秒，应在取得后尽快提交。`solution.userAgent` 为求解所用 UA，需要匹配 UA 的站点应随该请求使用。SolverQ 也提供同步 `/solve`，本项目使用异步接口。
 
 token 在目标站点中的提交位置由该站点协议决定。New API 读取 URL 参数 `turnstile`；Sub2API 二开的字段需单独配置。平台返回 token 不等于目标站已完成签到。
 
@@ -178,7 +178,7 @@ token 在目标站点中的提交位置由该站点协议决定。New API 读取
 
 ## 平台错误码
 
-以下摘自两家文档的公共错误表。PigeonW 在表中给出了 HTTP 状态与业务码的对应关系。SolverQ 将通用业务码和同步服务的 HTTP 状态分表说明，未说明余额接口会返回同步服务表中的全部状态。[PigeonW 错误码](https://cloudflare.pigeonw.com/#/docs) · [SolverQ 错误码和常见问题](https://solver.000.moe/#docs)
+以下摘自两家文档的公共错误表。PigeonW 在表中给出了 HTTP 状态与业务码的对应关系。SolverQ 将通用业务码和同步服务的 HTTP 状态分表说明，未说明余额接口会返回同步服务表中的全部状态。
 
 | 含义 | PigeonW 文档 | SolverQ 文档 |
 | --- | --- | --- |

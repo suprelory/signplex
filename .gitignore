@@ -1,4 +1,5 @@
 /dist/
+/.release-docs/
 /signplex
 /signplex.exe
 /.env

@@ -1,6 +1,6 @@
 # AnyRouter 站点接入设计
 
-AnyRouter 使用账号的 **Cookie（`session=xxx`）和站点用户 ID（`New-Api-User`）**。一个站点允许多个账号，分别保存加密凭据、签到计划、身份绑定、余额与执行记录。手动、批量、定时签到使用同一流程。
+自 SignPlex v0.2.1 起，AnyRouter 使用账号的 **Cookie（`session=xxx`）和站点用户 ID（`New-Api-User`）**。一个站点允许多个账号，分别保存加密凭据、签到计划、身份绑定、余额与执行记录。手动、批量、定时签到使用同一流程。
 
 ## 1. 参考协议
 

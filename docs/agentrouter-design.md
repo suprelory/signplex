@@ -1,6 +1,6 @@
 # AgentRouter 站点接入设计
 
-基线为 SignPlex `d562e6f`、SQLite v10。本次实现新增站点类型 `agentrouter`。每个账号填写自己的**用户名或邮箱、密码**。AgentRouter 的密码登录可能直接发放当日额度，因此登录属于签到任务的写操作。只有「立即签到」、站点批量签到和到期调度可以发起远端登录。
+站点类型 `agentrouter` 已实现，设计基线为 SignPlex `d562e6f`、数据库 v10，首次迁移为 v11。每个账号填写自己的用户名或邮箱、密码。密码登录可能直接发放当日额度，因此只有「登录并签到」、站点批量签到和到期调度可以发起远端登录。
 
 ## 1. 已核实的协议
 
@@ -88,40 +88,11 @@
 
 ## 6. SQLite v11 与代码改动
 
-迁移在一个事务内扩充 `sites.kind` 的 CHECK 约束。先逐行复制现有类型，再替换列。修改后的库同时支持 New API、Sub2API、AnyRouter 和 AgentRouter。迁移使用以下 DDL。
-
-```sql
-ALTER TABLE sites ADD COLUMN kind_v11 TEXT NOT NULL DEFAULT 'new-api'
-  CHECK (kind_v11 IN ('new-api','sub2api','anyrouter','agentrouter'));
-UPDATE sites SET kind_v11 = kind;
-ALTER TABLE sites DROP COLUMN kind;
-ALTER TABLE sites RENAME COLUMN kind_v11 TO kind;
-
-CREATE TABLE agentrouter_sessions (
-  account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
-  verified_user_id INTEGER CHECK (verified_user_id > 0),
-  bound_login_fingerprint BLOB,
-  session_box BLOB,
-  revision INTEGER NOT NULL DEFAULT 1,
-  owner TEXT,
-  lease_until INTEGER,
-  needs_credentials INTEGER NOT NULL DEFAULT 0 CHECK (needs_credentials IN (0,1)),
-  reason TEXT NOT NULL DEFAULT '',
-  last_login_at INTEGER,
-  last_login_result TEXT NOT NULL DEFAULT '',
-  session_updated_at INTEGER,
-  balance_quota INTEGER,
-  balance_usd TEXT,
-  balance_rate_source TEXT,
-  balance_at INTEGER,
-  CHECK ((owner IS NULL) = (lease_until IS NULL))
-);
-PRAGMA user_version = 11;
-```
+数据库 v11 在一个事务内扩充 `sites.kind` 约束并建立 `agentrouter_sessions`，迁移会逐行保留 v10 已有的站点类型。完整 DDL 见 [AgentRouter 迁移](../internal/store/migrations/011_agentrouter.sql)。
 
 `session_box` 的加密用途与主凭据不同，内部标明 Cookie 或 Bearer。`bound_login_fingerprint` 记录上次核实远端 ID 时对应的登录名指纹。`last_login_result` 保存最近一次登录的结果码，`last_login_at` 保存最近一次成功登录的时间。账号租约和会话修订号只保护这个账号。`runs.verify_config` 保存协议版本和提交时可用的身份依据，包括已知远端 ID、登录名指纹。业务日和时区已在 `runs` 中。`submit_ack` 只记录已验证、可归属目标日的签到回执。`attempts` 记录请求的起止时间、目标端点、HTTP 状态和白名单原因码。
 
-设计阶段已用项目的 SQLite 驱动（SQLite 3.53.2）在内存中执行上述 DDL。三类 v10 站点的类型、模拟凭据字节、计划、历史、规则及会话修订号均保留。迁移后同一 AgentRouter 站点可建立两个账号，外键检查通过。人为制造新表名称冲突后，整个事务回滚，版本号和原类型约束恢复到 v10。
+迁移测试覆盖已有站点、凭据和历史的保留，以及迁移失败时的事务回滚。[迁移测试](../internal/store/agentrouter_migration_test.go)
 
 | 模块 | 改动 |
 | --- | --- |

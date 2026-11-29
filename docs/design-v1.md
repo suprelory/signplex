@@ -1,5 +1,7 @@
 # SignPlex 初版详细设计
 
+本文保留以 New API 为首个适配器时的设计，以及后续对相关行为的补充。使用当前版本请从[文档索引](README.md)选择站点类型或操作指南。
+
 ## 1. 交付范围与使用方式
 
 SignPlex 是个人或小团队自托管的签到工具。初版适配具备下文 HTTP 接口的 New API 实例，使用站点签发的控制台访问令牌执行每日签到，支持带权限范围的个人访问令牌（PAT）和旧版 access_token。一次安装可以管理多个站点，每个站点可以绑定多个账号。
@@ -58,87 +60,11 @@ flowchart LR
 
 账号 ID 是本地稳定标识。令牌轮换不会改变它。站内凭据指纹可以发现把同一 PAT 重复录入两个账号的情况。签到接口不返回远端用户 ID，因此仅凭签到权限无法识别“两个不同 PAT 属于同一个远端用户”。录入和轮换时由操作员确认账号归属，站点仍按其远端用户和日期执行唯一约束。
 
-### SQLite 初始结构
+### SQLite 结构与版本
 
-以下 DDL 给出核心列、归属关系和约束。时间戳统一为 UTC Unix 秒，`target_day`、`remote_day` 使用 `YYYY-MM-DD`。名称、时区、URL 和 cron 在写库前校验。数据库连接统一启用外键和 busy timeout，文件库初始化时启用 WAL。
+初版包含 `sites`、`accounts`、`runs` 和 `attempts`。时间戳使用 UTC Unix 秒，`target_day` 和 `remote_day` 使用 `YYYY-MM-DD`。文件库使用 WAL，并为连接启用外键和 busy timeout。基础表与约束见[初始 schema](../internal/store/schema.sql)。
 
-```sql
-CREATE TABLE proxies (
-    id TEXT PRIMARY KEY NOT NULL,
-    name TEXT NOT NULL UNIQUE,
-    revision INTEGER NOT NULL DEFAULT 1,
-    address TEXT NOT NULL,
-    authenticated INTEGER NOT NULL CHECK (authenticated IN (0, 1)),
-    endpoint_box BLOB NOT NULL
-);
-
-CREATE TABLE sites (
-    id            TEXT PRIMARY KEY NOT NULL,
-    name          TEXT NOT NULL,
-    kind          TEXT NOT NULL DEFAULT 'new-api' CHECK (kind = 'new-api'),
-    base_url      TEXT NOT NULL UNIQUE,
-    timezone      TEXT NOT NULL,
-    default_cron  TEXT NOT NULL,
-    random_delay_minutes INTEGER NOT NULL DEFAULT 0 CHECK (random_delay_minutes >= 0),
-    proxy_id      TEXT REFERENCES proxies(id) ON DELETE RESTRICT,
-    enabled       INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
-);
-
-CREATE TABLE accounts (
-    id                 TEXT PRIMARY KEY NOT NULL,
-    site_id            TEXT NOT NULL REFERENCES sites(id) ON DELETE RESTRICT,
-    name               TEXT NOT NULL,
-    token_box          BLOB NOT NULL,
-    token_fingerprint  BLOB NOT NULL,
-    remote_user_id     INTEGER CHECK (remote_user_id > 0),
-    proxy_id           TEXT REFERENCES proxies(id) ON DELETE RESTRICT,
-    credential_version INTEGER NOT NULL DEFAULT 1,
-    cron_override      TEXT,
-    enabled            INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
-    next_scheduled_at  INTEGER,
-    next_due_at        INTEGER,
-    last_run_at        INTEGER,
-    UNIQUE (site_id, name),
-    UNIQUE (site_id, token_fingerprint)
-);
-
-CREATE TABLE runs (
-    id             INTEGER PRIMARY KEY,
-    account_id     TEXT NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
-    target_day     TEXT NOT NULL,
-    timezone       TEXT NOT NULL,
-    first_trigger  TEXT NOT NULL CHECK (first_trigger IN ('scheduled', 'manual')),
-    state          TEXT NOT NULL CHECK (state IN (
-        'pending', 'checking', 'submitting', 'verifying', 'signed',
-        'already_signed', 'confirmed', 'needs_action', 'failed', 'unknown', 'expired'
-    )),
-    reason         TEXT,
-    remote_day     TEXT,
-    reward_quota   INTEGER,
-    next_try_at    INTEGER,
-    lease_id       TEXT,
-    lease_until    INTEGER,
-    created_at     INTEGER NOT NULL,
-    updated_at     INTEGER NOT NULL,
-    CHECK ((lease_id IS NULL) = (lease_until IS NULL)),
-    UNIQUE (account_id, target_day)
-);
-
-CREATE TABLE attempts (
-    id                 INTEGER PRIMARY KEY,
-    run_id             INTEGER NOT NULL REFERENCES runs(id) ON DELETE RESTRICT,
-    step               TEXT NOT NULL CHECK (step IN ('status', 'submit', 'verify')),
-    credential_version INTEGER NOT NULL,
-    started_at         INTEGER NOT NULL,
-    finished_at        INTEGER,
-    http_status        INTEGER,
-    result_code        TEXT
-);
-
-CREATE INDEX accounts_due ON accounts(next_due_at) WHERE enabled = 1;
-CREATE INDEX runs_due ON runs(state, next_try_at);
-CREATE INDEX attempts_by_run ON attempts(run_id, id);
-```
+后续版本通过迁移增加能力。例如，v8 引入单节点代理和站点、账号的代理引用，v19 增加自定义 HTTP 站点。要核对某个版本的字段和约束，可从初始 schema 按版本顺序查阅[数据库迁移](../internal/store/migrations)。
 
 应用生成站点和账号 ID。基础地址按协议、主机、有效端口和路径前缀规范化，拒绝内嵌凭据、查询串和片段。拼接 API 路径时保留前缀，例如 `https://example.org/gateway` 对应 `/gateway/api/status`。账号建档后固定归属。已有账号的站点迁往新地址时建立新站点记录，逐账号重新绑定凭据。旧记录继续关联原站点，已有 PAT 只会发往原目的地。
 

@@ -15,13 +15,14 @@
 
 ## 请求模板
 
-支持的变量只有：
+模板支持以下两种变量。
 
-| 变量 | 含义 | 示例 |
+| 写法 | 含义 | 示例 |
 | --- | --- | --- |
-| `{{credentials.cookie}}` | 当前账号的 `cookie` 凭据字段 | `Cookie: {{credentials.cookie}}` |
-| `{{credentials.token}}` | 当前账号的 `token` 凭据字段 | `Authorization: Bearer {{credentials.token}}` |
+| `{{credentials.字段名}}` | 取当前账号在该站点已声明的凭据字段。将「字段名」替换为实际名称 | `Cookie: {{credentials.cookie}}`、`Authorization: Bearer {{credentials.token}}`、`X-API-Key: {{credentials.api_key}}`、`X-CSRF-Token: {{credentials.csrf}}` |
 | `{{date}}` | 本次任务目标日期，按站点时区计算 | 查询参数 `date={{date}}` |
+
+凭据字段名最长 64 个字符，以英文字母或下划线开头，后续可使用英文字母、数字和下划线。
 
 变量可用于请求头值、查询参数值、表单值和 JSON 字符串。查询参数及表单会分别进行 URL 编码，JSON 值通过 JSON 编码器处理；Cookie 等凭据中的特殊字符不会改变请求结构。JSON 模板中的固定数字、布尔值、数组及对象会保留原类型；凭据替换结果始终是字符串。
 

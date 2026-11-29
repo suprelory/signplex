@@ -1,6 +1,10 @@
 version: 2
 project_name: signplex
 
+before:
+  hooks:
+    - node .github/scripts/release-docs.mjs prepare "{{ .Tag }}" .release-docs
+
 builds:
   - main: ./cmd/signplex
     binary: signplex
@@ -17,7 +21,11 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
-    files: [README.md]
+    files:
+      - src: .release-docs/README.md
+        strip_parent: true
+      - compose.yml
+      - .env.example
 
 checksum:
   name_template: SHA256SUMS
