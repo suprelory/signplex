@@ -28,7 +28,7 @@ SignPlex 是自托管的 HTTP 签到面板。一个站点可以管理多个账�
 
 站点默认计划可使用每天定时或五字段 Cron。账号默认继承站点计划，也可在「账号总览」单独设置。PigeonW 和 SolverQ 验证平台首次配置时默认关闭，升级保留已有设置。[计划、余额与执行记录](docs/usage.md) · [验证平台配置](docs/verification-platforms-design.md) · [全部文档与设计状态](docs/README.md)
 
-当前开发版本支持在「全局设置 → 通知渠道」配置 Webhook、Telegram、飞书、钉钉和企业微信，接收签到汇总、异常与恢复提醒。先保存并测试接收端，再启用通知；该功能尚未包含在 v0.2.2 中。[通知配置与投递规则](docs/notifications.md)
+v0.3.0 起支持在「全局设置 → 通知渠道」配置 Webhook、Telegram、飞书、钉钉和企业微信，接收签到汇总、异常与恢复提醒。先保存并测试接收端，再启用通知。[通知配置与投递规则](docs/notifications.md)
 
 ## 部署配置
 
