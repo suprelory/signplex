@@ -330,7 +330,8 @@ export const label = (value?: string) => (value ? (labels[value] ?? value) : '�
 export const challengeKinds: Record<string, string> = {
   cloudflare: 'Cloudflare', turnstile: 'Turnstile', acw_sc__v2: 'acw_sc__v2', captcha: 'CAPTCHA',
 }
-export function resultLabel(code?: string, challenge?: string) {
+export function resultLabel(code?: string, challenge?: string, siteKind?: Site['kind']) {
+  if (code === 'no_record' && siteKind === 'custom-http') return '状态字段匹配了当时配置的未签值'
   if (code === 'interaction_required' && challenge === 'turnstile') return '需要交互验证（Turnstile）'
   return code === 'interaction_required' && challenge && challengeKinds[challenge]
     ? label(code) + '（' + challengeKinds[challenge] + ' 验证特征）'

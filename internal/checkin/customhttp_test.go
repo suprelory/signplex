@@ -233,6 +233,80 @@ func TestCustomHTTPAmbiguousGETSubmissionNeverReplays(t *testing.T) {
 	}
 }
 
+func TestCustomHTTPRecheckAfterCorrectingStatusValues(t *testing.T) {
+	for _, action := range []string{"check in", "verify", "scheduled"} {
+		t.Run(action, func(t *testing.T) {
+			var reads, submits atomic.Int32
+			c := customConfig()
+			c.Status.Request = customhttp.Request{Path: "/api/checkin/status"}
+			c.Status.Success = nil
+			c.Status.Rule = checkinrule.StatusRule{Field: "can_spin", Signed: json.RawMessage("true"), Unsigned: json.RawMessage("false")}
+			c.Submit.Request.Path = "/api/checkin/spin"
+			f := customFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /prefix/api/checkin/status":
+					reads.Add(1)
+					io.WriteString(w, `{"can_spin":false}`)
+				case "POST /prefix/api/checkin/spin":
+					submits.Add(1)
+					abortResponse(w)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+			}, c)
+			a := f.customAccount(t, "Inkpixel", "sid=test")
+			run := runOne(t, f.Runner, a)
+			if run.State != "verifying" || run.Reason != "no_record" || run.NextTry == nil || reads.Load() != 2 || submits.Load() != 1 {
+				t.Fatal(run, reads.Load(), submits.Load())
+			}
+
+			if action == "check in" {
+				// The original rule can exhaust all automatic retries before it is fixed.
+				for range 2 {
+					if run.NextTry == nil {
+						t.Fatal(run)
+					}
+					f.clock.Store(*run.NextTry)
+					run = runOne(t, f.Runner, a)
+				}
+				if run.State != "unknown" || run.Reason != "no_record" {
+					t.Fatal(run)
+				}
+			} else if action == "verify" {
+				again, err := f.Verify(t.Context(), run.ID)
+				if err != nil || again.NextTry == nil || *again.NextTry != *run.NextTry || again.retries != run.retries || reads.Load() != 3 {
+					t.Fatal("early unsigned read consumed the scheduled retry", again, err)
+				}
+			}
+			c.Status.Rule.Signed, c.Status.Rule.Unsigned = c.Status.Rule.Unsigned, c.Status.Rule.Signed
+			if _, err := f.EditSite(t.Context(), f.site.ID, service.SiteEdit{CustomHTTP: &c}); err != nil {
+				t.Fatal(err)
+			}
+			test, err := f.TestAccount(t.Context(), a.ID)
+			if err != nil || test.Status != "already_signed" || string(test.Value) != "false" || test.Day != run.Day {
+				t.Fatal(test, err)
+			}
+			before := reads.Load()
+			switch action {
+			case "verify":
+				run, err = f.Verify(t.Context(), run.ID)
+			case "scheduled":
+				f.clock.Store(*run.NextTry)
+				batch, err := f.Execute(t.Context(), "", "", true)
+				if err != nil || len(batch.Accounts) != 1 {
+					t.Fatal(batch, err)
+				}
+				run = batch.Accounts[0]
+			default:
+				run = runOne(t, f.Runner, a)
+			}
+			if err != nil || run.State != "confirmed" || run.NewlySigned || run.RemoteDay != test.Day || run.NextTry != nil || reads.Load() != before+1 || submits.Load() != 1 {
+				t.Fatal(run, err, reads.Load(), submits.Load())
+			}
+		})
+	}
+}
+
 func TestCustomHTTPVerificationUsesSnapshotAfterRestart(t *testing.T) {
 	var visible atomic.Bool
 	var sends atomic.Int32
@@ -256,6 +330,7 @@ func TestCustomHTTPVerificationUsesSnapshotAfterRestart(t *testing.T) {
 		t.Fatal(r)
 	}
 	c.Status.Request.Path = "/new-state"
+	c.Status.Rule.Signed, c.Status.Rule.Unsigned = json.RawMessage("false"), json.RawMessage("true")
 	c.Submit.Request.Path = "/new-sign"
 	if _, err := f.EditSite(t.Context(), f.site.ID, service.SiteEdit{CustomHTTP: &c}); err != nil {
 		t.Fatal(err)

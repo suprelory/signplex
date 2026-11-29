@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"reflect"
 	"time"
 
 	"signplex/internal/checkinrule"
@@ -20,6 +22,22 @@ func customPrepare(ctx context.Context, j claim, values map[string]string, r cus
 	}
 	return req, nil
 }
+
+func customStatusRule(snapshot, current *customhttp.Config) checkinrule.StatusRule {
+	saved := snapshot.Status
+	if current == nil || current.Status == nil || !maps.Equal(snapshot.Headers, current.Headers) {
+		return saved.Rule
+	}
+	// Accept corrected match values only for the same field in the same
+	// authenticated status query, with the same success and business-date checks.
+	live := current.Status
+	if live.Rule.Field == saved.Rule.Field && live.DateField == saved.DateField &&
+		reflect.DeepEqual(live.Request, saved.Request) && reflect.DeepEqual(live.Success, saved.Success) {
+		return live.Rule
+	}
+	return saved.Rule
+}
+
 func (w Runner) customStatus(ctx context.Context, j claim, c *customhttp.Client, values map[string]string, loc *time.Location) (checkinrule.Status, *outbound.Failure) {
 	cfg := j.site.CustomHTTP.Status
 	req, f := customPrepare(ctx, j, values, cfg.Request)
@@ -31,7 +49,8 @@ func (w Runner) customStatus(ctx context.Context, j claim, c *customhttp.Client,
 	if f != nil {
 		return checkinrule.Status{HTTP: r.HTTP}, f
 	}
-	state, f := cfg.Rule.Read(r, cfg.Success, cfg.DateField, cfg.RewardField, j.Day, start, w.Now().In(loc).Format(time.DateOnly))
+	rule := customStatusRule(j.site.CustomHTTP, j.liveCustomHTTP)
+	state, f := rule.Read(r, cfg.Success, cfg.DateField, cfg.RewardField, j.Day, start, w.Now().In(loc).Format(time.DateOnly))
 	state.Reward = customhttp.SafeValue(state.Reward, values)
 	return state, f
 }

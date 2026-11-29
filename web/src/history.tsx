@@ -28,6 +28,14 @@ function reward(run: Run) {
   }
 }
 
+function receiptDateMessage(run: Run) {
+  if (run.site_kind === 'new-api' && run.remote_day && run.remote_day !== run.target_day &&
+      (run.reason === 'date_mismatch' || run.reason === 'no_record')) {
+    return `原站签到计入 ${run.remote_day}，任务目标日期为 ${run.target_day}`
+  }
+  return ''
+}
+
 export function History({ sites, revision, ui }: { sites: SiteView[]; revision: number; ui: Controls }) {
   const [site, setSite] = useState('')
   const [account, setAccount] = useState('')
@@ -214,7 +222,8 @@ export function RunDetail({
     ? a.result_code !== 'receipt_only' : a.step !== 'verify' || a.result_code === 'interaction_required')
   const challenge = !completed(run?.state) && lastAction &&
     lastAction.challenge && challengeKinds[lastAction.challenge]
-  const showOriginal = run && !completed(run.state) && (challenge || run.receipt_only)
+  const dateMessage = run && receiptDateMessage(run)
+  const showOriginal = run && !completed(run.state) && (challenge || run.receipt_only || dateMessage)
   useEffect(() => {
     const ctrl = new AbortController()
     setError('')
@@ -264,7 +273,7 @@ export function RunDetail({
               {run.reason && (
                 <div>
                   <dt>原因</dt>
-                  <dd>{resultLabel(run.reason, run.challenge)}</dd>
+                  <dd>{dateMessage || resultLabel(run.reason, run.challenge, run.site_kind)}</dd>
                 </div>
               )}
               <div>
@@ -292,6 +301,7 @@ export function RunDetail({
               请使用「{run.account_name}」打开原站，核实 {run.target_day} 的签到记录。如仍待签到，请在原站完成验证与签到。
               {run.receipt_only ? '该站点仅提供签到回执。' : '在原站处理后可返回这里点击「只读核对」。'}</p>}
             {!challenge && run.receipt_only && !completed(run.state) && <p className="hint">该站点仅提供签到回执，请在原站查看当天的签到记录。</p>}
+            {dateMessage && <p className="hint">请核对站点时区与原站的换日时间。原站出现目标日签到记录后，点击「只读核对」即可更新此任务。</p>}
             {!!run.verification_tasks?.length && <>
               <h3 className="attempt-heading">Turnstile 验证任务</h3>
               <ol className="attempts">
@@ -328,7 +338,7 @@ export function RunDetail({
                       </small>
                       {a.detail && <small>{a.detail}</small>}
                     </div>
-                    <span>{a.finished_at ? resultLabel(a.result_code, a.challenge) : '进行中'}</span>
+                    <span>{a.finished_at ? resultLabel(a.result_code, a.challenge, run.site_kind) : '进行中'}</span>
                   </li>
                 ))}
               </ol>
@@ -371,7 +381,7 @@ export function BatchResult({ batch, close, ui }: { batch: Batch; close: () => v
           <button key={r.run_id} onClick={() => ui.open({ kind: 'run', id: r.run_id })}>
             <span>
               <strong>{r.account_name}</strong>
-              <small>{r.reason ? resultLabel(r.reason, r.challenge) : r.target_day}</small>
+              <small>{receiptDateMessage(r) || (r.reason ? resultLabel(r.reason, r.challenge, r.site_kind) : r.target_day)}</small>
               {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · {reward(r)}</small>}
             </span>
             <StateTag value={r.state} />

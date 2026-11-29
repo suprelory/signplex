@@ -48,6 +48,7 @@ type claim struct {
 	verify           bool
 	started          time.Time
 	anyRouterSession *service.AnyRouterSession
+	liveCustomHTTP   *customhttp.Config // Current rules alongside the submission snapshot.
 	agent            *service.AgentSession
 	loginSnapshot    service.LoginSnapshot
 	loginStarted     int64
@@ -62,7 +63,12 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 			return x
 		}
 		now := w.Now()
-		if j.Complete() || j.leaseUntil != nil && *j.leaseUntil > now.Unix() || j.NextTry != nil && *j.NextTry > now.Unix() {
+		if j.Complete() || j.leaseUntil != nil && *j.leaseUntil > now.Unix() {
+			return nil
+		}
+		// A submitted run can recheck an unsigned status during the local retry delay.
+		manualRecheck := mode != "auto" && (j.SiteKind == customhttp.Kind || j.SiteKind == "new-api") && j.SubmitAttempted && j.Reason == "no_record"
+		if !manualRecheck && j.NextTry != nil && *j.NextTry > now.Unix() {
 			return nil
 		}
 		switch j.State {
@@ -95,6 +101,7 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 				config = &j.site.AnyRouter
 			}
 			if j.site.Kind == customhttp.Kind {
+				j.liveCustomHTTP = j.site.CustomHTTP
 				config = &j.site.CustomHTTP
 			}
 			// Decode into a fresh object so fields omitted by the snapshot stay absent.
@@ -291,6 +298,11 @@ func (w Runner) readFailure(j claim, f *newapi.Failure) result {
 	}
 	if j.restore != "" {
 		o.state = j.restore
+		return o
+	}
+	if j.verify && f.Code == "no_record" && j.NextTry != nil && *j.NextTry > j.started.Unix() {
+		// An early manual read that still finds no record keeps the scheduled retry.
+		o.state, o.next, o.tries = "verifying", j.NextTry, j.retries
 		return o
 	}
 	if (f.Temporary() || f.Code == "no_record") && o.tries < 3 {
@@ -539,7 +551,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	if j.verify {
 		detail := "data.checked_in 仍为 false"
 		if status.Monthly {
-			detail = "data.stats.records 缺少目标日记录"
+			detail = "data.stats.checked_in_today = " + strconv.FormatBool(status.Today) + "，data.stats.records 中没有 " + j.Day + " 的记录"
 		}
 		return w.finish(ctx, j, w.readFailure(j, &newapi.Failure{Code: "no_record", HTTP: status.HTTP, Detail: detail}))
 	}
@@ -610,7 +622,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		}
 	} else if record.Day != j.Day {
 		o.reason, o.day = "date_mismatch", record.Day
-		o.detail = "data.checkin_date 与目标日期不符"
+		o.detail = "data.checkin_date = " + record.Day + "，任务目标日期为 " + j.Day
 	} else {
 		return w.finishQuota(ctx, j, "signed", code, &record, &flags.QuotaRate, client, credentials)
 	}

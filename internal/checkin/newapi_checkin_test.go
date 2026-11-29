@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -232,6 +233,68 @@ func TestNewAPIReadOnlyDiagnostics(t *testing.T) {
 	preview, err = f.TestAccount(t.Context(), a.ID)
 	if err != nil || preview.Status != "ready" || preview.Field != "data.checked_in" || string(preview.Value) != "false" || requests.Load() != 9 {
 		t.Fatalf("valid read-only preview %+v: %v", preview, err)
+	}
+}
+
+func TestNewAPIReceiptForPreviousDay(t *testing.T) {
+	const target, previous = "2026-11-29", "2026-11-28"
+	var reads, posts atomic.Int32
+	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET /prefix/api/status":
+			io.WriteString(w, checkinFlags)
+		case "POST /prefix/api/user/checkin":
+			posts.Add(1)
+			receipt(w, previous, 100)
+		case "GET /prefix/api/user/checkin?month=2026-11":
+			read := reads.Add(1)
+			switch read {
+			case 1:
+				status(w, false)
+			case 2, 3:
+				// After the POST the site is signed on the 28th. At 09:25 in
+				// Shanghai its daily flag has reset, with the same monthly record.
+				status(w, read == 2, map[string]any{"checkin_date": previous, "quota_awarded": 100})
+			default:
+				status(w, true, map[string]any{"checkin_date": target, "quota_awarded": 7})
+			}
+		case "GET /prefix/api/user/self":
+			io.WriteString(w, `{"success":true,"data":{"quota":1000}}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+	})
+	zone := "Asia/Shanghai"
+	f.clock.Store(time.Date(2026, 11, 28, 18, 57, 0, 0, time.UTC).Unix())
+	if _, err := f.EditSite(t.Context(), f.site.ID, service.SiteEdit{Timezone: &zone}); err != nil {
+		t.Fatal(err)
+	}
+	a := f.account(t, "monthly", "test-token")
+	run := runOne(t, f.Runner, a)
+	if run.Day != target || run.RemoteDay != previous || run.Reward != nil || run.Reason != "no_record" || run.Complete() {
+		t.Fatal(run)
+	}
+
+	f.clock.Store(time.Date(2026, 11, 29, 1, 25, 0, 0, time.UTC).Unix())
+	run, err := f.Verify(t.Context(), run.ID)
+	if err != nil || run.RemoteDay != previous || run.NextTry == nil || *run.NextTry <= f.Now().Unix() {
+		t.Fatal(run, err)
+	}
+	history, err := f.History(t.Context(), "", "", "", run.ID)
+	if err != nil || len(history) != 1 || len(history[0].Attempts) != 4 {
+		t.Fatal(history, err)
+	}
+	attempts := history[0].Attempts
+	if !strings.Contains(attempts[1].Detail, previous) || !strings.Contains(attempts[1].Detail, target) ||
+		!strings.Contains(attempts[2].Detail, "checked_in_today = true") || !strings.Contains(attempts[3].Detail, "checked_in_today = false") || !strings.Contains(attempts[3].Detail, target) {
+		t.Fatal(attempts)
+	}
+
+	// The user has since checked in on the upstream site.
+	run, err = f.Verify(t.Context(), run.ID)
+	if err != nil || run.State != "confirmed" || run.NewlySigned || run.RemoteDay != target || run.Reward == nil || *run.Reward != 7 ||
+		run.NextTry != nil || posts.Load() != 1 || reads.Load() != 4 {
+		t.Fatal(run, err, posts.Load(), reads.Load())
 	}
 }
 
