@@ -6,6 +6,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Trash2,
   Unplug,
   UserRound,
   UsersRound,
@@ -67,6 +68,19 @@ function toggle(ui: Controls, site: SiteView, account?: Account) {
   ui.act(path, async () => {
     await api(path, 'PATCH', { enabled: !entity.enabled })
     ui.notify(entity.name + (entity.enabled ? ' 已暂停' : ' 已启用'))
+  })
+}
+
+export function remove(ui: Controls, site: SiteView, account?: Account) {
+  const prompt = account
+    ? `删除「${site.name}」下的账号「${account.name}」？\n\n将永久删除该账号的凭据、签到记录和关联通知记录，此操作无法撤销。`
+    : `删除站点「${site.name}」？\n\n将永久删除该站点及其全部 ${site.accounts.length} 个账号、凭据、签到记录和关联通知记录，此操作无法撤销。`
+  if (!window.confirm(prompt)) return
+  const path = account ? accountPath(site, account) : sitePath(site)
+  ui.act('delete-' + path, async () => {
+    await api(path, 'DELETE')
+    ui.notify((account ? '账号「' + account.name : '站点「' + site.name) + '」已删除')
+    if (!account) window.location.hash = '/sites'
   })
 }
 
@@ -170,6 +184,10 @@ function AccountCard({ site, account, ui }: { site: SiteView; account: Account; 
           <PauseIcon enabled={account.enabled} />
           {account.enabled ? '暂停' : '启用'}
         </button>
+        <button className="danger" disabled={!!ui.busy} onClick={() => remove(ui, site, account)}>
+          <Trash2 />
+          删除
+        </button>
       </div>
     </article>
   )
@@ -193,6 +211,10 @@ export function SiteDetail({ site, ui }: { site: SiteView; ui: Controls }) {
         }
         sub={site.base_url}
       >
+        <button className="secondary danger" disabled={!!ui.busy} onClick={() => remove(ui, site)}>
+          <Trash2 />
+          删除站点
+        </button>
         <button className="secondary" onClick={() => ui.open({ kind: 'site', site })}>
           <Pencil />
           编辑站点

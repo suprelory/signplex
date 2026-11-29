@@ -288,7 +288,9 @@ func ensure(ctx context.Context, tx *sql.Tx, s service.Site, a service.Account, 
 		return item{}, err
 	}
 	day := now.In(loc).Format(time.DateOnly)
-	inserted, err := tx.ExecContext(ctx, `INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,created_at,updated_at) VALUES (?,?,?,?,'pending',?,?) ON CONFLICT(account_id,target_day) DO NOTHING`, a.ID, day, s.Timezone, mode, now.Unix(), now.Unix())
+	inserted, err := tx.ExecContext(ctx, `INSERT INTO runs(id,account_id,target_day,timezone,first_trigger,state,created_at,updated_at)
+ VALUES ((SELECT last_run_id+1 FROM settings WHERE id=1),?,?,?,?,'pending',?,?)
+ ON CONFLICT(account_id,target_day) DO NOTHING`, a.ID, day, s.Timezone, mode, now.Unix(), now.Unix())
 	if err != nil {
 		return item{}, err
 	}

@@ -139,7 +139,7 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 			}
 		}
 		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		_, err = w.DB.ExecContext(persist, "UPDATE verification_tasks SET finished_at=?,result_code=?,http_status=? WHERE id=?", w.Now().Unix(), outcome.Code, outcome.HTTP, id)
+		_, err = w.DB.ExecContext(persist, "UPDATE verification_tasks SET finished_at=?,result_code=?,http_status=? WHERE id=? AND run_id=?", w.Now().Unix(), outcome.Code, outcome.HTTP, id, j.ID)
 		cancel()
 		if err != nil {
 			return outbound.TurnstileToken{}, nil, err

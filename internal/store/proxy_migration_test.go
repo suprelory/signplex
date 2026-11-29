@@ -97,7 +97,7 @@ func TestMigrateProxyPools(t *testing.T) {
 	if err != nil || siteID != "pool-a" || inherited.Valid || overrideID != "pool-b" || refreshAt != 0 || count != len(nodes) {
 		t.Fatalf("unexpected upgraded references or node count: %v, %v, %v, %v, %v, %v", siteID, inherited, overrideID, refreshAt, count, err)
 	}
-	if err := s.DB.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 20 {
+	if err := s.DB.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 21 {
 		t.Fatalf("upgrade finished with version %d: %v", version, err)
 	}
 }

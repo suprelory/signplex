@@ -74,6 +74,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 				r.Get("/", s.sites)
 				r.Post("/", s.createSite)
 				r.Patch("/{site}", s.editSite)
+				r.Delete("/{site}", s.deleteSite)
 				r.Get("/{site}/icon", s.siteIconHandler())
 				r.Post("/{site}/runs", s.run)
 				r.Route("/{site}/accounts", func(r chi.Router) {
@@ -82,6 +83,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 					r.Route("/{account}", func(r chi.Router) {
 						r.Use(s.accountScope)
 						r.Patch("/", s.editAccount)
+						r.Delete("/", s.deleteAccount)
 						r.Put("/credential", s.rotate)
 						r.Get("/balance", s.accountBalance)
 						r.Post("/test", s.test)
@@ -143,7 +145,7 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		fail(w, 404, "找不到指定的资源")
-	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts),
+	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts), errors.Is(err, service.ErrDeletionBusy),
 		errors.Is(err, service.ErrProxyInUse), errors.Is(err, service.ErrProxyChanged), errors.Is(err, service.ErrProxyName),
 		errors.Is(err, service.ErrPlatformDisabled), errors.Is(err, service.ErrPlatformChanged),
 		errors.Is(err, notification.ErrChanged), errors.Is(err, notification.ErrRetry):
@@ -322,6 +324,22 @@ func (s server) accounts(w http.ResponseWriter, r *http.Request) {
 	}
 	v, e := service.Accounts(ctx, s.runner.DB, siteID(r))
 	s.result(w, r, 200, v, e)
+}
+
+func (s server) deleteSite(w http.ResponseWriter, r *http.Request) {
+	if err := s.runner.DeleteSite(r.Context(), siteID(r)); err != nil {
+		s.result(w, r, http.StatusNoContent, nil, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s server) deleteAccount(w http.ResponseWriter, r *http.Request) {
+	if err := s.runner.DeleteAccount(r.Context(), siteID(r), accountID(r)); err != nil {
+		s.result(w, r, http.StatusNoContent, nil, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Accept decimal strings so browser clients can round-trip int64 IDs exactly.

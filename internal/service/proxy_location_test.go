@@ -68,6 +68,7 @@ func TestProxyLocationUpgradeCacheAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := c.DB.Exec(`DROP TRIGGER notification_run_result;
+DROP TRIGGER remember_run_id; ALTER TABLE settings DROP COLUMN last_run_id;
 DROP TABLE notification_delivery_attempts; DROP TABLE notification_deliveries; DROP TABLE notification_run_changes;
 DROP TABLE notification_batch_targets; DROP TABLE notification_batch_members; DROP TABLE notification_batches;
 DROP TABLE notification_channels; DROP TABLE notification_rate_limits;

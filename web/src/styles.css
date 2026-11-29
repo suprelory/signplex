@@ -399,6 +399,17 @@ h1 {
 .text-link:hover {
   color: #4731ad;
 }
+.secondary.danger,
+.quiet.danger,
+.card-foot button.danger {
+  color: #b42336;
+}
+.secondary.danger:hover:enabled,
+.quiet.danger:hover:enabled,
+.card-foot button.danger:hover:enabled {
+  color: #941b2c;
+  background: #fff1f2;
+}
 .primary svg,
 .secondary svg,
 .quiet svg,

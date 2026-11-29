@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { Check, LoaderCircle, Pencil, Play, UsersRound } from 'lucide-react'
+import { Check, LoaderCircle, Pencil, Play, Trash2, UsersRound } from 'lucide-react'
 import { accountPath, clock, completed, formatUSD, label, planLabel, sitePath } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
-import { execute } from './sites'
+import { execute, remove } from './sites'
 import { Pagination, usePagination } from './pagination'
 import { Empty, ListSearch, PageHead, SiteIcon, StateTag, TextLink } from './ui'
 import type { Controls } from './ui'
@@ -84,15 +84,25 @@ function AccountListRow({ row, reading, ui }: { row: AccountRow; reading?: Accou
         </button>
       </td>
       <td className="account-action">
-        <button
-          className="secondary compact"
-          disabled={!!ui.busy || !!paused || working || done}
-          title={paused || undefined}
-          onClick={() => execute(ui, site, account)}
-        >
-          {working ? <LoaderCircle className="spin" /> : done ? <Check /> : <Play />}
-          {working ? '签到中…' : done ? '已签到' : site.kind === 'agentrouter' ? '登录并签到' : '立即签到'}
-        </button>
+        <div className="head-actions">
+          <button
+            className="secondary compact"
+            disabled={!!ui.busy || !!paused || working || done}
+            title={paused || undefined}
+            onClick={() => execute(ui, site, account)}
+          >
+            {working ? <LoaderCircle className="spin" /> : done ? <Check /> : <Play />}
+            {working ? '签到中…' : done ? '已签到' : site.kind === 'agentrouter' ? '登录并签到' : '立即签到'}
+          </button>
+          <button
+            className="quiet danger"
+            disabled={!!ui.busy}
+            aria-label={`删除账号，${site.name} / ${account.name}`}
+            onClick={() => remove(ui, site, account)}
+          >
+            <Trash2 />删除
+          </button>
+        </div>
       </td>
     </tr>
   )

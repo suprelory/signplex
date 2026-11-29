@@ -68,7 +68,7 @@ flowchart LR
 
 应用生成站点和账号 ID。基础地址按协议、主机、有效端口和路径前缀规范化，拒绝内嵌凭据、查询串和片段。拼接 API 路径时保留前缀，例如 `https://example.org/gateway` 对应 `/gateway/api/status`。账号建档后固定归属。已有账号的站点迁往新地址时建立新站点记录，逐账号重新绑定凭据。旧记录继续关联原站点，已有 PAT 只会发往原目的地。
 
-站点停用会暂停其全部账号。账号停用只影响该账号。日常移除使用停用，以便继续查询历史。轮换令牌或更改站点用户 ID 时递增凭据版本。提交前重新检查站点和账号仍启用、版本仍一致。正在途中的请求以核对后的远端结果结算。
+站点停用会暂停其全部账号。账号停用只影响该账号。需要保留历史时使用停用；永久删除会在同一事务中清理所选账号的凭据、会话、余额、签到历史和关联通知，删除站点还会清理站点配置及全部所属账号。有效执行租约期间拒绝删除，其他账号和共享通知批次的成员会保留。数据库 v21 保存已分配的最大任务编号，删除历史后不会重用编号。轮换令牌或更改站点用户 ID 时递增凭据版本。提交前重新检查站点和账号仍启用、版本仍一致。正在途中的请求以核对后的远端结果结算。
 
 ## 4. New API HTTP 契约
 
@@ -166,6 +166,7 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 创建、列出、编辑、停启站点 | `POST /api/v1/sites`、`GET /api/v1/sites`、`PATCH /api/v1/sites/{siteID}` |
 | 获取站点图标 | `GET /api/v1/sites/{siteID}/icon`，返回缓存的图像，暂无图标时返回 204。后端使用全局 User-Agent 匿名读取站点图标 |
 | 创建、列出、编辑站内账号 | `POST/GET /api/v1/sites/{siteID}/accounts`、`PATCH /api/v1/sites/{siteID}/accounts/{accountID}`。可选字段 `remote_user_id` 接受正整数或十进制数字字符串，响应以字符串返回已设置的 ID。PATCH 省略该字段保留原值，传 `null` 可清空 |
+| 永久删除站点或账号 | `DELETE /api/v1/sites/{siteID}`、`DELETE /api/v1/sites/{siteID}/accounts/{accountID}`。删除站点包含全部所属账号及历史；账号删除只影响该账号。成功返回 204，不存在或账号归属不符返回 404，有任务或关联通知正在执行返回 409 |
 | 轮换 PAT、测试账号连接 | 在账号资源下使用 `PUT .../credential`、`POST .../test` |
 | 查询账号余额 | `GET /api/v1/sites/{siteID}/accounts/{accountID}/balance` 返回当前凭据的本地快照。New API 签到成功后用具备 `profile:read` 的账号 PAT 从 `GET /api/user/self` 读取 `quota`，按站点公布的 `quota_per_unit` 换算美元。原始额度 `quota` 和美元金额 `balance_usd` 均为十进制字符串。首次读取前两者均为 null |
 | 总览余额快照 | `GET /api/v1/overview` 的 `balances` 按账号 ID 返回同一批本地快照。`balance_at` 是最近一次成功读取美元余额的 Unix 秒。手动、批量、定时任务首次落库为 `signed` 或提交后核实为 `confirmed` 时更新。签前发现已签、重复执行、签到失败和待核实均保留原余额。签后余额读取失败时返回 `reason`，有上次可信金额时返回原金额、时间和 `stale: true` |
