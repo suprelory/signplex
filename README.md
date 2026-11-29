@@ -44,7 +44,7 @@ SignPlex 是自托管的 HTTP 签到面板。一个站点可以管理多个账�
 
 首次部署时，用 `cp .env.example .env` 复制模板（PowerShell 可用 `Copy-Item .env.example .env`）。在 `.env` 中填写 `SIGNPLEX_ADMIN_TOKEN` 作为面板登录令牌，可用 `openssl rand -hex 32` 生成。也可通过宿主机环境传入同名变量。
 
-- **使用发布镜像**时，默认拉取 `ghcr.io/suprelory/signplex:latest`。要固定版本，将 `.env` 中的 `SIGNPLEX_IMAGE` 设为带已发布 Git 标签的完整镜像名，例如 `ghcr.io/suprelory/signplex:v0.2.1`。
+- **使用发布镜像**时，默认拉取 `ghcr.io/suprelory/signplex:latest`。要固定版本，将 `.env` 中的 `SIGNPLEX_IMAGE` 设为带已发布 Git 标签的完整镜像名，例如 `ghcr.io/suprelory/signplex:v0.2.2`。
 - **从源码部署**时，在项目根目录执行 `docker build -t signplex:local .`，然后在 `.env` 中设置 `SIGNPLEX_IMAGE=signplex:local`。
 
 Compose 将 `compose.yml` 同级的 `./data` 目录挂载到容器内的 `/data`。容器以 UID/GID `10001:10001` 运行，需要能读写这个目录。在容器与宿主机 UID 一致的 Linux 部署中，可在首次启动前创建目录并设置所有者。
