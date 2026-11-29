@@ -13,4 +13,4 @@
 | [验证平台配置](verification-platforms-design.md) | 已实现，配置和任务记录分别由数据库 v17、v18 引入 | 启用平台、查询额度、查看任务结果 |
 | [验证平台 API 参考](verification-platforms-api.md) | 上游协议参考 | 请求、响应、错误码和计费 |
 | [初版详细设计](design-v1.md) | 历史设计 | New API 每日任务、调度和初始数据模型。字段变化见[数据库迁移](../internal/store/migrations) |
-| [签到结果多渠道通知](notifications-design.md) | 待评审，拟从数据库 v19 升至 v20 | 拟支持的渠道、批次汇总、异常提醒和投递规则 |
+| [签到结果多渠道通知](notifications.md) · [设计](notifications-design.md) | 当前开发版本已实现，数据库 v20 引入，尚未发布 | 五种渠道配置、批次汇总、异常与恢复提醒、投递历史和重试 |

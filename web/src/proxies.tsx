@@ -45,9 +45,9 @@ export function ProxiesPanel({ sites, asOf, refresh, ui }: {
   const selected = proxies.find(p => p.proxy_id === referenceID)
   const { readings, load } = useProxyLocations(proxies, asOf)
   function remove(proxy: ProxyConfig) {
-    if (usage.has(proxy.proxy_id)) {
+    if (usage.has(proxy.proxy_id) || proxy.notification_channels > 0) {
       setReferenceID(proxy.proxy_id)
-      ui.notify('请先更改引用此代理的站点或账号设置')
+      ui.notify('请先更改引用此代理的站点、账号或通知渠道设置')
       return
     }
     if (!window.confirm('删除代理「' + proxy.name + '」？')) return
@@ -86,7 +86,7 @@ export function ProxiesPanel({ sites, asOf, refresh, ui }: {
                   <td data-label="出口地理位置"><LocationValue proxy={proxy} reading={reading} /></td>
                   <td data-label="引用账号">
                     <button className="text-link" onClick={() => setReferenceID(proxy.proxy_id)}>{references?.accounts ?? 0} 个账号</button>
-                    <small>{references?.defaults ?? 0} 个默认站点</small>
+                    <small>{references?.defaults ?? 0} 个默认站点 · {proxy.notification_channels} 个通知渠道</small>
                   </td>
                   <td><div className="head-actions">
                     <button className="quiet" disabled={locating} onClick={() => void load(proxy, true)}>
@@ -116,7 +116,8 @@ export function ProxiesPanel({ sites, asOf, refresh, ui }: {
                 ))}</ul> : <p className="hint">此站点下暂无使用该代理的账号。</p>}
               </section>
             ))}
-            {!usage.has(selected.proxy_id) && <p className="hint">暂无站点或账号引用此代理。</p>}
+            {selected.notification_channels > 0 && <p className="hint">另有 {selected.notification_channels} 个通知渠道引用此代理，请在上方通知渠道中编辑发送代理。</p>}
+            {!usage.has(selected.proxy_id) && selected.notification_channels === 0 && <p className="hint">暂无站点、账号或通知渠道引用此代理。</p>}
           </div>
         </Modal>
       )}

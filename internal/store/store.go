@@ -71,6 +71,9 @@ var verificationTasksMigration string
 //go:embed migrations/019_custom_http.sql
 var customHTTPMigration string
 
+//go:embed migrations/020_notifications.sql
+var notificationsMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -240,7 +243,12 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, customHTTPMigration); err != nil {
 			return nil, err
 		}
+		fallthrough
 	case 19:
+		if _, err = tx.ExecContext(ctx, notificationsMigration); err != nil {
+			return nil, err
+		}
+	case 20:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

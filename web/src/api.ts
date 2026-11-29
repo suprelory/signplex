@@ -119,6 +119,7 @@ export interface Overview {
   activity: DayActivity[]
 }
 export interface ProxyConfig {
+  notification_channels: number
   proxy_id: string
   name: string
   revision: number

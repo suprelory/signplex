@@ -20,6 +20,7 @@ import (
 	"signplex/internal/checkin"
 	"signplex/internal/customhttp"
 	"signplex/internal/diagnostics"
+	"signplex/internal/notification"
 	"signplex/internal/secret"
 	"signplex/internal/service"
 	"signplex/internal/sub2api"
@@ -55,6 +56,14 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 			r.Delete("/proxies/{proxy}", s.deleteProxy)
 			r.Get("/settings", s.settings)
 			r.Put("/settings", s.updateSettings)
+			r.Get("/notification-channels", s.notificationChannels)
+			r.Post("/notification-channels", s.saveNotificationChannel)
+			r.Patch("/notification-channels/{channel}", s.saveNotificationChannel)
+			r.Delete("/notification-channels/{channel}", s.deleteNotificationChannel)
+			r.Post("/notification-channels/{channel}/test", s.testNotificationChannel)
+			r.Get("/notification-deliveries", s.notificationDeliveries)
+			r.Get("/notification-deliveries/{delivery}", s.notificationDelivery)
+			r.Post("/notification-deliveries/{delivery}/retry", s.retryNotificationDelivery)
 			r.Route("/verification-platforms", func(r chi.Router) {
 				r.Get("/", s.verificationPlatforms)
 				r.Patch("/{provider}", s.updateVerificationPlatform)
@@ -136,7 +145,8 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 		fail(w, 404, "找不到指定的资源")
 	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts),
 		errors.Is(err, service.ErrProxyInUse), errors.Is(err, service.ErrProxyChanged), errors.Is(err, service.ErrProxyName),
-		errors.Is(err, service.ErrPlatformDisabled), errors.Is(err, service.ErrPlatformChanged):
+		errors.Is(err, service.ErrPlatformDisabled), errors.Is(err, service.ErrPlatformChanged),
+		errors.Is(err, notification.ErrChanged), errors.Is(err, notification.ErrRetry):
 		fail(w, 409, err.Error())
 	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:
 		fail(w, 400, "引用的配置不存在，请刷新后重新选择")

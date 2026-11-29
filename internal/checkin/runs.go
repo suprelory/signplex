@@ -4,15 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math/big"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"signplex/internal/customhttp"
 	"signplex/internal/newapi"
+	"signplex/internal/notification"
+	"signplex/internal/runresult"
 	"signplex/internal/service"
 	"signplex/internal/store"
 	"signplex/internal/verification"
@@ -271,8 +271,10 @@ func (w Runner) priceHistoricalRewards(ctx context.Context, runs []Run) {
 }
 
 type item struct {
-	id   int64
-	site string
+	id      int64
+	site    string
+	created bool
+	batch   string
 }
 
 var (
@@ -286,11 +288,15 @@ func ensure(ctx context.Context, tx *sql.Tx, s service.Site, a service.Account, 
 		return item{}, err
 	}
 	day := now.In(loc).Format(time.DateOnly)
-	_, err = tx.ExecContext(ctx, `INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,created_at,updated_at) VALUES (?,?,?,?,'pending',?,?) ON CONFLICT(account_id,target_day) DO NOTHING`, a.ID, day, s.Timezone, mode, now.Unix(), now.Unix())
+	inserted, err := tx.ExecContext(ctx, `INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,created_at,updated_at) VALUES (?,?,?,?,'pending',?,?) ON CONFLICT(account_id,target_day) DO NOTHING`, a.ID, day, s.Timezone, mode, now.Unix(), now.Unix())
 	if err != nil {
 		return item{}, err
 	}
-	i := item{site: s.ID}
+	count, err := inserted.RowsAffected()
+	if err != nil {
+		return item{}, err
+	}
+	i := item{site: s.ID, created: count == 1}
 	err = tx.QueryRowContext(ctx, "SELECT id FROM runs WHERE account_id=? AND target_day=?", a.ID, day).Scan(&i.id)
 	return i, err
 }
@@ -332,7 +338,17 @@ func (w Runner) manual(ctx context.Context, siteID, accountID string) (items []i
 			}
 			items = append(items, i)
 		}
-		return nil
+		var ids []int64
+		for _, i := range items {
+			if i.created {
+				ids = append(ids, i.id)
+			}
+		}
+		batch, x := notification.CreateBatch(ctx, tx, ids, "manual", now.Unix())
+		if x == nil && batch != "" && len(items) > 0 {
+			items[0].batch = batch
+		}
+		return x
 	})
 	return
 }
@@ -340,6 +356,7 @@ func (w Runner) manual(ctx context.Context, siteID, accountID string) (items []i
 func (w Runner) due(ctx context.Context) (items []item, err error) {
 	err = w.Write(ctx, func(tx *sql.Tx) error {
 		now := w.Now()
+		var created []int64
 		rows, x := tx.QueryContext(ctx, "SELECT a.id FROM accounts a JOIN sites s ON a.site_id=s.id WHERE a.enabled=1 AND s.enabled=1 AND a.next_due_at<=?", now.Unix())
 		if x != nil {
 			return x
@@ -376,8 +393,12 @@ func (w Runner) due(ctx context.Context) (items []item, err error) {
 				return x
 			}
 			if run {
-				if _, x = ensure(ctx, tx, s, a, now, "scheduled"); x != nil {
+				i, x := ensure(ctx, tx, s, a, now, "scheduled")
+				if x != nil {
 					return x
+				}
+				if i.created {
+					created = append(created, i.id)
 				}
 			}
 			if _, x = tx.ExecContext(ctx, "UPDATE accounts SET next_scheduled_at=?,next_due_at=? WHERE id=?", next.Base, next.Due, id); x != nil {
@@ -397,65 +418,33 @@ WHERE a.enabled AND s.enabled AND r.state IN ('pending','checking','submitting',
 			}
 			items = append(items, i)
 		}
-		return rows.Err()
+		x = rows.Err()
+		rows.Close()
+		if x != nil {
+			return x
+		}
+		batch, x := notification.CreateBatch(ctx, tx, created, "scheduled", now.Unix())
+		if x == nil && batch != "" && len(items) > 0 {
+			items[0].batch = batch
+		}
+		return x
 	})
 	return
 }
 
-type Summary struct {
-	Total        int     `json:"total"`
-	Completed    int     `json:"completed"`
-	NewlySigned  int     `json:"newly_signed"`
-	NewQuota     int64   `json:"new_quota"`
-	NewRewardUSD *string `json:"new_reward_usd"`
-}
+type Summary = runresult.RewardSummary
 type Batch struct {
 	Summary
 	Sites    map[string]Summary `json:"sites"`
 	Accounts []Run              `json:"accounts"`
 }
 
-func (s *Summary) add(r Run) {
-	if s.Total == 0 {
-		s.NewRewardUSD = new("0")
-	}
-	s.Total++
-	if r.Complete() {
-		s.Completed++
-	}
-	if !r.NewlySigned {
-		return
-	}
-	s.NewlySigned++
-	if r.Reward != nil {
-		s.NewQuota += *r.Reward
-	}
-	if (r.SiteKind != "new-api" && r.SiteKind != customhttp.Kind) || s.NewRewardUSD == nil {
-		return
-	}
-	if r.SiteKind == customhttp.Kind && r.RewardSource == "custom_raw" {
-		return
-	}
-	if (r.RewardSource != quotaUSD && r.RewardSource != "custom_usd") || r.RewardValue == nil {
-		s.NewRewardUSD = nil
-		return
-	}
-	amount, ok := new(big.Rat).SetString(*r.RewardValue)
-	if !ok {
-		s.NewRewardUSD = nil
-		return
-	}
-	total, _ := new(big.Rat).SetString(*s.NewRewardUSD)
-	total.Add(total, amount)
-	places, _ := total.FloatPrec()
-	s.NewRewardUSD = new(total.FloatString(places))
-}
 func summarize(runs []Run) Batch {
 	b := Batch{Sites: map[string]Summary{}, Accounts: runs}
 	for _, r := range runs {
-		b.Summary.add(r)
+		b.Summary.Add(r.SiteKind, r.State, r.NewlySigned, r.Reward, r.RewardValue, r.RewardSource)
 		s := b.Sites[r.SiteID]
-		s.add(r)
+		s.Add(r.SiteKind, r.State, r.NewlySigned, r.Reward, r.RewardValue, r.RewardSource)
 		b.Sites[r.SiteID] = s
 	}
 	return b
@@ -507,6 +496,15 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 		})
 	}
 	wg.Wait()
+	for _, i := range items {
+		if i.batch == "" {
+			continue
+		}
+		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_, x := w.DB.ExecContext(commitCtx, "UPDATE notification_batches SET first_pass_at=COALESCE(first_pass_at,?) WHERE id=?", w.Now().Unix(), i.batch)
+		cancel()
+		err = errors.Join(err, x)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	if !scheduled {
 		w.priceHistoricalRewards(ctx, out)

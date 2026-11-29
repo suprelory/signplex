@@ -1,6 +1,6 @@
 # SignPlex 签到结果多渠道通知设计
 
-状态为待评审。首版覆盖通用 Webhook、Telegram Bot、飞书群机器人、钉钉群机器人和企业微信群机器人。每种渠道可建立多条配置，每条对应一个接收端。例如一个运维群接收所有站点，另一个群只接收指定站点的异常。
+状态：已在当前开发版本实现，使用数据库 v20，尚未包含在 v0.2.2 发行版中。[配置与使用](notifications.md)。首版覆盖通用 Webhook、Telegram Bot、飞书群机器人、钉钉群机器人和企业微信群机器人。每种渠道可建立多条配置，每条对应一个接收端。例如一个运维群接收所有站点，另一个群只接收指定站点的异常。
 
 ## 用户会收到什么
 
@@ -76,11 +76,11 @@ flowchart LR
 
 ### 数据库迁移
 
-建议新增 `020_notifications.sql`，将当前 SQLite v19 升至 v20。以下为建议表名和约束，既有 `runs` 与 `attempts` 仍是签到结果的来源。
+迁移 `020_notifications.sql` 将 SQLite v19 升至 v20。以下为表名和主要约束，既有 `runs` 与 `attempts` 仍是签到结果的来源。共享接收端的限流状态独立保存在 `notification_rate_limits`，手动重投通过 `cycle_attempts` 重置自动尝试预算并保留总尝试数。
 
 | 表 | 主要字段与用途 |
 | --- | --- |
-| `notification_channels` | `id, kind, name, enabled, revision, routing_epoch, proxy_id, filters_json, config_box, rate_key, cooldown_until, deleted_at`。一行对应一个接收端，`rate_key` 使用带密钥指纹识别共享限流额度的目标 |
+| `notification_channels` | `id, kind, name, enabled, revision, routing_epoch, proxy_id, filters_json, config_box, rate_key, deleted_at`。一行对应一个接收端，`rate_key` 使用带密钥指纹识别共享限流额度的目标 |
 | `notification_batches` | `id, trigger, created_at, first_pass_at, deadline_at, closed_at`。一个批次只封存一次 |
 | `notification_batch_members` | `run_id PRIMARY KEY, batch_id, site_id, display_snapshot, last_change_id, alert_episode, alert_open, signed_in_batch`。固定成员与显示名称，持久化异常去重状态 |
 | `notification_batch_targets` | `PRIMARY KEY(batch_id, channel_id)`，保存 `routing_epoch` 及站点范围、消息类别、显示偏好的快照 |

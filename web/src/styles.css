@@ -1775,3 +1775,25 @@ form > .problem,
     animation-duration: 0.01ms !important;
   }
 }
+/* Notification settings and delivery history share the existing panel controls. */
+.notification-intro, .notification-history { padding: 20px 24px; }
+.notification-history { border-top: 1px solid var(--line); }
+.notification-table { width: 100%; }
+.notification-table td { vertical-align: top; }
+.notification-table td small { display: block; margin-top: 5px; }
+.notification-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.notification-fields { border: 0; margin: 0; min-width: 0; }
+.notification-destination { display: grid; gap: 14px; }
+.notification-options { display: flex; flex-wrap: wrap; gap: 12px 20px; max-height: 220px; overflow: auto; }
+.notification-options .check, .notification-fields > .check { display: flex; align-items: center; gap: 8px; }
+.notification-preview { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; margin-top: 12px; background: #f6f6fa; border: 1px solid var(--line); border-radius: 10px; font: inherit; line-height: 1.7; }
+.notification-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; }
+.notification-meta dd { margin: 0; overflow-wrap: anywhere; }
+.notification-attempts { padding-left: 20px; }
+.notification-attempts li { margin: 12px 0; }
+.notification-attempts small { display: block; margin-top: 4px; }
+@media (max-width: 760px) {
+  .notification-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .notification-table { min-width: 660px; }
+  .notification-intro, .notification-history { padding: 16px; }
+}

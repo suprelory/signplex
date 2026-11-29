@@ -13,12 +13,13 @@ import (
 )
 
 type Proxy struct {
-	ID            string         `json:"proxy_id"`
-	Name          string         `json:"name"`
-	Revision      int            `json:"revision"`
-	Address       string         `json:"address"`
-	Authenticated bool           `json:"authenticated"`
-	Location      *ProxyLocation `json:"location"`
+	ID                   string         `json:"proxy_id"`
+	Name                 string         `json:"name"`
+	Revision             int            `json:"revision"`
+	Address              string         `json:"address"`
+	Authenticated        bool           `json:"authenticated"`
+	NotificationChannels int            `json:"notification_channels"`
+	Location             *ProxyLocation `json:"location"`
 }
 
 type ProxyInput struct {
@@ -28,14 +29,15 @@ type ProxyInput struct {
 }
 
 var (
-	ErrProxyInUse   = errors.New("代理正在被站点或账号使用，请先更改对应设置")
+	ErrProxyInUse   = errors.New("代理正在被站点、账号或通知渠道使用，请先更改对应设置")
 	ErrProxyChanged = errors.New("代理已被修改，请重新打开后编辑")
 	ErrProxyName    = errors.New("代理名称已存在")
 )
 
 const proxySelect = `SELECT p.id,p.name,p.revision,p.address,p.authenticated,l.proxy_id IS NOT NULL,
 	COALESCE(l.exit_ip,''),COALESCE(l.country_code,''),COALESCE(l.region,''),COALESCE(l.city,''),COALESCE(l.source,''),
-	COALESCE(l.observed_at,0),COALESCE(l.attempted_at,0),COALESCE(l.refresh_at,0),COALESCE(l.error_code,'')
+	COALESCE(l.observed_at,0),COALESCE(l.attempted_at,0),COALESCE(l.refresh_at,0),COALESCE(l.error_code,''),
+	(SELECT COUNT(*) FROM notification_channels WHERE proxy_id=p.id AND deleted_at IS NULL)
 	FROM proxies p LEFT JOIN proxy_locations l ON l.proxy_id=p.id AND l.revision=p.revision`
 
 func scanProxy(row scanner) (Proxy, error) {
@@ -43,7 +45,7 @@ func scanProxy(row scanner) (Proxy, error) {
 	var l ProxyLocation
 	var located bool
 	err := row.Scan(&p.ID, &p.Name, &p.Revision, &p.Address, &p.Authenticated, &located,
-		&l.ExitIP, &l.CountryCode, &l.Region, &l.City, &l.Source, &l.ObservedAt, &l.AttemptedAt, &l.RefreshAt, &l.ErrorCode)
+		&l.ExitIP, &l.CountryCode, &l.Region, &l.City, &l.Source, &l.ObservedAt, &l.AttemptedAt, &l.RefreshAt, &l.ErrorCode, &p.NotificationChannels)
 	if located {
 		p.Location = &l
 	}
@@ -142,7 +144,8 @@ func (c Config) DeleteProxy(ctx context.Context, id string) error {
 	return c.Write(ctx, func(tx *sql.Tx) error {
 		var used bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sites WHERE proxy_id=?)
-			OR EXISTS(SELECT 1 FROM accounts WHERE proxy_id=?)`, id, id).Scan(&used); err != nil {
+			OR EXISTS(SELECT 1 FROM accounts WHERE proxy_id=?)
+			OR EXISTS(SELECT 1 FROM notification_channels WHERE proxy_id=? AND deleted_at IS NULL)`, id, id, id).Scan(&used); err != nil {
 			return err
 		}
 		if used {

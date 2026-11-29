@@ -18,6 +18,7 @@ import (
 	"signplex/internal/checkin"
 	"signplex/internal/diagnostics"
 	"signplex/internal/newapi"
+	"signplex/internal/notification"
 	"signplex/internal/service"
 	"signplex/internal/store"
 )
@@ -112,6 +113,12 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 	scheduled := make(chan struct{})
 	go func() { defer close(scheduled); scheduleDue(lifetime, runner) }()
 	refreshed := make(chan struct{})
+	notified := make(chan struct{})
+	go func() {
+		defer close(notified)
+		worker := notification.Worker{Manager: notification.Manager{Config: config}}
+		worker.Run(lifetime)
+	}()
 	go func() {
 		defer close(refreshed)
 		scanEveryMinute(lifetime, func() error { return config.RefreshDue(lifetime) }, runner.Logger, "scheduled session refresh failed")
@@ -131,6 +138,7 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 	}
 	<-scheduled
 	<-refreshed
+	<-notified
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

@@ -6,6 +6,7 @@ import { PageHead, Problem } from './ui'
 import type { Controls } from './ui'
 import { ProxiesPanel } from './proxies'
 import { VerificationPlatformsPanel } from './verification-platforms'
+import { NotificationsPanel } from './notifications'
 
 type Settings = { user_agent: string }
 
@@ -73,6 +74,7 @@ export function GlobalSettings({ revision, sites, asOf, refresh, ui }: {
         </div>
       </form>
       <VerificationPlatformsPanel revision={revision} ui={ui} />
+      <NotificationsPanel sites={sites} revision={revision} refresh={refresh} ui={ui} />
       <ProxiesPanel sites={sites} asOf={asOf} refresh={refresh} ui={ui} />
     </>
   )
