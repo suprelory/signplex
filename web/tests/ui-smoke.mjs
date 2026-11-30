@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { checkPerformance } from './ui-performance.mjs'
+import { checkLists } from './ui-lists.mjs'
+import { checkChunkLoading } from './ui-chunk-loading.mjs'
 import { checkSettings } from './ui-settings.mjs'
 import { checkAnyRouter } from './ui-anyrouter.mjs'
 
@@ -205,6 +207,8 @@ try {
   assert.deepEqual(nativeDialogs, [])
   console.log('UI smoke checks passed: authentication/expiry/logout, store reset/navigation, form validation/submission, pending guards, destructive cancel/error/retry, toast layout and mobile focus/overflow.')
   await checkPerformance(browser, baseURL, adminToken)
+  await checkLists(browser, baseURL)
+  await checkChunkLoading(browser, baseURL, adminToken)
   await checkSettings(browser, baseURL, adminToken)
   await checkAnyRouter(browser, baseURL, adminToken)
 } finally {
