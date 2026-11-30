@@ -30,11 +30,16 @@ import (
 type server struct{ runner checkin.Runner }
 
 func New(runner checkin.Runner, adminToken string) http.Handler {
+	if runner.Batches == nil {
+		// Callers without a lifetime, such as tests, keep batches until they finish.
+		runner.Batches = checkin.NewBatches(context.Background())
+	}
 	s := server{runner}
 	a := &access{token: adminToken, sessions: make(map[string]time.Time)}
 	r := chi.NewRouter()
 	r.Use(a.guardHost, http.NewCrossOriginProtection().Handler)
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(compressJSON)
 		r.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
@@ -97,12 +102,13 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 			r.Post("/runs/cleanup/preview", s.previewHistoryCleanup)
 			r.Post("/runs/cleanup", s.startHistoryCleanup)
 			r.Get("/runs/cleanup/{job}", s.historyCleanupJob)
+			r.Get("/runs/batches/{batch}", s.batch)
 			r.Get("/runs/{run}", s.detail)
 			r.Post("/runs/{run}/verify", s.verify)
 		})
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") })
 	})
-	files := http.FileServerFS(webui.Assets())
+	files := compressedFiles(webui.Assets())
 	r.Get("/*", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -510,13 +516,20 @@ func (s server) test(w http.ResponseWriter, r *http.Request) {
 	s.result(w, r, 200, v, e)
 }
 
+// run starts a manual batch and returns before the accounts are processed.
+// Closing the page or a proxy timeout no longer stops the remaining accounts.
 func (s server) run(w http.ResponseWriter, r *http.Request) {
 	site, account := siteID(r), accountID(r)
 	if account != "" {
 		site = ""
 	}
-	v, e := s.requestRunner(w).Execute(r.Context(), site, account, false)
-	s.result(w, r, 200, v, e)
+	v, e := s.requestRunner(w).Start(r.Context(), site, account)
+	s.result(w, r, http.StatusAccepted, v, e)
+}
+
+func (s server) batch(w http.ResponseWriter, r *http.Request) {
+	v, e := s.runner.BatchStatus(r.Context(), chi.URLParam(r, "batch"))
+	s.result(w, r, http.StatusOK, v, e)
 }
 
 func (s server) history(w http.ResponseWriter, r *http.Request) {
@@ -538,7 +551,8 @@ func (s server) history(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	page, err := s.runner.HistoryPage(r.Context(), q.Get("site_id"), q.Get("account_id"), q.Get("day"), size, offset)
+	filter := checkin.HistoryFilter{SiteID: q.Get("site_id"), AccountID: q.Get("account_id"), Day: q.Get("day"), State: q.Get("state")}
+	page, err := s.runner.HistoryPage(r.Context(), filter, size, offset)
 	s.result(w, r, 200, page, err)
 }
 

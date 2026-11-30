@@ -6,8 +6,11 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { checkPerformance } from './ui-performance.mjs'
+import { checkLists } from './ui-lists.mjs'
+import { checkChunkLoading } from './ui-chunk-loading.mjs'
 import { checkSettings } from './ui-settings.mjs'
 import { checkAnyRouter } from './ui-anyrouter.mjs'
+import { checkDarkMode } from './ui-dark-mode.mjs'
 
 // Run against the production assets embedded in a fresh, isolated Go instance.
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -47,7 +50,13 @@ try {
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
-  const errors = [], warnings = [], nativeDialogs = []
+  const errors = [], warnings = [], nativeDialogs = [], styleViolations = []
+  await page.exposeFunction('reportStyleViolation', directive => styleViolations.push(directive))
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', event => {
+      if (event.effectiveDirective.startsWith('style-src')) window.reportStyleViolation(event.effectiveDirective)
+    })
+  })
   page.on('pageerror', error => errors.push(String(error)))
   page.on('console', event => { if (event.type() === 'warning') warnings.push(event.text()) })
   page.on('dialog', async dialog => { nativeDialogs.push(dialog.message()); await dialog.dismiss() })
@@ -65,8 +74,13 @@ try {
   assert.ok((await context.cookies()).some(cookie => cookie.name === 'signplex_session' && cookie.httpOnly))
 
   // Native validation and Radix's form input must agree on the HTTP consent value.
+  const bodyWidth = () => page.locator('body').evaluate(body => body.clientWidth)
+  const unlockedWidth = await bodyWidth()
   await page.getByRole('button', { name: '添加站点', exact: true }).click()
   const dialog = page.getByRole('dialog')
+  await page.waitForFunction(() => getComputedStyle(document.body).overflowY === 'hidden')
+  assert.equal(await bodyWidth(), unlockedWidth, 'locking scroll moved the page')
+  assert.equal(await dialog.locator('form :is(input, select, textarea)').first().getAttribute('id'), 'site-kind')
   await dialog.getByLabel('站点名称', { exact: true }).fill('组件回归站点')
   await dialog.getByLabel('站点地址', { exact: true }).fill('http://ui-test.invalid')
   await dialog.getByRole('button', { name: 'Cron', exact: true }).click()
@@ -92,6 +106,7 @@ try {
     assert.equal(await dialog.getByRole('button', { name: '关闭', exact: true }).isDisabled(), true)
   } finally { releaseSave() }
   await dialog.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => getComputedStyle(document.body).overflowY !== 'hidden')
   assert.equal(submitted.allow_http, true)
   await page.unroute('**/api/v1/sites')
   await page.locator('[data-sonner-toast]').filter({ hasText: '站点已创建' }).waitFor()
@@ -103,13 +118,17 @@ try {
   assert.ok(paused.ok())
 
   // The cancel button gets focus; a rejected deletion stays open and can be retried.
-  const remove = page.getByRole('button', { name: '删除站点', exact: true })
-  await remove.click()
+  const more = page.getByRole('button', { name: '更多操作，组件回归站点', exact: true })
+  const remove = page.getByRole('menuitem', { name: '删除站点', exact: true })
+  await more.press('ArrowDown')
+  await page.keyboard.press('End')
+  await remove.and(page.locator(':focus')).press('Enter')
   const confirm = page.getByRole('alertdialog')
-  assert.equal(await confirm.getByRole('button', { name: '取消', exact: true }).evaluate(e => e === document.activeElement), true)
+  await confirm.getByRole('button', { name: '取消', exact: true }).and(page.locator(':focus')).waitFor()
   await confirm.getByRole('button', { name: '取消', exact: true }).click()
   await confirm.waitFor({ state: 'detached' })
-  assert.equal(await remove.evaluate(e => e === document.activeElement), true)
+  await more.and(page.locator(':focus')).waitFor()
+  await more.click()
   await remove.click()
   let releaseDelete, deletes = 0
   const deleteGate = new Promise(resolve => { releaseDelete = resolve })
@@ -143,6 +162,17 @@ try {
     const trigger = page.getByRole('button', { name: button, exact: true })
     await trigger.click()
     await dialog.waitFor()
+    if (route === '/sites') {
+      await dialog.getByLabel('站点类型', { exact: true }).selectOption('custom-http')
+      const submit = dialog.getByRole('button', { name: '创建站点', exact: true })
+      for (const scrollTop of [0, 300]) {
+        await dialog.evaluate((el, offset) => { el.scrollTop = offset }, scrollTop)
+        const rect = await submit.boundingBox()
+        const frame = await dialog.boundingBox()
+        assert.ok(rect.y >= frame.y && rect.y + rect.height <= frame.y + frame.height + 1)
+      }
+      await dialog.evaluate(el => { el.scrollTop = 0 })
+    }
     const box = await dialog.boundingBox()
     assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 391 && box.y + box.height <= 845)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
@@ -152,7 +182,7 @@ try {
     }
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
-    assert.equal(await trigger.evaluate(e => e === document.activeElement), true)
+    await trigger.and(page.locator(':focus')).waitFor()
   }
 
   // Store lifetime follows authentication, while route changes dismiss overlays.
@@ -203,10 +233,14 @@ try {
   assert.deepEqual(errors, [])
   assert.deepEqual(warnings, [])
   assert.deepEqual(nativeDialogs, [])
+  assert.deepEqual(styleViolations, [], 'runtime styles violated the production CSP')
   console.log('UI smoke checks passed: authentication/expiry/logout, store reset/navigation, form validation/submission, pending guards, destructive cancel/error/retry, toast layout and mobile focus/overflow.')
   await checkPerformance(browser, baseURL, adminToken)
+  await checkLists(browser, baseURL)
+  await checkChunkLoading(browser, baseURL, adminToken)
   await checkSettings(browser, baseURL, adminToken)
   await checkAnyRouter(browser, baseURL, adminToken)
+  await checkDarkMode(browser, baseURL, adminToken)
 } finally {
   if (browser) await browser.close()
   if (server && server.exitCode === null) {

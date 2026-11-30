@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
-import { message } from '../api'
+import { api, APIError, message } from '../api'
 import type { Account, Batch, ProxyConfig, SiteView } from '../api'
 import { useWorkspaceStore } from './workspace'
 
@@ -11,27 +11,57 @@ export type DialogState =
   | { kind: 'account' | 'token'; site: SiteView; account?: Account }
   | { kind: 'plan'; site: SiteView; account: Account }
   | { kind: 'run'; id: number }
-  | { kind: 'batch'; batch: Batch }
+  | { kind: 'batch'; id: string }
+
+const hidden = () => typeof document !== 'undefined' && document.hidden
+// Poll an open batch every 2 seconds, less often while hidden, and back off after failures.
+const batchDelay = (failures: number) => Math.min(30000, (hidden() ? 10000 : 2000) * 2 ** failures)
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+const keptBatches = 20
 
 export interface Confirmation {
+  resource: string
   title: string
   description: string
   actionLabel: string
   work: () => Promise<void>
 }
 
+interface Operation {
+  kind: 'run' | 'test' | 'write'
+  uses?: readonly string[]
+}
+type Busy = ReadonlyMap<string, Operation>
+const write: Operation = { kind: 'write' }
+const overlaps = (a: string, b: string) => a === b || a.startsWith(b + '/') || b.startsWith(a + '/')
+
+export function resourceBusy(busy: Busy, resource: string, operation: Operation = write) {
+  for (const [key, active] of busy) {
+    // A site owns its accounts. Concurrent reads of the same configuration are fine.
+    if (overlaps(key, resource) || active.uses?.some(path => overlaps(path, resource)) ||
+        operation.uses?.some(path => overlaps(path, key))) return true
+  }
+  return false
+}
+
+type WithLock = (resource: string, work: () => Promise<void>, operation?: Operation) => Promise<void>
+
 export interface Controls {
   open: (dialog: DialogState) => void
-  busy: string
-  act: (key: string, work: () => Promise<void>) => Promise<void>
+  busy: Busy
+  act: WithLock
   notify: (text: string, error?: boolean) => void
   confirm: (request: Confirmation) => void
   navigate: (path: string) => void
+  // Shows a started batch and resolves once the server has finished it.
+  follow: (batch: Batch, options: { title: string; show: boolean }) => Promise<void>
 }
 
 interface UIState extends Controls {
+  withLock: WithLock
   dialog: DialogState | null
   confirmation: Confirmation | null
+  batches: ReadonlyMap<string, Batch>
   closeDialog: (expected: DialogState) => void
   closeConfirmation: (expected: Confirmation) => void
   closeOverlays: () => void
@@ -49,10 +79,68 @@ export const useUIStore = create<UIState>()((set, get) => {
     const notify: Controls['notify'] = (text, error = false) => {
       if (current()) error ? toast.error(text) : toast.success(text)
     }
+    const withLock: WithLock = async (resource, work, operation = write) => {
+      if (!current() || resourceBusy(get().busy, resource, operation)) return
+      set({ busy: new Map(get().busy).set(resource, operation) })
+      try {
+        await work()
+      } finally {
+        if (current()) {
+          const busy = new Map(get().busy)
+          busy.delete(resource)
+          set({ busy })
+        }
+      }
+    }
+    const showing = (id: string) => {
+      const dialog = get().dialog
+      return dialog?.kind === 'batch' && dialog.id === id
+    }
+    const store = (batch: Batch) => {
+      if (!current()) return
+      const batches = new Map(get().batches)
+      batches.delete(batch.batch_id)
+      batches.set(batch.batch_id, batch)
+      // Keep running batches and the one on screen; drop the oldest finished ones.
+      for (const [id, kept] of batches) {
+        if (batches.size <= keptBatches) break
+        if (!kept.running && !showing(id)) batches.delete(id)
+      }
+      set({ batches })
+    }
+    const follow: Controls['follow'] = async (initial, { title, show }) => {
+      if (!current()) return
+      store(initial)
+      if (show && !get().dialog && !get().confirmation) set({ dialog: { kind: 'batch', id: initial.batch_id } })
+      let batch = initial
+      for (let failures = 0; batch.running;) {
+        await sleep(batchDelay(failures))
+        if (!current()) return
+        try {
+          batch = await api<Batch>('/runs/batches/' + encodeURIComponent(batch.batch_id))
+          failures = 0
+        } catch (error) {
+          if (!current()) return
+          if (!(error instanceof APIError && error.status === 404)) {
+            failures++
+            continue
+          }
+          // Progress lives in server memory. After a restart only the run history knows the result.
+          batch = { ...batch, running: false, error: '无法继续读取签到进度，服务可能已重启。请在执行记录中查看结果。' }
+        }
+        store(batch)
+      }
+      if (!showing(batch.batch_id)) {
+        notify(batch.error ? title + '：' + batch.error : title + ' 签到已结束，可在执行记录中查看结果', !!batch.error)
+      }
+    }
     return {
       dialog: null,
       confirmation: null,
-      busy: '',
+      busy: new Map(),
+      batches: new Map(),
+      withLock,
+      follow,
       open: dialog => { if (current()) set({ dialog }) },
       confirm: confirmation => { if (current()) set({ confirmation }) },
       notify,
@@ -60,17 +148,14 @@ export const useUIStore = create<UIState>()((set, get) => {
       closeDialog: expected => { if (current() && get().dialog === expected) set({ dialog: null }) },
       closeConfirmation: expected => { if (current() && get().confirmation === expected) set({ confirmation: null }) },
       closeOverlays: () => { if (current()) set({ dialog: null, confirmation: null }) },
-      async act(key, work) {
-        // Read the store synchronously; two clicks in one render must not both run.
-        if (!current() || get().busy) return
-        set({ busy: key })
+      async act(resource, work, operation) {
         try {
-          await work()
-          if (current()) await useWorkspaceStore.getState().refresh()
+          await withLock(resource, async () => {
+            await work()
+            if (current()) await useWorkspaceStore.getState().refresh()
+          }, operation)
         } catch (error) {
           notify(message(error), true)
-        } finally {
-          if (current()) set({ busy: '' })
         }
       },
       async saved(dialog, text, newSite) {
@@ -97,5 +182,5 @@ export const useUIStore = create<UIState>()((set, get) => {
 })
 
 export function useControls(): Controls {
-  return useUIStore(useShallow(({ open, busy, act, notify, confirm, navigate }) => ({ open, busy, act, notify, confirm, navigate })))
+  return useUIStore(useShallow(({ open, busy, act, notify, confirm, navigate, follow }) => ({ open, busy, act, notify, confirm, navigate, follow })))
 }

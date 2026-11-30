@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api, message } from '../api'
+import { api, message, running } from '../api'
 import type { AccountBalance, Overview, ProxyConfig, SiteView } from '../api'
 
 interface WorkspaceState {
@@ -8,12 +8,12 @@ interface WorkspaceState {
   loading: boolean
   revision: number
   refresh: (options?: { invalidate?: boolean }) => Promise<void>
-  poll: (signal: AbortSignal) => Promise<number>
+  poll: (signal: AbortSignal, manualRun?: boolean) => Promise<number>
   cancelRefresh: () => void
   reset: (authenticated?: boolean) => void
 }
 
-export const useWorkspaceStore = create<WorkspaceState>()((set) => {
+export const useWorkspaceStore = create<WorkspaceState>()((set, get) => {
   let active = false
   let request: { controller: AbortController; promise: Promise<void> } | undefined
   function cancelRefresh() {
@@ -35,7 +35,8 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => {
     signal?.addEventListener('abort', abort, { once: true })
     const task = { controller, promise: Promise.resolve() }
     request = task
-    set({ loading: true })
+    const foreground = !background || !get().data
+    if (foreground) set({ loading: true })
     task.promise = (async () => {
       try {
         const data = await api<Overview>('/overview', 'GET', undefined, controller.signal)
@@ -46,7 +47,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => {
         signal?.removeEventListener('abort', abort)
         if (request === task) {
           request = undefined
-          set({ loading: false })
+          if (foreground) set({ loading: false })
         }
       }
     })()
@@ -58,7 +59,11 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => {
     loading: false,
     revision: 0,
     refresh: options => load(false, undefined, options?.invalidate ?? true).catch(() => { /* The error is displayed by the workspace. */ }),
-    async poll(signal) { await load(true, signal); return 60000 },
+    async poll(signal, manualRun = false) {
+      await load(true, signal)
+      const activeRun = get().data?.sites.some(site => Object.values(site.today).some(running))
+      return manualRun || activeRun ? 4000 : 60000
+    },
     cancelRefresh,
     reset(authenticated = false) {
       active = authenticated

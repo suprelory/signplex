@@ -1,6 +1,10 @@
 import { Card } from '@/components/ui/card'
 import {
   Activity,
+  CircleAlert,
+  KeyRound,
+  ListTree,
+  RotateCw,
   ArrowRight,
   BadgeCheck,
   CalendarClock,
@@ -12,13 +16,15 @@ import {
   UsersRound,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { clock, completed, eligible, number, upcoming } from './api'
-import type { DayActivity } from './api'
-import { Empty, PageHead, PanelHead, TextLink } from './ui'
+import { accountPath, completed, eligible, needsAttention, number, upcoming } from './api'
+import type { DayActivity, SiteView } from './api'
+import { Empty, PageHead, PanelHead, StateTag, TextLink } from './ui'
+import { execute, runOperation } from '@/lib/site-actions'
 import { SiteTable } from '@/components/site-table'
-import { useUIStore } from '@/stores/ui'
+import { resourceBusy, useControls, useUIStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
+import { RelativeTime, useVisibleNow } from '@/components/time-value'
 
 function Metric({
   icon: Icon,
@@ -47,6 +53,20 @@ function Metric({
   )
 }
 
+// Segments stack from the bottom in this order and use the status tag tones.
+const activityParts = [
+  { key: 'completed', label: '已完成' },
+  { key: 'running', label: '进行中' },
+  { key: 'attention', label: '需处理' },
+  { key: 'failed', label: '失败' },
+] as const
+
+function activityCounts(day: DayActivity) {
+  const failed = day.failed ?? 0
+  const attention = day.attention ?? 0
+  return { completed: day.completed, running: Math.max(0, day.total - day.completed - failed - attention), attention, failed }
+}
+
 function ActivityChart({ days }: { days: DayActivity[] }) {
   const max = Math.max(2, Math.ceil(Math.max(...days.map((d) => d.total)) / 2) * 2)
   const total = days.reduce((n, d) => n + d.total, 0)
@@ -72,40 +92,68 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
         <div className="plot">
           {days.map((day, i) => {
             const dayLabel = i === 6 ? '今天' : i === 5 ? '昨天' : 6 - i + ' 天前'
-            const tip = `${dayLabel} · 已完成 ${day.completed} / 共 ${day.total}`
+            const counts = activityCounts(day)
+            const parts = activityParts.filter(part => counts[part.key] > 0)
+            const tip = `${dayLabel}：共 ${day.total} 次` + parts.map(part => `，${part.label} ${counts[part.key]}`).join('')
+            // Columns take focus on click too, so a tap shows the same tip as hover or the keyboard.
             return (
-              <div className="plot-column" key={i} role="img" aria-label={tip} title={tip}>
+              <div className={'plot-column' + (i < 2 ? ' tip-start' : i > 4 ? ' tip-end' : '')} key={i} role="img"
+                tabIndex={0} aria-label={tip} onClick={event => event.currentTarget.focus()}>
                 <div className="bars" style={{ height: (day.total * 100) / max + '%' }}>
-                  {day.total > 0 && (
-                    <div
-                      className="bar-done"
-                      style={{ height: (day.completed * 100) / day.total + '%' }}
-                    />
-                  )}
+                  {parts.map(part => (
+                    <div key={part.key} className={'bar-' + part.key} style={{ height: (counts[part.key] * 100) / day.total + '%' }} />
+                  ))}
                 </div>
                 <span className={'x-tick ' + (i === 6 ? 'current' : '')}>{dayLabel}</span>
+                <span className="plot-tip">
+                  <strong>{dayLabel} · 共 {day.total} 次</strong>
+                  {parts.map(part => <span key={part.key}><i className={'swatch-' + part.key} />{part.label} {counts[part.key]}</span>)}
+                </span>
               </div>
             )
           })}
         </div>
       </div>
       <div className="legend">
-        <span>
-          <i />
-          已完成
-        </span>
-        <span>
-          <i />
-          未完成
-        </span>
+        {activityParts.map(part => (
+          <span key={part.key}>
+            <i className={'swatch-' + part.key} />
+            {part.label}
+          </span>
+        ))}
       </div>
     </section>
   )
 }
 
+function AttentionAccounts({ sites }: { sites: SiteView[] }) {
+  const ui = useControls()
+  const rows = sites.flatMap(site => site.accounts.filter(account => needsAttention(site.today[account.account_id])).map(account => ({ site, account })))
+  return <section className="panel attention-panel">
+    <PanelHead title={`需处理 · ${rows.length}`} icon={CircleAlert} />
+    {rows.length === 0 ? <p className="panel-note">今天没有需要处理的账号。</p> : <ul>
+      {rows.map(({ site, account }) => {
+        const path = accountPath(site, account)
+        const id = site.today_run_ids?.[account.account_id]
+        return <li key={path}>
+          <div className="attention-identity"><strong>{account.name}</strong><small>{site.name}</small></div>
+          <StateTag value={site.today[account.account_id]} />
+          <div className="head-actions">
+            <Button size="sm" variant="ghost" disabled={!id} onClick={() => id && ui.open({ kind: 'run', id })}><ListTree />查看记录</Button>
+            <Button size="sm" variant="ghost" disabled={resourceBusy(ui.busy, path)} onClick={() => ui.open({ kind: 'token', site, account })}><KeyRound />更换凭据</Button>
+            <Button size="sm" variant="outline" disabled={!site.enabled || !account.enabled || resourceBusy(ui.busy, path, runOperation(site, account))}
+              onClick={() => execute(ui, site, account)}><RotateCw />重新签到</Button>
+          </div>
+        </li>
+      })}
+    </ul>}
+  </section>
+}
+
 export function Dashboard() {
   const data = useWorkspaceStore(state => state.data)
   const open = useUIStore(state => state.open)
+  const now = useVisibleNow()
   if (!data) return null
   const { sites } = data
   const enabled = sites.flatMap(eligible)
@@ -146,6 +194,7 @@ export function Dashboard() {
           tone="mint"
         />
       </div>
+      <AttentionAccounts sites={sites} />
       <div className="dashboard-grid">
         <ActivityChart days={data.activity} />
         <Card asChild><section className="panel upcoming">
@@ -165,7 +214,7 @@ export function Dashboard() {
                       {site.name} · {site.timezone}
                     </small>
                   </div>
-                  <time>{clock(at, site.timezone, true)}</time>
+                  <RelativeTime at={at} zone={site.timezone} now={now} />
                 </li>
               ))}
             </ol>

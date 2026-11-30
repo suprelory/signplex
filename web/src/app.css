@@ -6,13 +6,26 @@
 @import 'sonner/dist/styles.css' layer(components);
 @import './styles.css' layer(components);
 @import './components.css' layer(components);
+@import './loading.css' layer(components);
 @import './settings.css' layer(components);
 @import 'tailwindcss/utilities.css' layer(utilities) source(none);
 
 @source '../index.html';
 @source './';
 
-@custom-variant dark (&:where(.dark, .dark *));
+@layer utilities {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-slot='button'] { transition-property: color, background-color, border-color, scale; transition-duration: 120ms; }
+    [data-slot='button']:not(:disabled):active { scale: .98; }
+  }
+  @media (max-width: 800px) {
+    input:not([type='checkbox']):not([type='radio']), select, textarea { font-size: var(--text-base); }
+    select[data-slot], textarea[data-slot] { font-size: var(--text-base); }
+  }
+}
+
+/* Same condition as the dark tokens in theme.css. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
 
 /* Keep the existing native form/list defaults while components migrate.
    Preflight is intentionally omitted; utility classes can override legacy styles. */

@@ -22,6 +22,7 @@ type Runner struct {
 	service.Config
 	Client       *newapi.Client
 	Verification *verification.TaskClient
+	Batches      *Batches // Manual batches, which outlive their HTTP requests.
 }
 type Run struct {
 	SiteKind          string             `json:"site_kind"`
@@ -99,23 +100,36 @@ func (r Run) Complete() bool {
 	return r.State == "signed" || r.State == "already_signed" || r.State == "confirmed"
 }
 
-func historyWhere(site, account, day string, id int64) (string, []any, error) {
+type HistoryFilter struct {
+	SiteID, AccountID, Day, State string
+}
+
+func historyWhere(filter HistoryFilter, id int64) (string, []any, error) {
 	var conditions []string
 	var args []any
-	if site != "" {
+	if filter.SiteID != "" {
 		conditions = append(conditions, "r.account_id IN (SELECT id FROM accounts WHERE site_id=?)")
-		args = append(args, site)
+		args = append(args, filter.SiteID)
 	}
-	if account != "" {
+	if filter.AccountID != "" {
 		conditions = append(conditions, "r.account_id=?")
-		args = append(args, account)
+		args = append(args, filter.AccountID)
 	}
-	if day != "" {
-		if _, err := time.Parse(time.DateOnly, day); err != nil {
+	if filter.Day != "" {
+		if _, err := time.Parse(time.DateOnly, filter.Day); err != nil {
 			return "", nil, service.InvalidInput("日期格式应为 YYYY-MM-DD")
 		}
 		conditions = append(conditions, "r.target_day=?")
-		args = append(args, day)
+		args = append(args, filter.Day)
+	}
+	if filter.State != "" {
+		switch filter.State {
+		case "pending", "checking", "submitting", "verifying", "signed", "already_signed", "confirmed", "failed", "needs_action", "unknown", "expired":
+			conditions = append(conditions, "r.state=?")
+			args = append(args, filter.State)
+		default:
+			return "", nil, service.InvalidInput("签到状态无效")
+		}
 	}
 	if id != 0 {
 		conditions = append(conditions, "r.id=?")
@@ -152,9 +166,9 @@ type RunPage struct {
 	HasMore bool  `json:"has_more"`
 }
 
-func (w Runner) HistoryPage(ctx context.Context, site, account, day string, limit, offset int) (RunPage, error) {
+func (w Runner) HistoryPage(ctx context.Context, filter HistoryFilter, limit, offset int) (RunPage, error) {
 	var page RunPage
-	where, args, err := historyWhere(site, account, day, 0)
+	where, args, err := historyWhere(filter, 0)
 	if err != nil {
 		return page, err
 	}
@@ -180,7 +194,7 @@ func (w Runner) HistoryPage(ctx context.Context, site, account, day string, limi
 }
 
 func (w Runner) History(ctx context.Context, site, account, day string, id int64) ([]Run, error) {
-	where, args, err := historyWhere(site, account, day, id)
+	where, args, err := historyWhere(HistoryFilter{SiteID: site, AccountID: account, Day: day}, id)
 	if err != nil {
 		return nil, err
 	}
@@ -467,11 +481,23 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 	if err != nil {
 		return Batch{}, err
 	}
+	out, err := w.processItems(ctx, items, mode, nil)
+	err = errors.Join(err, w.markFirstPass(ctx, items))
+	if !scheduled {
+		w.priceHistoricalRewards(ctx, out)
+	}
+	return summarize(out), err
+}
+
+// processItems runs each site's accounts in order, up to four sites at a time.
+// done, when set, receives every run as soon as it finishes.
+func (w Runner) processItems(ctx context.Context, items []item, mode string, done func(Run)) ([]Run, error) {
 	groups := map[string][]item{}
 	for _, i := range items {
 		groups[i.site] = append(groups[i.site], i)
 	}
 	out := make([]Run, 0, len(items))
+	var err error
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
@@ -489,6 +515,9 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 					out = append(out, r)
 				}
 				mu.Unlock()
+				if x == nil && done != nil {
+					done(r)
+				}
 				if ctx.Err() != nil {
 					break
 				}
@@ -496,6 +525,14 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 		})
 	}
 	wg.Wait()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, err
+}
+
+// markFirstPass records that the notification batch created with these runs
+// has had one complete execution pass.
+func (w Runner) markFirstPass(ctx context.Context, items []item) error {
+	var err error
 	for _, i := range items {
 		if i.batch == "" {
 			continue
@@ -505,11 +542,7 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 		cancel()
 		err = errors.Join(err, x)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	if !scheduled {
-		w.priceHistoricalRewards(ctx, out)
-	}
-	return summarize(out), err
+	return err
 }
 func (w Runner) Verify(ctx context.Context, id int64) (Run, error) {
 	r, err := w.process(ctx, id, "verify", &probeCache{}, nil)

@@ -187,8 +187,8 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 		t.Fatal("unexpected balance before check-in")
 	}
 	check(0, "")
-	var batch checkin.Batch
-	call("POST", first+"/runs", nil, 200, &batch)
+	run := func(method, path, _ string, want int, out any) { call(method, path, nil, want, out) }
+	batch := finishRun(t, run, first)
 	if len(batch.Accounts) != 1 || batch.Accounts[0].State != "confirmed" || batch.Accounts[0].RewardValue == nil || *batch.Accounts[0].RewardValue != "0.040000" || batch.NewRewardUSD == nil || *batch.NewRewardUSD != "0" {
 		t.Fatal("expected read-only reconciliation")
 	}
@@ -261,7 +261,7 @@ func TestProxyManagementAndAccountRouting(t *testing.T) {
 	}
 	check(0, "")
 	clock.Add(86400)
-	call("POST", first+"/runs", nil, 200, nil)
+	finishRun(t, run, first)
 	check(5, "A2")
 	call("GET", first+"/balance", nil, 200, &balance)
 	if balance.USD == nil || *balance.USD != "4.000000" {

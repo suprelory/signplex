@@ -80,8 +80,7 @@ func TestCustomHTTPWebConfigurationAndEncryptedCredentials(t *testing.T) {
 	// A misconfigured reward mapping must still filter an echoed credential.
 	config = strings.Replace(config, `"reward_field":"private"`, `"reward_field":"reward"`, 1)
 	call("PATCH", "/sites/"+site.ID, `{"custom_http":`+config+`}`, 200, &site)
-	var batch checkin.Batch
-	call("POST", account+"/runs", "", 200, &batch)
+	batch := finishRun(t, call, account)
 	if batch.Completed != 1 || batch.Accounts[0].State != "signed" || batch.Accounts[0].RewardValue != nil || calls.Load() != 1 {
 		t.Fatal(batch)
 	}

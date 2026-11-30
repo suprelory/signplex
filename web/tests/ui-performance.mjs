@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { gzipSync } from 'node:zlib'
 
 export async function checkPerformance(browser, baseURL, adminToken) {
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })
@@ -14,9 +12,14 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     await page.goto('/#/sites')
     const add = page.getByRole('button', { name: '添加站点', exact: true })
     await add.waitFor()
-    assert.ok(![...scripts].some(path => /\/(editors|settings|history|proxies|accounts)-/.test(path)))
-    let initialBytes = 0
-    for (const path of scripts) initialBytes += gzipSync(await readFile(new URL('../dist' + path, import.meta.url))).length
+    assert.ok(![...scripts].some(path => /\/(editors|settings|history|proxies|accounts|site-detail|resource-menu)-/.test(path)))
+    const initial = await page.evaluate(paths => performance.getEntriesByType('resource')
+      .filter(entry => paths.includes(new URL(entry.name).pathname))
+      .map(entry => ({ encoded: entry.encodedBodySize, decoded: entry.decodedBodySize })), [...scripts])
+    assert.equal(initial.length, scripts.size)
+    const encoded = initial.reduce((sum, entry) => sum + entry.encoded, 0)
+    const decoded = initial.reduce((sum, entry) => sum + entry.decoded, 0)
+    assert.ok(encoded > 0 && encoded < decoded)
 
     // A pending import must be cancellable without reopening the dialog later.
     let releaseEditor
@@ -26,7 +29,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     await page.getByRole('dialog').getByRole('heading', { name: '正在加载…', exact: true }).waitFor()
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'detached' })
-    assert.equal(await add.evaluate(element => element === document.activeElement), true)
+    await add.and(page.locator(':focus')).waitFor()
     const loaded = page.waitForResponse(response => /\/editors-.*\.js$/.test(response.url()))
     releaseEditor()
     await loaded
@@ -35,7 +38,36 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     await page.getByRole('dialog').getByLabel('站点名称', { exact: true }).waitFor()
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'detached' })
-    assert.equal(await add.evaluate(element => element === document.activeElement), true)
+    await add.and(page.locator(':focus')).waitFor()
+
+    // Catch even a short committed fallback on a warm mount or after preloading.
+    await page.evaluate(() => {
+      window.loadingFlashes = []
+      const observer = new MutationObserver(() => {
+        for (const node of document.querySelectorAll('[role="status"], [role="dialog"] h2')) {
+          if (['正在加载…', '正在加载页面…', '正在加载内容…'].includes(node.textContent)) window.loadingFlashes.push(node.textContent)
+        }
+      })
+      observer.observe(document.body, { subtree: true, childList: true })
+    })
+    await add.click()
+    await page.getByRole('dialog').getByLabel('站点名称', { exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+
+    const historyLink = page.locator('.side-nav').getByRole('link', { name: '执行记录', exact: true })
+    const dataRequests = []
+    page.on('request', request => { if (new URL(request.url()).pathname === '/api/v1/runs') dataRequests.push(request) })
+    const historyChunk = page.waitForResponse(response => /\/assets\/history-[^/]+\.js$/.test(new URL(response.url()).pathname) && !response.url().includes('history-cleanup'))
+    await historyLink.hover()
+    await (await historyChunk).finished()
+    await page.waitForLoadState('networkidle')
+    assert.equal(dataRequests.length, 0)
+    await historyLink.click()
+    await page.getByRole('heading', { name: '执行记录', exact: true }).waitFor()
+    await page.locator('.side-nav').getByRole('link', { name: '站点与账号', exact: true }).click()
+    await add.waitFor()
+    assert.deepEqual(await page.evaluate(() => window.loadingFlashes), [])
 
     // Failed chunks leave navigation available and expose recovery controls.
     await page.route('**/assets/accounts-*.js', route => route.abort())
@@ -44,7 +76,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     await page.unroute('**/assets/accounts-*.js')
     await page.getByRole('button', { name: '重新加载', exact: true }).click()
     await page.getByRole('heading', { name: '账号总览', exact: true }).waitFor()
-    console.log(`PASS: deferred page/editor assets, cancellable imports, focus restoration and chunk retry; initial sites JS gzip ${(initialBytes / 1000).toFixed(2)} KB`)
+    console.log(`PASS: deferred assets, warm navigation/dialogs, code-only preload, cancellation, focus and chunk retry. Initial sites JS: ${encoded} bytes gzip / ${decoded} bytes decoded.`)
     await page.close()
 
     const pollPage = await context.newPage()

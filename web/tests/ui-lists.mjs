@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict'
+
+export async function checkLists(browser, baseURL) {
+  const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    const errors = []
+    page.on('pageerror', error => errors.push(String(error)))
+    const now = Math.floor(Date.now() / 1000)
+    const account = { account_id: 'a', name: '备用账号和个人工作区'.repeat(4), enabled: true, site_id: 's', proxy_id: '', credential_version: 1, last_run_at: now - 400, next_due_at: now + 7500 }
+    const site = { site_id: 's', name: 'AgentRouter 实验室'.repeat(5), base_url: 'https://very-long-subdomain.example/sites/long-path',
+      timezone: 'UTC', kind: 'new-api', proxy_id: '', default_cron: '0 8 * * *', random_delay_minutes: 0, enabled: true,
+      accounts: [account, { ...account, account_id: 'b', name: '已签账号' }], today: { a: 'failed', b: 'signed' }, today_run_ids: { a: 11, b: 2 } }
+    const activity = [...Array.from({ length: 6 }, () => ({ total: 2, completed: 1 })), { total: 5, completed: 2, failed: 1, attention: 1 }]
+    const overview = { as_of: now, sites: [site], balances: { a: { balance_usd: '12.50', balance_at: now, rate_source: 'site' } }, proxies: [], activity }
+    const runs = Array.from({ length: 21 }, (_, i) => ({ run_id: i + 1, account_id: 'a', account_name: '历史账号 ' + (i + 1), site_id: 's', site_kind: 'new-api',
+      target_day: '2026-11-30', timezone: 'UTC', first_trigger: 'manual', state: i === 10 ? 'failed' : 'signed', reward_value: null, next_try_at: null }))
+    // The manual run returns at once; the second progress read reports the finished batch.
+    const manualBatch = (state, running) => ({ batch_id: 'manual-1', running, total: 1, completed: 0, newly_signed: 0, new_quota: 0, new_reward_usd: null, accounts: [{ ...runs[10], state }] })
+    let hold, fail = false, checks = 0, progressReads = 0
+    const serve = async route => {
+      const { pathname, searchParams } = new URL(route.request().url())
+      const path = pathname.slice('/api/v1'.length)
+      if (path === '/session') return route.fulfill({ json: { authenticated: true, protected: true } })
+      if (path === '/overview') return route.fulfill({ json: overview })
+      if (path.endsWith('/icon')) return route.fulfill({ status: 204 })
+      if (path === '/settings/history-cleanup') return route.fulfill({ json: { enabled: false, retention_days: 30, active_job: null, last_job: null } })
+      if (path === '/sites/s/accounts/a/runs') { checks++; return route.fulfill({ status: 202, json: manualBatch('checking', true) }) }
+      if (path === '/runs/batches/manual-1') return route.fulfill({ json: ++progressReads > 1 ? manualBatch('failed', false) : manualBatch('submitting', true) })
+      if (path.startsWith('/runs/')) return route.fulfill({ json: runs[Number(path.split('/').pop()) - 1] })
+      assert.equal(path, '/runs')
+      if (hold) await hold.promise
+      if (fail) return route.fulfill({ status: 503, json: { error: '读取暂时失败' } })
+      const filtered = runs.filter(run => !searchParams.get('state') || run.state === searchParams.get('state'))
+      const offset = Number(searchParams.get('offset')), limit = Number(searchParams.get('limit'))
+      return route.fulfill({ json: { items: filtered.slice(offset, offset + limit), total: filtered.length, has_more: offset + limit < filtered.length } })
+    }
+    await page.route('**/api/v1/**', serve)
+
+    await page.goto('/#/accounts')
+    const table = page.getByRole('table', { name: '全部账号' })
+    await table.waitFor()
+    assert.equal(await table.locator('tbody tr').count(), 2)
+    assert.equal(await page.getByRole('navigation', { name: '分页' }).count(), 0)
+    const clipped = await table.locator('tr').filter({ hasText: account.name }).locator('[title]').evaluateAll(elements =>
+      elements.filter(e => e.matches('.account-name, .account-site-text > *')).map(e => ({
+        full: e.title === e.textContent, clipped: e.scrollWidth > e.clientWidth,
+        single: getComputedStyle(e).whiteSpace === 'nowrap', ellipsis: getComputedStyle(e).textOverflow === 'ellipsis',
+      })))
+    assert.equal(clipped.length, 3)
+    assert.ok(clipped.every(c => c.full && c.clipped && c.single && c.ellipsis))
+    assert.ok(await table.evaluate(e => e.parentElement.scrollWidth <= e.parentElement.clientWidth + 1))
+    const row = table.locator('tbody tr').filter({ hasText: account.name })
+    const balance = row.getByRole('button', { name: /余额明细/ })
+    await balance.click()
+    await page.locator('[popover]:popover-open').filter({ hasText: '站点公布比例' }).waitFor()
+    await page.keyboard.press('Escape')
+    const relative = row.locator('[data-label="下次运行时间"] button')
+    assert.match(await relative.innerText(), /2\s*小时后/)
+    await relative.press('Enter')
+    await page.locator('[popover]:popover-open').filter({ hasText: 'UTC' }).waitFor()
+    await page.keyboard.press('Escape')
+    assert.equal(await row.getByRole('button', { name: /删除/ }).count(), 0)
+    const motion = () => row.evaluate(el => [el, document.querySelector('.page-heading')].map(node => getComputedStyle(node).animationName))
+    assert.deepEqual(await motion(), ['none', 'none'])
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    assert.deepEqual(await motion(), ['row-enter', 'page-enter'])
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const more = row.getByRole('button', { name: /更多操作/ })
+    await more.click()
+    await page.getByRole('menuitem', { name: '编辑签到计划' }).click()
+    await page.getByRole('dialog').waitFor()
+    await page.keyboard.press('Escape')
+    await more.and(page.locator(':focus')).waitFor()
+    const search = page.getByRole('searchbox', { name: '搜索账号' })
+    await search.dispatchEvent('compositionstart')
+    await search.fill('beiyong')
+    assert.equal(await table.locator('tbody tr').count(), 2)
+    await search.fill('备用')
+    await search.dispatchEvent('compositionend', { data: '备用' })
+    await table.locator('tbody tr').nth(1).waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: '需处理 1' }).click()
+    await search.fill('')
+    assert.equal(await table.locator('tbody tr').count(), 1)
+
+    await page.goto('/#/')
+    const attention = page.locator('.attention-panel')
+    await attention.getByText(account.name, { exact: true }).waitFor()
+    await attention.getByRole('button', { name: '查看记录' }).click()
+    await page.getByRole('dialog').getByRole('heading', { name: '任务 #11' }).waitFor()
+    await page.keyboard.press('Escape')
+    await attention.getByRole('button', { name: '更换凭据' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '更新凭据' }).waitFor()
+    await page.keyboard.press('Escape')
+    // The open dialog hides the page from the accessibility tree.
+    const rerun = attention.getByRole('button', { name: '重新签到', includeHidden: true })
+    await rerun.click()
+    const progress = page.getByRole('dialog')
+    await progress.getByRole('heading', { name: '正在签到' }).waitFor()
+    await progress.getByRole('status').filter({ hasText: '已处理 0 / 1 个账号' }).waitFor()
+    assert.ok(await rerun.isDisabled())
+    await progress.getByRole('heading', { name: '签到结果' }).waitFor()
+    assert.ok(await progress.getByRole('button', { name: /历史账号 11/ }).getByText('失败', { exact: true }).isVisible())
+    assert.equal(checks, 1)
+    assert.equal(progressReads, 2)
+    await page.keyboard.press('Escape')
+    await rerun.and(page.locator(':enabled')).waitFor()
+
+    // Each day's counts are reachable by keyboard and touch, and the bars use the theme tokens.
+    const today = page.locator('.plot-column').last()
+    assert.equal(await today.getAttribute('aria-label'), '今天：共 5 次，已完成 2，进行中 1，需处理 1，失败 1')
+    assert.equal(await today.evaluate(element => element.tabIndex), 0)
+    const tip = today.locator('.plot-tip')
+    assert.equal(await tip.isVisible(), false)
+    await today.focus()
+    await tip.waitFor()
+    const bars = await today.evaluate(column => {
+      const probe = document.body.appendChild(document.createElement('i'))
+      const parts = [...column.querySelectorAll('.bars > div')].map(bar => {
+        const part = bar.className.replace('bar-', '')
+        probe.style.color = 'var(--chart-' + part + ')'
+        return { part, color: getComputedStyle(bar).backgroundColor, token: getComputedStyle(probe).color }
+      })
+      probe.remove()
+      return parts
+    })
+    assert.deepEqual(bars.map(bar => bar.part), ['completed', 'running', 'attention', 'failed'])
+    assert.ok(bars.every(bar => bar.color === bar.token) && new Set(bars.map(bar => bar.color)).size === 4, JSON.stringify(bars))
+    await page.keyboard.press('Shift+Tab')
+    await tip.waitFor({ state: 'hidden' })
+    const touch = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
+    try {
+      await touch.route('**/api/v1/**', serve)
+      const phone = await touch.newPage()
+      await phone.goto('/#/')
+      const first = phone.locator('.plot-column').first()
+      await first.tap()
+      await first.locator('.plot-tip').waitFor()
+      const box = await first.locator('.plot-tip').boundingBox()
+      assert.ok(box && box.x >= 0 && box.x + box.width <= 390, 'tip bounds: ' + JSON.stringify(box))
+    } finally { await touch.close() }
+
+    await page.goto('/#/runs')
+    await page.getByText('历史账号 1', { exact: true }).waitFor()
+    const historyLength = await page.evaluate(() => history.length)
+    const pager = page.getByRole('navigation', { name: '分页' })
+    const pagerOffset = () => pager.evaluate(el => el.getBoundingClientRect().top - el.closest('section').getBoundingClientRect().top)
+    const y = await pagerOffset()
+    hold = Promise.withResolvers()
+    await pager.getByRole('button', { name: '下一页' }).click()
+    await page.getByText('正在更新记录…').waitFor()
+    assert.ok(await page.getByText('历史账号 1', { exact: true }).isVisible())
+    assert.ok(await page.locator('.history-results').evaluate(e => e.inert))
+    const pendingY = await pagerOffset()
+    assert.ok(Math.abs(y - pendingY) <= 1, `pager moved within panel from ${y} to ${pendingY}`)
+    hold.resolve(); hold = null
+    await page.getByText('历史账号 11', { exact: true }).waitFor()
+    assert.match(page.url(), /[?&]page=2/)
+    assert.equal(await page.evaluate(() => history.length), historyLength)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    const detail = page.getByRole('table', { name: '签到记录' }).getByRole('button', { name: '详情' }).first()
+    const box = await detail.boundingBox()
+    assert.ok(box.x >= 0 && box.x + box.width <= 390)
+    await detail.click()
+    await page.getByRole('dialog').getByRole('heading', { name: '任务 #11' }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '筛选（0）' }).click()
+    const sheet = page.getByRole('dialog', { name: '筛选执行记录' })
+    const bounds = await sheet.boundingBox()
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391 && Math.abs(bounds.y + bounds.height - 844) <= 2,
+      `bottom sheet bounds: ${JSON.stringify(bounds)}`)
+    const selector = sheet.getByLabel('按签到状态筛选')
+    assert.equal(await selector.evaluate(e => getComputedStyle(e).fontSize), '16px')
+    await selector.selectOption('failed')
+    fail = true
+    await sheet.getByRole('button', { name: '应用筛选' }).click()
+    await page.getByRole('alert').filter({ hasText: '读取暂时失败' }).waitFor()
+    assert.ok(await page.getByText('历史账号 11', { exact: true }).isVisible())
+    await page.getByRole('button', { name: '筛选（1）' }).waitFor()
+    fail = false
+    await page.getByRole('button', { name: '重试', exact: true }).click()
+    await pager.waitFor({ state: 'detached' })
+    assert.equal(await page.locator('.history-table tbody tr').count(), 1)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    assert.match(page.url(), /[?&]state=failed/)
+    assert.equal(await page.evaluate(() => history.length), historyLength)
+    const filteredURL = page.url()
+    await page.reload()
+    await page.getByText('历史账号 11', { exact: true }).waitFor()
+    await page.goto('/#/accounts')
+    await page.goBack()
+    await page.getByRole('button', { name: '筛选（1）' }).waitFor()
+    assert.equal(page.url(), filteredURL)
+    await page.goForward()
+    await table.waitFor()
+    await page.goto('/#/runs?page=99')
+    await page.getByText('历史账号 21', { exact: true }).waitFor()
+    assert.match(page.url(), /page=3/)
+    await pager.getByLabel('每页条数').selectOption('20')
+    await page.getByText('历史账号 1', { exact: true }).waitFor()
+    assert.match(page.url(), /size=20/)
+    await page.goto('/#/runs')
+    await page.reload()
+    assert.equal(await pager.getByLabel('每页条数').inputValue(), '20')
+    assert.equal(await page.locator('.history-table tbody tr').count(), 20)
+    assert.deepEqual(errors, [])
+    console.log('PASS: account truncation, IME and status counts, attention actions, stable history paging, mobile filters, detail and retry')
+  } finally {
+    await context.close()
+  }
+}

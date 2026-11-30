@@ -5,7 +5,7 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
       <table
         data-slot="table"
-        className={cn("w-full border-collapse caption-bottom text-[13px]", className)}
+        className={cn("w-full border-collapse caption-bottom text-(length:--text-ui)", className)}
         {...props}
       />
   )

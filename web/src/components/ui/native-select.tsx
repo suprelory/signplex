@@ -16,9 +16,9 @@ function NativeSelect({
         data-slot="native-select"
         data-size={size}
         className={cn(
-          "min-h-10 w-full min-w-0 appearance-none rounded-sm border border-input bg-card px-3 py-2.5 pr-9 font-sans text-[13px] leading-snug font-normal text-foreground-strong shadow-xs transition-[color,box-shadow] outline-none disabled:cursor-not-allowed data-[size=sm]:min-h-8 data-[size=sm]:py-1",
-          "focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
-          "aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40",
+          "min-h-10 w-full min-w-0 appearance-none rounded-sm border border-input bg-card px-3 py-2.5 pr-9 font-sans text-(length:--text-ui) leading-snug font-normal text-foreground-strong shadow-xs transition-[color,box-shadow] outline-none disabled:cursor-not-allowed data-[size=sm]:min-h-8 data-[size=sm]:py-1",
+          "focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring",
+          "aria-invalid:border-destructive aria-invalid:ring-destructive",
           className
         )}
         {...props}
@@ -39,7 +39,7 @@ function NativeSelectOption({
   return (
     <option
       data-slot="native-select-option"
-      className={cn("bg-[Canvas] text-[CanvasText]", className)}
+      className={cn("bg-native-option text-native-option-foreground", className)}
       {...props}
     />
   )
@@ -52,7 +52,7 @@ function NativeSelectOptGroup({
   return (
     <optgroup
       data-slot="native-select-optgroup"
-      className={cn("bg-[Canvas] text-[CanvasText]", className)}
+      className={cn("bg-native-option text-native-option-foreground", className)}
       {...props}
     />
   )

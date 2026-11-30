@@ -1,0 +1,66 @@
+diff --git a/dist/es2015/component.js b/dist/es2015/component.js
+index 4a7ee5b055a3c1e26445977eea909e369aee857b..0db70703b73b0386c6a35c02bf9296a1c5449c97 100644
+--- a/dist/es2015/component.js
++++ b/dist/es2015/component.js
+@@ -40,14 +40,8 @@ export var useLockAttribute = function () {
+ /**
+  * Removes page scrollbar and blocks page scroll when mounted
+  */
+-export var RemoveScrollBar = function (_a) {
+-    var noRelative = _a.noRelative, noImportant = _a.noImportant, _b = _a.gapMode, gapMode = _b === void 0 ? 'margin' : _b;
++export var RemoveScrollBar = function () {
+     useLockAttribute();
+-    /*
+-     gap will be measured on every component mount
+-     however it will be used only by the "first" invocation
+-     due to singleton nature of <Style
+-     */
+-    var gap = React.useMemo(function () { return getGapWidth(gapMode); }, [gapMode]);
+-    return React.createElement(Style, { styles: getStyles(gap, !noRelative, gapMode, !noImportant ? '!important' : '') });
++    // SignPlex styles body[data-scroll-locked] in its static stylesheet.
++    return null;
+ };
+diff --git a/dist/es2019/component.js b/dist/es2019/component.js
+index 96f6bbb506e7c26e46def0dc1876a34d349ea221..f8e5aa0b76985a1f39f0d41e64b463a94615dc96 100644
+--- a/dist/es2019/component.js
++++ b/dist/es2019/component.js
+@@ -73,13 +73,8 @@ export const useLockAttribute = () => {
+ /**
+  * Removes page scrollbar and blocks page scroll when mounted
+  */
+-export const RemoveScrollBar = ({ noRelative, noImportant, gapMode = 'margin' }) => {
++export const RemoveScrollBar = () => {
+     useLockAttribute();
+-    /*
+-     gap will be measured on every component mount
+-     however it will be used only by the "first" invocation
+-     due to singleton nature of <Style
+-     */
+-    const gap = React.useMemo(() => getGapWidth(gapMode), [gapMode]);
+-    return React.createElement(Style, { styles: getStyles(gap, !noRelative, gapMode, !noImportant ? '!important' : '') });
++    // SignPlex styles body[data-scroll-locked] in its static stylesheet.
++    return null;
+ };
+diff --git a/dist/es5/component.js b/dist/es5/component.js
+index c29d6d8fe783a81bf1468511070f47db5c2fbacc..95c27e81d328e4ad12b09199a1e4ba08d9e47a00 100644
+--- a/dist/es5/component.js
++++ b/dist/es5/component.js
+@@ -45,15 +45,9 @@ exports.useLockAttribute = useLockAttribute;
+ /**
+  * Removes page scrollbar and blocks page scroll when mounted
+  */
+-var RemoveScrollBar = function (_a) {
+-    var noRelative = _a.noRelative, noImportant = _a.noImportant, _b = _a.gapMode, gapMode = _b === void 0 ? 'margin' : _b;
++var RemoveScrollBar = function () {
+     (0, exports.useLockAttribute)();
+-    /*
+-     gap will be measured on every component mount
+-     however it will be used only by the "first" invocation
+-     due to singleton nature of <Style
+-     */
+-    var gap = React.useMemo(function () { return (0, utils_1.getGapWidth)(gapMode); }, [gapMode]);
+-    return React.createElement(Style, { styles: getStyles(gap, !noRelative, gapMode, !noImportant ? '!important' : '') });
++    // SignPlex styles body[data-scroll-locked] in its static stylesheet.
++    return null;
+ };
+ exports.RemoveScrollBar = RemoveScrollBar;

@@ -82,10 +82,18 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 	if asset.Body.Len() < 1000 || !strings.Contains(asset.Header().Get("Content-Type"), "javascript") {
 		t.Fatal("missing bundled app")
 	}
+	compressed := compressionRequest(h, "GET", "https://panel.example"+path[1], "gzip", nil)
+	if !strings.Contains(compressed.Header().Get("Cache-Control"), "immutable") || decodedBody(t, compressed) != asset.Body.String() {
+		t.Fatal("incorrect gzip variant of the embedded bundle")
+	}
 
 	const session = "/api/v1/session"
 	const overview = "/api/v1/overview"
 	const globalSettings = "/api/v1/settings"
+	sessionGzip := compressionRequest(h, "GET", "https://panel.example"+session, "gzip", nil)
+	if sessionGzip.Header().Get("Cache-Control") != "no-store" || !json.Valid([]byte(decodedBody(t, sessionGzip))) {
+		t.Fatal("incorrect compressed session response")
+	}
 	request("GET", overview, "", "", nil, 401)
 	request("GET", globalSettings, "", "", nil, 401)
 	request("PUT", globalSettings, `{"user_agent":"custom"}`, "", nil, 401)
@@ -248,7 +256,12 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	}
 	east, a := seed("east", "Asia/Shanghai")
 	west, b := seed("west", "America/New_York")
+	c, err := w.AddAccount(ctx, east.ID, "secondary", "synthetic-east-2", "", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	insert(a, "2026-10-04", "signed", east.Timezone)
+	insert(c, "2026-10-04", "needs_action", east.Timezone)
 	insert(b, "2026-10-03", "failed", west.Timezone)
 	for d := 1; d <= 35; d++ {
 		insert(b, now.AddDate(0, 0, -d).Format(time.DateOnly), "confirmed", west.Timezone)
@@ -265,7 +278,8 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Activity[6] != (activity{2, 1}) || snapshot.Activity[0] != (activity{1, 1}) || snapshot.Sites[0].Today[a.ID] != "signed" || snapshot.Sites[1].Today[b.ID] != "failed" {
+	if snapshot.Activity[6] != (activity{Total: 3, Completed: 1, Failed: 1, Attention: 1}) || snapshot.Activity[0] != (activity{Total: 1, Completed: 1}) ||
+		snapshot.Sites[0].Today[a.ID] != "signed" || snapshot.Sites[0].Today[c.ID] != "needs_action" || snapshot.Sites[1].Today[b.ID] != "failed" {
 		t.Fatalf("unexpected overview %+v", snapshot.Activity)
 	}
 	lastRunAt := snapshot.Sites[1].Accounts[0].LastRunAt
@@ -302,6 +316,10 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 		return p
 	}
 	first := read("", 200)
+	failed := read("&state=failed&account_id="+b.ID+"&day=2026-10-03", 200)
+	if failed.Total != 1 || len(failed.Items) != 1 || failed.Items[0].ID != snapshot.Sites[1].TodayRunIDs[b.ID] || failed.Items[0].State != "failed" {
+		t.Fatalf("attention record and filtered history disagree: %+v", failed)
+	}
 	last := read("&offset=30", 200)
 	if first.Total != 36 || len(first.Items) != 30 || !first.More || last.Total != 36 || len(last.Items) != 6 || last.More || first.Items[29].ID == last.Items[0].ID {
 		t.Fatalf("invalid history pages %v %v", first, last)
@@ -312,6 +330,7 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 		more        bool
 	}{
 		{"&limit=10&offset=10", 36, 10, true},
+		{"&state=confirmed&limit=10&offset=30", 35, 5, false},
 		{"&limit=10&offset=36", 36, 0, false},
 		{"&limit=100&account_id=" + b.ID + "&day=2026-10-03", 1, 1, false},
 		{"&account_id=" + a.ID, 0, 0, false},
@@ -321,7 +340,7 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 			t.Fatalf("query %q returned %+v", tc.query, p)
 		}
 	}
-	for _, query := range []string{"&limit=0", "&limit=-1", "&limit=101", "&limit=ten", "&offset=-1", "&day=bad"} {
+	for _, query := range []string{"&limit=0", "&limit=-1", "&limit=101", "&limit=ten", "&offset=-1", "&day=bad", "&state=bogus"} {
 		read(query, 400)
 	}
 }

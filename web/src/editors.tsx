@@ -123,7 +123,7 @@ export function SiteEditor({
   close: () => void
   saved: Saved
 }) {
-  const form = useSave(close)
+  const form = useSave(close, site ? sitePath(site) : 'new-site')
   const [url, setURL] = useState(site?.base_url || '')
   const [kind, setKind] = useState<Site['kind']>(site?.kind ?? 'new-api')
   const [rulesChanged, setRulesChanged] = useState(false)
@@ -152,6 +152,15 @@ export function SiteEditor({
     <Modal title={site ? '编辑站点' : '添加站点'} close={form.close} busy={form.busy}>
       <form onSubmit={submit}>
         <div className="form-body">
+          <div className="field">
+            <label htmlFor="site-kind">站点类型</label>
+            <NativeSelect id="site-kind" aria-describedby="site-kind-hint" autoFocus={!locked} value={kind} disabled={locked} onChange={e => setKind(e.target.value as Site['kind'])}>
+              {Object.entries(siteKindLabels).map(([value, name]) => (
+                <option key={value} value={value}>{name}</option>
+              ))}
+            </NativeSelect>
+            <small id="site-kind-hint">{{ 'new-api': '使用标准 New API 签到接口。', sub2api: '按二开站点配置查询与提交规则。', anyrouter: '使用 Access Token 和站点用户 ID。', agentrouter: '通过账号登录领取当日额度。', 'custom-http': '自定义请求、凭据字段与签到回执。' }[kind]}</small>
+          </div>
           <label className="field">
             站点名称
             <Input
@@ -160,16 +169,8 @@ export function SiteEditor({
               maxLength={120}
               defaultValue={site?.name}
               placeholder="例如：我的主站"
-              autoFocus
+              autoFocus={locked}
             />
-          </label>
-          <label className="field">
-            站点类型
-            <NativeSelect value={kind} disabled={locked} onChange={e => setKind(e.target.value as Site['kind'])}>
-              {Object.entries(siteKindLabels).map(([value, name]) => (
-                <option key={value} value={value}>{name}</option>
-              ))}
-            </NativeSelect>
           </label>
           <label className="field">
             站点地址
@@ -269,7 +270,7 @@ export function AccountEditor({
   close: () => void
   saved: Saved
 }) {
-  const form = useSave(close)
+  const form = useSave(close, account ? accountPath(site, account) : sitePath(site))
   const [cron, setCron] = useState(account?.cron_override ?? '')
   const panel = site.kind === 'sub2api'
   const anyRouter = site.kind === 'anyrouter'
@@ -378,7 +379,7 @@ export function AccountPlanEditor({ site, account, close, saved }: {
   close: () => void
   saved: Saved
 }) {
-  const form = useSave(close)
+  const form = useSave(close, accountPath(site, account))
   const [cron, setCron] = useState(account.cron_override ?? '')
   function submit(event: FormEvent<HTMLFormElement>) {
     void form.submit(event, async () => {

@@ -1,16 +1,14 @@
 import { Card } from '@/components/ui/card'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Activity,
   CalendarDays,
   ChevronRight,
   CircleAlert,
   ClipboardList,
   Globe2,
   LayoutDashboard,
-  LoaderCircle,
   LockKeyhole,
   LogOut,
   PanelsTopLeft,
@@ -31,26 +29,29 @@ import { useUIStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { usePolling } from '@/hooks/use-polling'
 import { lazyView } from '@/components/lazy-view'
+import { PageSkeleton, Skeleton } from '@/components/loading'
+import { routePath, useRoutePath } from '@/lib/route'
 
 const Dashboard = lazyView(() => import('./dashboard').then(module => ({ default: module.Dashboard })))
 const Sites = lazyView(() => import('./sites').then(module => ({ default: module.Sites })))
-const SiteDetail = lazyView(() => import('./sites').then(module => ({ default: module.SiteDetail })))
+const SiteDetail = lazyView(() => import('./site-detail').then(module => ({ default: module.SiteDetail })))
 const Accounts = lazyView(() => import('./accounts').then(module => ({ default: module.Accounts })))
 const History = lazyView(() => import('./history').then(module => ({ default: module.History })))
 const GlobalSettings = lazyView(() => import('./settings').then(module => ({ default: module.GlobalSettings })))
 
 const nav = [
-  { path: '/', label: '签到总览', icon: LayoutDashboard },
-  { path: '/sites', label: '站点与账号', icon: Globe2 },
-  { path: '/accounts', label: '账号总览', icon: UsersRound },
-  { path: '/runs', label: '执行记录', icon: ClipboardList },
-  { path: '/settings', label: '全局设置', icon: Settings },
+  { path: '/', label: '签到总览', icon: LayoutDashboard, preload: Dashboard.preload },
+  { path: '/sites', label: '站点与账号', icon: Globe2, preload: Sites.preload },
+  { path: '/accounts', label: '账号总览', icon: UsersRound, preload: Accounts.preload },
+  { path: '/runs', label: '执行记录', icon: ClipboardList, preload: History.preload },
+  { path: '/settings', label: '全局设置', icon: Settings, preload: GlobalSettings.preload },
 ]
-function subscribe(change: () => void) {
-  window.addEventListener('hashchange', change)
-  return () => window.removeEventListener('hashchange', change)
+function routePage(route: string) {
+  if (route.startsWith('/sites/')) return SiteDetail
+  if (route === '/schedule') return Accounts
+  return nav.find(item => item.path === '/' + (route.split('/')[1] || ''))
 }
-const getRoute = () => location.hash.slice(1) || '/'
+routePage(routePath())?.preload()
 
 function Login() {
   const login = useSessionStore(state => state.login)
@@ -99,7 +100,7 @@ function Workspace() {
   const protectedSession = useSessionStore(state => state.session?.protected)
   const logout = useSessionStore(state => state.logout)
   const loggingOut = useSessionStore(state => state.loggingOut)
-  const path = useSyncExternalStore(subscribe, getRoute)
+  const path = useRoutePath()
   const route = path === '/schedule' ? '/accounts' : path
   useEffect(() => {
     if (path !== route) window.location.replace('#' + route)
@@ -113,7 +114,8 @@ function Workspace() {
   const cancelRefresh = useWorkspaceStore(state => state.cancelRefresh)
   const poll = useWorkspaceStore(state => state.poll)
   const closeOverlays = useUIStore(state => state.closeOverlays)
-  usePolling(poll, [poll])
+  const manualRun = useUIStore(state => Array.from(state.busy.values()).some(operation => operation.kind === 'run'))
+  usePolling(signal => poll(signal, manualRun), [poll, manualRun])
   useEffect(() => cancelRefresh, [cancelRefresh])
   useEffect(() => {
     closeOverlays()
@@ -122,14 +124,18 @@ function Workspace() {
   const siteId = route.startsWith('/sites/') ? route.slice(7) : ''
   const site = siteId ? data?.sites.find((s) => s.site_id === siteId) : undefined
   const title = site?.name ?? current?.label ?? '页面不存在'
+  const skeleton = (label?: string) => <PageSkeleton title={title} label={label}
+    shape={route === '/' ? 'dashboard' : route.startsWith('/settings') ? 'form' : siteId ? 'detail' : 'table'} />
   useEffect(() => {
     document.title = title + ' · SignPlex'
   }, [title])
   const online = !!data && !error
-  const links = nav.map(({ path, icon: Icon, label }) => (
+  const links = nav.map(({ path, icon: Icon, label, preload }) => (
     <a
       key={path}
       href={'#' + path}
+      onPointerEnter={preload}
+      onFocus={preload}
       className={path === section ? 'active' : ''}
       aria-current={path === section ? 'page' : undefined}
     >
@@ -217,30 +223,25 @@ function Workspace() {
         <main className="content" id="main">
           {error && <Problem text={error} />}
           {!data ? (
-            <Card asChild><div className="panel">
-              <Empty
-                icon={loading ? LoaderCircle : CircleAlert}
-                title={loading ? '正在读取工作区…' : '无法读取工作区'}
-              >
-                {!loading && (
+            !error || loading ? skeleton('正在读取工作区…') : <Card asChild><div className="panel">
+              <Empty icon={CircleAlert} title="无法读取工作区">
                   <Button variant="outline" onClick={() => void refresh()}>
                     重试
                   </Button>
-                )}
               </Empty>
             </div></Card>
           ) : route === '/' ? (
-            <Dashboard />
+            <Dashboard fallback={skeleton()} />
           ) : route === '/sites' ? (
-            <Sites />
+            <Sites fallback={skeleton()} />
           ) : route === '/accounts' ? (
-            <Accounts />
+            <Accounts fallback={skeleton()} />
           ) : site ? (
-            <SiteDetail key={site.site_id} site={site} />
+            <SiteDetail key={site.site_id} site={site} fallback={skeleton()} />
           ) : route === '/runs' ? (
-            <History />
+            <History fallback={skeleton()} />
           ) : /^\/settings(?:\/(?:network|cleanup|verification|notifications))?$/.test(route) ? (
-            <GlobalSettings section={route.split('/')[2]} />
+            <GlobalSettings section={route.split('/')[2]} fallback={skeleton()} />
           ) : (
             <Card asChild><section className="panel">
               <Empty title={siteId ? '站点不存在' : '页面不存在'}>
@@ -288,9 +289,7 @@ function App() {
               </Button>
             </>
           ) : (
-            <p role="status">
-              <Activity size={18} /> 正在连接工作区…
-            </p>
+            <Skeleton label="正在连接工作区…" shape="detail" rows={2} />
           )}
         </div>
       </main>

@@ -5,6 +5,11 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      typography:
+        description: Capture the account table with native desktop fonts
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -15,6 +20,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  typography:
+    if: github.event_name == 'workflow_dispatch' && inputs.typography
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-web
+      - name: Install Linux CJK fonts
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
+      - name: Capture and check typography
+        working-directory: web
+        shell: bash
+        run: |
+          ./node_modules/.bin/playwright install --with-deps chromium
+          node tests/ui-typography.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typography-${{ runner.os }}
+          path: web/typography/*.png
+          if-no-files-found: error
+
   go:
     name: Go (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -52,6 +85,12 @@ jobs:
         run: go vet ./...
       - name: Test with the race detector
         run: go test -race -count=1 -timeout=5m ./...
+      - name: Test the embedded web UI in Chromium
+        if: runner.os == 'Linux'
+        working-directory: web
+        run: |
+          ./node_modules/.bin/playwright install --with-deps chromium
+          node tests/ui-smoke.mjs
       - name: Build the server and check its entry point
         env:
           CGO_ENABLED: '0'

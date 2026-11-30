@@ -102,12 +102,13 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 	}
 	defer db.DB.Close()
 	config := service.Config{Store: db, Logger: slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level}))}
-	runner := checkin.Runner{
-		Config: config,
-		Client: newapi.New(nil, config.UserAgent),
-	}
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
+	runner := checkin.Runner{
+		Config:  config,
+		Client:  newapi.New(nil, config.UserAgent),
+		Batches: checkin.NewBatches(lifetime),
+	}
 	srv := &http.Server{Handler: api.New(runner, token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return lifetime }}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
@@ -146,6 +147,8 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 	<-refreshed
 	<-notified
 	<-cleaned
+	// Manual batches stop at their next step. Runs left in progress resume through the scheduler after a restart.
+	runner.Batches.Wait()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

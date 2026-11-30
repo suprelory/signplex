@@ -56,7 +56,7 @@ func TestQuotaRewardSnapshotsAndLegacyHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, err := f.HistoryPage(ctx, "", "", "", 30, 0)
+	page, err := f.HistoryPage(ctx, HistoryFilter{}, 30, 0)
 	rows := page.Items
 	if err != nil || len(rows) != 1+len(legacy) || probes.Load() != 2 {
 		t.Fatalf("history rows %d, probes %d, err %v", len(rows), probes.Load(), err)

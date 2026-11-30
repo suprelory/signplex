@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { SettingsActions } from '@/components/settings-form'
 import { lazyView } from '@/components/lazy-view'
+import { Skeleton } from '@/components/loading'
 import { usePolling } from '@/hooks/use-polling'
 
 const ProxiesPanel = lazyView(() => import('./proxies').then(module => ({ default: module.ProxiesPanel })))
@@ -54,7 +55,7 @@ function RequestSettings({ active }: { active: boolean }) {
   const [current, setCurrent] = useState<string | null>(null)
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const saving = ui.busy === 'settings'
+  const saving = ui.busy.has('settings')
   const dirty = draft !== null && draft !== current
   usePolling(async signal => {
     const settings = await api<Settings>('/settings', 'GET', undefined, signal)
@@ -76,7 +77,7 @@ function RequestSettings({ active }: { active: boolean }) {
 
   return <Card asChild><section className="panel settings-card">
     <PanelHead title="请求配置" sub="统一配置所有站点与账号的请求标识" icon={Globe2} />
-    <form className="settings-form" onSubmit={save}>
+    {current === null && !error ? <Skeleton label="正在读取设置…" rows={2} /> : <form className="settings-form" onSubmit={save}>
         <div className="field">
           <label htmlFor="user-agent">User-Agent</label>
           <Textarea
@@ -90,12 +91,11 @@ function RequestSettings({ active }: { active: boolean }) {
             onChange={(event) => setDraft(event.target.value)}
           />
           <div className="settings-field-hint"><small id="user-agent-hint">所有站点和账号共用此值。清空后保存将恢复默认值。</small>
-            <Button variant="link" size="inline" disabled={current === null || !!ui.busy} onClick={() => setDraft('')}>使用默认值</Button>
+            <Button variant="link" size="inline" disabled={current === null || saving} onClick={() => setDraft('')}>使用默认值</Button>
           </div>
         </div>
         {error && <Problem text={error} />}
-        {current === null && !error && <p className="hint" role="status">正在读取设置…</p>}
-        <SettingsActions dirty={dirty} busy={!!ui.busy} reset={() => setDraft(null)} label="保存设置" />
-    </form>
+        <SettingsActions dirty={dirty} busy={saving} reset={() => setDraft(null)} label="保存设置" />
+    </form>}
   </section></Card>
 }

@@ -8,7 +8,7 @@ import type { Account, ProxyConfig, ProxyTestResult, SiteView } from './api'
 import { FormEnd, useSave } from '@/components/form'
 import { LocationValue, useProxyLocations } from './proxy-locations'
 import { Empty, Modal, PanelHead, TextLink } from './ui'
-import { useControls } from '@/stores/ui'
+import { resourceBusy, useControls } from '@/stores/ui'
 import { useProxies, useSites, useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -58,7 +58,7 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
       ui.notify('请先更改引用此代理的站点、账号或通知渠道设置')
       return
     }
-    ui.confirm({ title: '删除代理', description: '删除代理「' + proxy.name + '」及其认证信息？此操作无法撤销。', actionLabel: '确认删除代理', work: async () => {
+    ui.confirm({ resource: '/proxies/' + proxy.proxy_id, title: '删除代理', description: '删除代理「' + proxy.name + '」及其认证信息？此操作无法撤销。', actionLabel: '确认删除代理', work: async () => {
       try {
         await api('/proxies/' + proxy.proxy_id, 'DELETE')
       } catch (err) {
@@ -83,6 +83,7 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
             <TableHeader><TableRow><TableHead>代理</TableHead><TableHead>出口地理位置</TableHead><TableHead>引用账号</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
             <TableBody>{proxies.map(proxy => {
               const references = usage.get(proxy.proxy_id)
+              const busy = resourceBusy(ui.busy, '/proxies/' + proxy.proxy_id)
               const reading = readings[proxy.proxy_id]
               const locating = reading?.revision === proxy.revision && reading.pending
               return (
@@ -98,8 +99,8 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
                     <Button variant="ghost" size="inline" disabled={locating} onClick={() => void load(proxy, true)}>
                       <RefreshCw className={locating ? 'spin' : ''} />{locating ? '定位中' : '刷新位置'}
                     </Button>
-                    <Button variant="ghost" size="inline" onClick={() => ui.open({ kind: 'proxy', proxy })}><Pencil /> 编辑</Button>
-                    <Button variant="ghost" size="inline" disabled={!!ui.busy} onClick={() => remove(proxy)}><Trash2 /> 删除</Button>
+                    <Button variant="ghost" size="inline" disabled={busy} onClick={() => ui.open({ kind: 'proxy', proxy })}><Pencil /> 编辑</Button>
+                    <Button variant="ghost" size="inline" disabled={busy} onClick={() => remove(proxy)}><Trash2 /> 删除</Button>
                   </div></TableCell>
                 </TableRow>
               )
@@ -136,7 +137,7 @@ export function ProxyEditor({ proxy, close, saved }: {
   close: () => void
   saved: (text: string) => void
 }) {
-  const form = useSave(close)
+  const form = useSave(close, proxy ? '/proxies/' + proxy.proxy_id : 'new-proxy')
   const [address, setAddress] = useState('')
   const [target, setTarget] = useState('https://www.cloudflare.com/cdn-cgi/trace')
   const [testing, setTesting] = useState(false)

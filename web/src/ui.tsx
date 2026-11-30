@@ -1,8 +1,8 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowUpRight, Box, Check, CircleAlert, OctagonPause, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { completed, label, sitePath } from './api'
+import { completed, label, needsAttention, sitePath } from './api'
 import type { SiteView } from './api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -65,10 +65,15 @@ export function ListSearch({ label, placeholder, value, onChange }: {
   value: string
   onChange: (value: string) => void
 }) {
+  const composing = useRef(false)
+  const [composition, setComposition] = useState<string | null>(null)
   return (
     <label className="search">
       <Search size={16} />
-      <Input className="min-h-0 border-0 bg-transparent p-0 shadow-none" type="search" aria-label={label} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+      <Input className="min-h-0 border-0 bg-transparent p-0 shadow-none" type="search" aria-label={label} placeholder={placeholder} value={composition ?? value}
+        onCompositionStart={e => { composing.current = true; setComposition(e.currentTarget.value) }}
+        onCompositionEnd={e => { composing.current = false; setComposition(null); onChange(e.currentTarget.value) }}
+        onChange={e => { if (composing.current) setComposition(e.target.value); else if (e.target.value !== value) onChange(e.target.value) }} />
     </label>
   )
 }
@@ -97,14 +102,14 @@ export function Empty({
 export function StateTag({ value, emptyLabel = '未执行' }: { value?: string; emptyLabel?: string }) {
   const tone = completed(value)
     ? 'success'
-    : ['failed', 'needs_action', 'unknown', 'expired'].includes(value ?? '')
+    : value === 'failed' ? 'failure' : needsAttention(value)
       ? 'warning'
       : value
         ? 'info'
         : 'neutral'
   return (
     <Badge variant={tone}>
-      <i className="size-1.5 rounded-full bg-current" />
+      <i className="status-dot size-1.5 rounded-full" />
       {value ? label(value) : emptyLabel}
     </Badge>
   )
@@ -112,7 +117,7 @@ export function StateTag({ value, emptyLabel = '未执行' }: { value?: string; 
 export function Enabled({ on }: { on: boolean }) {
   return (
     <Badge variant={on ? 'success' : 'neutral'}>
-      <i className="size-1.5 rounded-full bg-current" />
+      <i className="status-dot size-1.5 rounded-full" />
       {on ? '已启用' : '已暂停'}
     </Badge>
   )

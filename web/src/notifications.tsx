@@ -1,5 +1,6 @@
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
 import { Card } from '@/components/ui/card'
+import { Skeleton } from '@/components/loading'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, Bell, History, MoreHorizontal, Pencil, Plus, Send, Trash2 } from 'lucide-react'
@@ -96,7 +97,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
     </PanelHead>
     {error && <Problem text={error} />}
     {channelError && <Problem text={channelError} />}
-    {!showHistory && (!loaded ? <p className="notification-intro hint">正在读取通知渠道…</p> : channels.length ? <div className="table-scroll">
+    {!showHistory && (!loaded ? !channelError && <Skeleton label="正在读取通知渠道…" shape="table" rows={3} /> : channels.length ? <div className="table-scroll">
       <Table className="notification-table channel-table"><TableHeader><TableRow><TableHead>渠道</TableHead><TableHead>订阅</TableHead><TableHead>最近投递</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>
         {channels.map(c => <TableRow key={c.id}>
           <TableCell><strong>{c.name}</strong><small>{kinds[c.kind]} · <Enabled on={c.enabled} /></small><small>{c.target_summary}</small></TableCell>
@@ -109,7 +110,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => void act(async () => { await api('/notification-channels/' + c.id, 'PATCH', { revision: c.revision, enabled: !c.enabled }) })}>{c.enabled ? '停用渠道' : '启用渠道'}</DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => ui.confirm({ title: '删除通知渠道', description: '删除通知渠道「' + c.name + '」并取消尚未完成的投递？', actionLabel: '确认删除渠道', work: async () => { await api('/notification-channels/' + c.id + '?revision=' + c.revision, 'DELETE'); ui.notify('通知渠道已删除') } })}><Trash2 />删除渠道</DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onSelect={() => ui.confirm({ resource: '/notification-channels/' + c.id, title: '删除通知渠道', description: '删除通知渠道「' + c.name + '」并取消尚未完成的投递？', actionLabel: '确认删除渠道', work: async () => { await api('/notification-channels/' + c.id + '?revision=' + c.revision, 'DELETE'); ui.notify('通知渠道已删除') } })}><Trash2 />删除渠道</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div></TableCell>
@@ -124,7 +125,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
         <label className="field">任务编号<Input type="number" min="1" value={runID} onChange={e => filter(setRunID, e.target.value)} placeholder="全部任务" /></label>
       </div>
       {historyError && <Problem text={historyError} />}
-      {!page ? <p className="hint" role="status">正在读取投递记录…</p> : page.items.length ? <div className="table-scroll"><Table className="notification-table"><TableHeader><TableRow><TableHead>消息</TableHead><TableHead>状态</TableHead><TableHead>时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{page.items.map(d => <TableRow key={d.id}>
+      {!page ? !historyError && <Skeleton label="正在读取投递记录…" shape="table" rows={paging.pageSize} /> : page.items.length ? <div className="table-scroll"><Table className="notification-table"><TableHeader><TableRow><TableHead>消息</TableHead><TableHead>状态</TableHead><TableHead>时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{page.items.map(d => <TableRow key={d.id}>
         <TableCell><strong>{d.channel_name}</strong><small>{events[d.kind]}{d.run_id && ` · 任务 #${d.run_id}`}</small></TableCell>
         <TableCell data-label="状态">{states[d.state]}<small>{d.attempts} 次尝试{d.http_status && ` · HTTP ${d.http_status}`}</small>{d.error_code && <small>{errorText(d.error_code)}</small>}</TableCell>
         <TableCell data-label="时间">{clock(d.created_at, undefined, true)}{d.state === 'retry_wait' && <small>重试：{clock(d.next_attempt_at, undefined, true)}</small>}</TableCell>
@@ -138,7 +139,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
 }
 
 function ChannelEditor({ channel, sites, close, saved }: { channel?: Channel; sites: SiteView[]; close: () => void; saved: () => void }) {
-  const form = useSave(close)
+  const form = useSave(close, channel ? '/notification-channels/' + channel.id : 'new-channel')
   const proxies = useProxies()
   const [kind, setKind] = useState(channel?.kind ?? 'webhook')
   const [scope, setScope] = useState(channel?.site_scope ?? 'all')
@@ -225,6 +226,6 @@ function DeliveryDetail({ id, close }: { id: string; close: () => void }) {
       </div> : <p className="hint">消息正文已超过保留期限，无法重投。</p>}
       <h3>发送尝试</h3>
       {delivery.history?.length ? <ol className="notification-attempts">{delivery.history.map(a => <li key={a.attempt_no}><strong>第 {a.attempt_no} 次 · {clock(a.started_at, undefined, true)}</strong><small>{a.finished_at ? a.error_code ? errorText(a.error_code) : '成功' : '发送中'}{a.http_status && ` · HTTP ${a.http_status}`}{a.provider_message_id && ` · 平台消息 ${a.provider_message_id}`}</small></li>)}</ol> : <p className="hint">等待后台发送。</p>}
-    </> : !error && <p className="hint">正在读取…</p>}
+    </> : !error && <Skeleton label="正在读取投递详情…" shape="detail" rows={5} />}
   </div></Modal>
 }
