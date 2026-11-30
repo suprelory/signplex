@@ -95,7 +95,7 @@ export function History() {
         void refresh({ invalidate: false })
       }} />
     </PageHead>
-    <Card asChild><section className="panel">
+    <Card asChild><section className="panel history-panel">
       <PanelHead title="签到记录" icon={ClipboardList}>
         {stale && !error && <span className="history-loading" role="status"><LoaderCircle className="spin" size={16} />正在更新记录…</span>}
       </PanelHead>

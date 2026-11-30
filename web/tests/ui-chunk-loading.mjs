@@ -44,7 +44,7 @@ export async function checkChunkLoading(browser, baseURL, adminToken) {
     await page.route('**' + replacement, route => route.continue({ url: new URL(entry, baseURL).href }))
     await page.route('**/assets/history-*.js', route => reloads ? route.continue() : route.abort())
     await page.evaluate(() => { location.hash = '/runs' })
-    await page.getByRole('heading', { name: '执行记录', exact: true }).waitFor()
+    await page.getByRole('heading', { name: '签到记录', exact: true }).waitFor()
     assert.equal(probes, 1)
     assert.equal(reloads, 1)
     assert.equal(await page.locator('script[type="module"][src]').getAttribute('src'), replacement)

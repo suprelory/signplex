@@ -805,7 +805,11 @@ a.identity:hover strong {
 .attention-panel .head-actions { margin-left: auto; }
 .attention-identity { display: grid; min-width: 0; gap: 3px; }
 .panel-note { padding: 14px 22px; color: var(--muted-foreground); }
-.history-loading { display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 12px; }
+.history-panel .panel-heading { position: relative; }
+.history-loading {
+  position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+  display: inline-flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 12px;
+}
 .history-error { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; }
 .history-results[data-stale='true'] { opacity: .6; }
 .history-filters label { white-space: nowrap; }
@@ -1421,7 +1425,7 @@ form > .problem,
     gap: 3px;
     border-radius: var(--input-radius);
     padding: 5px 2px;
-    font-size: 11px;
+    font-size: 12px;
     color: #797486;
   }
   .mobile-nav a.active {
@@ -1442,6 +1446,8 @@ form > .problem,
     width: 29px;
     height: 29px;
   }
+  .range, .legend span, .x-tick, .y-axis, .identity small, .agenda small,
+  .account-head small, .metric small, th { font-size: 12px; }
   .crumb {
     display: none;
   }
@@ -1473,7 +1479,7 @@ form > .problem,
     min-width: 0;
   }
   .date {
-    font-size: 10px;
+    font-size: 12px;
     gap: 4px;
   }
   .date svg {
@@ -1501,7 +1507,7 @@ form > .problem,
     height: 15px;
   }
   .metric h2 {
-    font-size: 11px;
+    font-size: 12px;
   }
   .metric-value {
     font-size: 26px;
@@ -1509,7 +1515,6 @@ form > .problem,
   }
   .metric small {
     position: static;
-    font-size: 9px;
     margin-top: 4px;
   }
   .dashboard-grid {
@@ -1609,7 +1614,7 @@ form > .problem,
     content: attr(data-label);
     display: block;
     color: var(--muted-foreground);
-    font-size: 11px;
+    font-size: 12px;
     margin-bottom: 3px;
   }
   .accounts-table .account-action {
@@ -1634,9 +1639,6 @@ form > .problem,
   .pager {
     padding: 12px;
   }
-  .date, .metric h2, .metric small, .mobile-nav a, .range, .legend span, .x-tick, .y-axis,
-  .identity small, .agenda small, .account-head small, th,
-  :is(.accounts-table, .proxy-table) td[data-label]::before { font-size: 12px; }
   .attention-panel .head-actions { width: 100%; margin-left: 0; gap: 4px; }
   .attention-panel ul { padding-inline: 14px; }
   .filter-sheet-fields { display: grid; padding: 0; }

@@ -69,6 +69,7 @@ try {
   // Native validation and Radix's form input must agree on the HTTP consent value.
   await page.getByRole('button', { name: '添加站点', exact: true }).click()
   const dialog = page.getByRole('dialog')
+  assert.equal(await dialog.locator('form :is(input, select, textarea)').first().getAttribute('id'), 'site-kind')
   await dialog.getByLabel('站点名称', { exact: true }).fill('组件回归站点')
   await dialog.getByLabel('站点地址', { exact: true }).fill('http://ui-test.invalid')
   await dialog.getByRole('button', { name: 'Cron', exact: true }).click()
@@ -145,6 +146,17 @@ try {
     const trigger = page.getByRole('button', { name: button, exact: true })
     await trigger.click()
     await dialog.waitFor()
+    if (route === '/sites') {
+      await dialog.getByLabel('站点类型', { exact: true }).selectOption('custom-http')
+      const submit = dialog.getByRole('button', { name: '创建站点', exact: true })
+      for (const scrollTop of [0, 300]) {
+        await dialog.evaluate((el, offset) => { el.scrollTop = offset }, scrollTop)
+        const rect = await submit.boundingBox()
+        const frame = await dialog.boundingBox()
+        assert.ok(rect.y >= frame.y && rect.y + rect.height <= frame.y + frame.height + 1)
+      }
+      await dialog.evaluate(el => { el.scrollTop = 0 })
+    }
     const box = await dialog.boundingBox()
     assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 391 && box.y + box.height <= 845)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)

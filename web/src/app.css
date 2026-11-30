@@ -15,7 +15,8 @@
 
 @layer utilities {
   @media (max-width: 800px) {
-    input[data-slot], select[data-slot], textarea[data-slot] { font-size: 16px; }
+    input:not([type='checkbox']):not([type='radio']), select, textarea { font-size: 16px; }
+    select[data-slot], textarea[data-slot] { font-size: 16px; }
   }
 }
 

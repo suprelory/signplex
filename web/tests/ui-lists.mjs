@@ -73,13 +73,15 @@ export async function checkLists(browser, baseURL) {
     await page.goto('/#/runs')
     await page.getByText('历史账号 1', { exact: true }).waitFor()
     const pager = page.getByRole('navigation', { name: '分页' })
-    const y = (await pager.boundingBox()).y
+    const pagerOffset = () => pager.evaluate(el => el.getBoundingClientRect().top - el.closest('section').getBoundingClientRect().top)
+    const y = await pagerOffset()
     hold = Promise.withResolvers()
     await pager.getByRole('button', { name: '下一页' }).click()
     await page.getByText('正在更新记录…').waitFor()
     assert.ok(await page.getByText('历史账号 1', { exact: true }).isVisible())
     assert.ok(await page.locator('.history-results').evaluate(e => e.inert))
-    assert.ok(Math.abs(y - (await pager.boundingBox()).y) <= 1)
+    const pendingY = await pagerOffset()
+    assert.ok(Math.abs(y - pendingY) <= 1, `pager moved within panel from ${y} to ${pendingY}`)
     hold.resolve(); hold = null
     await page.getByText('历史账号 11', { exact: true }).waitFor()
 

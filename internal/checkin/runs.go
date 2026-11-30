@@ -99,29 +99,33 @@ func (r Run) Complete() bool {
 	return r.State == "signed" || r.State == "already_signed" || r.State == "confirmed"
 }
 
-func historyWhere(site, account, day, state string, id int64) (string, []any, error) {
+type HistoryFilter struct {
+	SiteID, AccountID, Day, State string
+}
+
+func historyWhere(filter HistoryFilter, id int64) (string, []any, error) {
 	var conditions []string
 	var args []any
-	if site != "" {
+	if filter.SiteID != "" {
 		conditions = append(conditions, "r.account_id IN (SELECT id FROM accounts WHERE site_id=?)")
-		args = append(args, site)
+		args = append(args, filter.SiteID)
 	}
-	if account != "" {
+	if filter.AccountID != "" {
 		conditions = append(conditions, "r.account_id=?")
-		args = append(args, account)
+		args = append(args, filter.AccountID)
 	}
-	if day != "" {
-		if _, err := time.Parse(time.DateOnly, day); err != nil {
+	if filter.Day != "" {
+		if _, err := time.Parse(time.DateOnly, filter.Day); err != nil {
 			return "", nil, service.InvalidInput("日期格式应为 YYYY-MM-DD")
 		}
 		conditions = append(conditions, "r.target_day=?")
-		args = append(args, day)
+		args = append(args, filter.Day)
 	}
-	if state != "" {
-		switch state {
+	if filter.State != "" {
+		switch filter.State {
 		case "pending", "checking", "submitting", "verifying", "signed", "already_signed", "confirmed", "failed", "needs_action", "unknown", "expired":
 			conditions = append(conditions, "r.state=?")
-			args = append(args, state)
+			args = append(args, filter.State)
 		default:
 			return "", nil, service.InvalidInput("签到状态无效")
 		}
@@ -161,9 +165,9 @@ type RunPage struct {
 	HasMore bool  `json:"has_more"`
 }
 
-func (w Runner) HistoryPage(ctx context.Context, site, account, day, state string, limit, offset int) (RunPage, error) {
+func (w Runner) HistoryPage(ctx context.Context, filter HistoryFilter, limit, offset int) (RunPage, error) {
 	var page RunPage
-	where, args, err := historyWhere(site, account, day, state, 0)
+	where, args, err := historyWhere(filter, 0)
 	if err != nil {
 		return page, err
 	}
@@ -189,7 +193,7 @@ func (w Runner) HistoryPage(ctx context.Context, site, account, day, state strin
 }
 
 func (w Runner) History(ctx context.Context, site, account, day string, id int64) ([]Run, error) {
-	where, args, err := historyWhere(site, account, day, "", id)
+	where, args, err := historyWhere(HistoryFilter{SiteID: site, AccountID: account, Day: day}, id)
 	if err != nil {
 		return nil, err
 	}
