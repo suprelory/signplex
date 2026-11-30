@@ -12,7 +12,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     await page.goto('/#/sites')
     const add = page.getByRole('button', { name: '添加站点', exact: true })
     await add.waitFor()
-    assert.ok(![...scripts].some(path => /\/(editors|settings|history|proxies|accounts)-/.test(path)))
+    assert.ok(![...scripts].some(path => /\/(editors|settings|history|proxies|accounts|site-detail|resource-menu)-/.test(path)))
     const initial = await page.evaluate(paths => performance.getEntriesByType('resource')
       .filter(entry => paths.includes(new URL(entry.name).pathname))
       .map(entry => ({ encoded: entry.encodedBodySize, decoded: entry.decodedBodySize })), [...scripts])

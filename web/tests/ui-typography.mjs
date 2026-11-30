@@ -42,6 +42,7 @@ try {
     const centers = []
     const texts = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT)
     while (texts.nextNode()) {
+      if (texts.currentNode.parentElement.closest('[aria-hidden="true"]')) continue
       const range = document.createRange()
       range.selectNodeContents(texts.currentNode)
       for (const rect of range.getClientRects()) {

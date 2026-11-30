@@ -7,11 +7,12 @@ export async function checkLists(browser, baseURL) {
     page.setDefaultTimeout(10000)
     const errors = []
     page.on('pageerror', error => errors.push(String(error)))
-    const account = { account_id: 'a', name: '备用账号和个人工作区'.repeat(4), enabled: true, site_id: 's', proxy_id: '', credential_version: 1, last_run_at: null, next_due_at: null }
+    const now = Math.floor(Date.now() / 1000)
+    const account = { account_id: 'a', name: '备用账号和个人工作区'.repeat(4), enabled: true, site_id: 's', proxy_id: '', credential_version: 1, last_run_at: now - 400, next_due_at: now + 7500 }
     const site = { site_id: 's', name: 'AgentRouter 实验室'.repeat(5), base_url: 'https://very-long-subdomain.example/sites/long-path',
       timezone: 'UTC', kind: 'new-api', proxy_id: '', default_cron: '0 8 * * *', random_delay_minutes: 0, enabled: true,
       accounts: [account, { ...account, account_id: 'b', name: '已签账号' }], today: { a: 'failed', b: 'signed' }, today_run_ids: { a: 11, b: 2 } }
-    const overview = { as_of: 1, sites: [site], balances: {}, proxies: [], activity: Array.from({ length: 7 }, () => ({ total: 2, completed: 1 })) }
+    const overview = { as_of: now, sites: [site], balances: { a: { balance_usd: '12.50', balance_at: now, rate_source: 'site' } }, proxies: [], activity: Array.from({ length: 7 }, () => ({ total: 2, completed: 1 })) }
     const runs = Array.from({ length: 21 }, (_, i) => ({ run_id: i + 1, account_id: 'a', account_name: '历史账号 ' + (i + 1), site_id: 's', site_kind: 'new-api',
       target_day: '2026-11-30', timezone: 'UTC', first_trigger: 'manual', state: i === 10 ? 'failed' : 'signed', reward_value: null, next_try_at: null }))
     let hold, fail = false, checks = 0
@@ -38,13 +39,35 @@ export async function checkLists(browser, baseURL) {
     assert.equal(await table.locator('tbody tr').count(), 2)
     assert.equal(await page.getByRole('navigation', { name: '分页' }).count(), 0)
     const clipped = await table.locator('tr').filter({ hasText: account.name }).locator('[title]').evaluateAll(elements =>
-      elements.filter(e => e.matches('strong, small')).map(e => ({
+      elements.filter(e => e.matches('.account-name, .account-site-text > *')).map(e => ({
         full: e.title === e.textContent, clipped: e.scrollWidth > e.clientWidth,
         single: getComputedStyle(e).whiteSpace === 'nowrap', ellipsis: getComputedStyle(e).textOverflow === 'ellipsis',
       })))
     assert.equal(clipped.length, 3)
     assert.ok(clipped.every(c => c.full && c.clipped && c.single && c.ellipsis))
     assert.ok(await table.evaluate(e => e.parentElement.scrollWidth <= e.parentElement.clientWidth + 1))
+    const row = table.locator('tbody tr').filter({ hasText: account.name })
+    const balance = row.getByRole('button', { name: /余额明细/ })
+    await balance.click()
+    await page.locator('[popover]:popover-open').filter({ hasText: '站点公布比例' }).waitFor()
+    await page.keyboard.press('Escape')
+    const relative = row.locator('[data-label="下次运行时间"] button')
+    assert.match(await relative.innerText(), /2\s*小时后/)
+    await relative.press('Enter')
+    await page.locator('[popover]:popover-open').filter({ hasText: 'UTC' }).waitFor()
+    await page.keyboard.press('Escape')
+    assert.equal(await row.getByRole('button', { name: /删除/ }).count(), 0)
+    const motion = () => row.evaluate(el => [el, document.querySelector('.page-heading')].map(node => getComputedStyle(node).animationName))
+    assert.deepEqual(await motion(), ['none', 'none'])
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    assert.deepEqual(await motion(), ['row-enter', 'page-enter'])
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const more = row.getByRole('button', { name: /更多操作/ })
+    await more.click()
+    await page.getByRole('menuitem', { name: '编辑签到计划' }).click()
+    await page.getByRole('dialog').waitFor()
+    await page.keyboard.press('Escape')
+    await more.and(page.locator(':focus')).waitFor()
     const search = page.getByRole('searchbox', { name: '搜索账号' })
     await search.dispatchEvent('compositionstart')
     await search.fill('beiyong')
@@ -72,6 +95,7 @@ export async function checkLists(browser, baseURL) {
 
     await page.goto('/#/runs')
     await page.getByText('历史账号 1', { exact: true }).waitFor()
+    const historyLength = await page.evaluate(() => history.length)
     const pager = page.getByRole('navigation', { name: '分页' })
     const pagerOffset = () => pager.evaluate(el => el.getBoundingClientRect().top - el.closest('section').getBoundingClientRect().top)
     const y = await pagerOffset()
@@ -84,6 +108,8 @@ export async function checkLists(browser, baseURL) {
     assert.ok(Math.abs(y - pendingY) <= 1, `pager moved within panel from ${y} to ${pendingY}`)
     hold.resolve(); hold = null
     await page.getByText('历史账号 11', { exact: true }).waitFor()
+    assert.match(page.url(), /[?&]page=2/)
+    assert.equal(await page.evaluate(() => history.length), historyLength)
 
     await page.setViewportSize({ width: 390, height: 844 })
     const detail = page.getByRole('table', { name: '签到记录' }).getByRole('button', { name: '详情' }).first()
@@ -110,6 +136,27 @@ export async function checkLists(browser, baseURL) {
     await pager.waitFor({ state: 'detached' })
     assert.equal(await page.locator('.history-table tbody tr').count(), 1)
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    assert.match(page.url(), /[?&]state=failed/)
+    assert.equal(await page.evaluate(() => history.length), historyLength)
+    const filteredURL = page.url()
+    await page.reload()
+    await page.getByText('历史账号 11', { exact: true }).waitFor()
+    await page.goto('/#/accounts')
+    await page.goBack()
+    await page.getByRole('button', { name: '筛选（1）' }).waitFor()
+    assert.equal(page.url(), filteredURL)
+    await page.goForward()
+    await table.waitFor()
+    await page.goto('/#/runs?page=99')
+    await page.getByText('历史账号 21', { exact: true }).waitFor()
+    assert.match(page.url(), /page=3/)
+    await pager.getByLabel('每页条数').selectOption('20')
+    await page.getByText('历史账号 1', { exact: true }).waitFor()
+    assert.match(page.url(), /size=20/)
+    await page.goto('/#/runs')
+    await page.reload()
+    assert.equal(await pager.getByLabel('每页条数').inputValue(), '20')
+    assert.equal(await page.locator('.history-table tbody tr').count(), 20)
     assert.deepEqual(errors, [])
     console.log('PASS: account truncation, IME and status counts, attention actions, stable history paging, mobile filters, detail and retry')
   } finally {

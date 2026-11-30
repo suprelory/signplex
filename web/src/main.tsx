@@ -34,7 +34,7 @@ import { routePath, useRoutePath } from '@/lib/route'
 
 const Dashboard = lazyView(() => import('./dashboard').then(module => ({ default: module.Dashboard })))
 const Sites = lazyView(() => import('./sites').then(module => ({ default: module.Sites })))
-const SiteDetail = lazyView(() => import('./sites').then(module => ({ default: module.SiteDetail })))
+const SiteDetail = lazyView(() => import('./site-detail').then(module => ({ default: module.SiteDetail })))
 const Accounts = lazyView(() => import('./accounts').then(module => ({ default: module.Accounts })))
 const History = lazyView(() => import('./history').then(module => ({ default: module.History })))
 const GlobalSettings = lazyView(() => import('./settings').then(module => ({ default: module.GlobalSettings })))

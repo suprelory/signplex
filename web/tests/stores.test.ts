@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
-import { api } from '../src/api'
+import { api, clock } from '../src/api'
 import { useSessionStore } from '../src/stores/session'
 import { useUIStore } from '../src/stores/ui'
 import { useWorkspaceStore } from '../src/stores/workspace'
@@ -30,6 +30,39 @@ afterEach(() => {
 })
 
 describe('workspace requests', () => {
+  it('keeps the refresh button available during a poll and busy throughout its manual replacement', async () => {
+    const { reset, poll, refresh } = useWorkspaceStore.getState()
+    reset(true)
+    fetchMock.mockResolvedValueOnce(Response.json(overview()))
+    await refresh()
+    const background = deferred<Response>(), manual = deferred<Response>()
+    fetchMock.mockReturnValueOnce(background.promise).mockReturnValueOnce(manual.promise)
+    const polling = poll(new AbortController().signal)
+    expect(useWorkspaceStore.getState().loading).toBe(false)
+    const refreshing = refresh()
+    background.resolve(Response.json(overview(2)))
+    await polling
+    expect(useWorkspaceStore.getState().loading).toBe(true)
+    manual.resolve(Response.json(overview(3)))
+    await refreshing
+    expect(useWorkspaceStore.getState()).toMatchObject({ data: overview(3), loading: false })
+  })
+
+  it('reuses time formatters per zone and date detail, including unsupported zones', () => {
+    const constructor = vi.spyOn(Intl, 'DateTimeFormat')
+    try {
+      const at = 1796025600
+      const full = clock(at, 'Asia/Shanghai', 'full')
+      expect(clock(at, 'Asia/Shanghai', 'full')).toBe(full)
+      expect(clock(at, 'Asia/Shanghai')).not.toBe(full)
+      expect(constructor).toHaveBeenCalledTimes(2)
+      const utc = clock(at, 'UTC', true)
+      expect(clock(at, 'Example/Invalid', true)).toBe(utc + ' UTC')
+      expect(clock(at + 60, 'Example/Invalid', true)).toMatch(/ UTC$/)
+      expect(constructor).toHaveBeenCalledTimes(4)
+    } finally { constructor.mockRestore() }
+  })
+
   it('polls every four seconds for manual or observed runs and slows down after completion', async () => {
     const { poll, reset } = useWorkspaceStore.getState()
     reset(true)
