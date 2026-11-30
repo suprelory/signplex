@@ -5,6 +5,11 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      typography:
+        description: Capture the account table with native desktop fonts
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -15,6 +20,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  typography:
+    if: github.event_name == 'workflow_dispatch' && inputs.typography
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-web
+      - name: Install Linux CJK fonts
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
+      - name: Capture and check typography
+        working-directory: web
+        shell: bash
+        run: |
+          ./node_modules/.bin/playwright install --with-deps chromium
+          node tests/ui-typography.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: typography-${{ runner.os }}
+          path: web/typography/*.png
+          if-no-files-found: error
+
   go:
     name: Go (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

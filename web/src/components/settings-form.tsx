@@ -18,7 +18,7 @@ export function SettingsActions({ dirty, busy, reset, label = '保存修改' }: 
 
 export function SettingsDetails({ title, children }: { title: string; children: ReactNode }) {
   return <Collapsible className="settings-details">
-    <CollapsibleTrigger asChild><Button variant="ghost" className="settings-details-trigger min-h-9 px-0 text-[13px]"><ChevronDown />{title}</Button></CollapsibleTrigger>
+    <CollapsibleTrigger asChild><Button variant="ghost" className="settings-details-trigger min-h-9 px-0"><ChevronDown />{title}</Button></CollapsibleTrigger>
     <CollapsibleContent className="settings-details-content">{children}</CollapsibleContent>
   </Collapsible>
 }

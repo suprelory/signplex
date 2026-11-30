@@ -19,10 +19,11 @@ export function usePagination(total?: number, params?: URLSearchParams) {
   const [localPage, setLocalPage] = useState(1)
   const [localSize, setSize] = useState(preferredSize)
   const rawPage = params?.get('page')
-  const number = Number(rawPage)
-  const requestedPage = params ? (Number.isSafeInteger(number * 100) && number >= 1 && Number.isInteger(number) ? number : 1) : localPage
   const urlSize = Number(params?.get('size'))
   const pageSize = pageSizes.includes(urlSize) ? urlSize : localSize
+  const fromURL = Number(rawPage)
+  const validPage = Number.isSafeInteger(fromURL) && fromURL > 0 && Number.isSafeInteger((fromURL - 1) * pageSize)
+  const requestedPage = params ? (validPage ? fromURL : 1) : localPage
   const pageCount = total === undefined ? requestedPage : Math.max(1, Math.ceil(total / pageSize))
   const page = Math.min(requestedPage, pageCount)
 
