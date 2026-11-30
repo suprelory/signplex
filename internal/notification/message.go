@@ -123,7 +123,7 @@ func safeRun(r RunView, hide bool) RunView {
 		r.RewardValue = nil
 	}
 	switch r.RewardSource {
-	case "quota_usd", "custom_usd", "custom_raw", "quota", "current_rate_usd", "balance_estimate_usd", "status", "receipt":
+	case "quota_usd", "custom_usd", "custom_raw", "quota", "current_rate_usd", "status", "receipt":
 	default:
 		r.RewardValue = nil
 		r.RewardSource = ""
@@ -144,7 +144,7 @@ var reasons = map[string]string{
 	"verification_failed": "验证未通过", "verification_unavailable": "验证平台不可用", "verification_timeout": "验证超时",
 	"invalid_response": "原站响应无法识别", "custom_response_conflict": "响应条件冲突", "password_rejected": "登录凭据被拒绝",
 	"session_expired": "会话已失效", "login_receipt": "登录回执已确认", "config_changed": "站点配置已变更",
-	"remote_user_id_required": "需要填写站点用户 ID", "anyrouter_cookie_required": "需要更新 Cookie", "token_rejected": "访问令牌被拒绝",
+	"remote_user_id_required": "需要填写站点用户 ID", "token_rejected": "访问令牌被拒绝",
 }
 
 func safeReason(s string) string {
@@ -276,7 +276,7 @@ func rewardText(r RunView) string {
 	switch r.RewardSource {
 	case "quota_usd", "custom_usd":
 		return " · $" + *r.RewardValue
-	case "current_rate_usd", "balance_estimate_usd":
+	case "current_rate_usd":
 		return " · 估算 $" + *r.RewardValue
 	case "quota":
 		return " · " + *r.RewardValue + " quota"

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"signplex/internal/checkinrule"
 	"signplex/internal/customhttp"
 	"signplex/internal/outbound"
-	"signplex/internal/routersession"
 	"signplex/internal/secret"
 )
 
@@ -23,8 +21,8 @@ func (c Config) sealCredentials(site Site, a *Account, input AccountTokens) (box
 	if input.CustomCredentials != nil {
 		return nil, nil, InvalidInput("自定义凭据仅用于自定义 HTTP 账号")
 	}
-	if input.AccessToken != nil {
-		return nil, nil, InvalidInput("access_token 字段已停用；AnyRouter 请填写 Cookie 和站点用户 ID")
+	if input.AccessToken != nil && site.Kind != anyrouter.Kind {
+		return nil, nil, InvalidInput("access_token 字段仅用于 AnyRouter")
 	}
 	if site.Kind == agentrouter.Kind {
 		return c.sealAgentCredentials(*a, input)
@@ -33,19 +31,18 @@ func (c Config) sealCredentials(site Site, a *Account, input AccountTokens) (box
 		return nil, nil, InvalidInput("只有 AgentRouter 账号使用用户名和密码")
 	}
 	if site.Kind == anyrouter.Kind {
-		if input.Token != "" || input.AccessToken != nil || input.Refresh != "" || input.AuthToken != "" || input.ExpiresAt != nil {
-			return nil, nil, InvalidInput("AnyRouter 账号仅接受 Cookie，格式为 session=xxx")
+		if input.Token != "" || input.Refresh != "" || input.AuthToken != "" || input.ExpiresAt != nil || input.AccessToken == nil {
+			return nil, nil, InvalidInput("AnyRouter 请填写个人设置中的 Access Token")
 		}
 		if a.RemoteUserID <= 0 {
 			return nil, nil, InvalidInput("AnyRouter 账号必须填写站点用户 ID（New-Api-User）")
 		}
-		credential, err := anyrouter.ParseCredential(input.Cookie)
+		credential, err := anyrouter.ParseAccessToken(*input.AccessToken)
 		if err != nil {
 			return nil, nil, InvalidInput(err.Error())
 		}
-		a.AnyRouterAuth = anyrouter.CookieAuth
-		box, fingerprint = c.sealCookieState(*a, credential.Cookies)
-		return box, fingerprint, nil
+		scope := "anyrouter/access-token/" + site.ID
+		return c.Vault.Seal(scope, a.ID, credential.Token), c.Vault.Fingerprint(scope, credential.Token), nil
 	}
 	token, err := input.access(site.Kind)
 	if err != nil {
@@ -54,23 +51,12 @@ func (c Config) sealCredentials(site Site, a *Account, input AccountTokens) (box
 	return c.Vault.Seal(site.ID, a.ID, token), c.Vault.Fingerprint(site.ID, token), nil
 }
 
-func (c Config) sealCookieState(a Account, state routersession.State) ([]byte, []byte) {
-	scope := "cookie/" + a.SiteID
-	raw := state.Encode()
-	fpScope := scope
-	// Two accounts whose upstream cleared every cookie can both retain the deletion.
-	if len(state) == 0 {
-		fpScope += "/" + a.ID
-	}
-	return c.Vault.Seal(scope, a.ID, raw), c.Vault.Fingerprint(fpScope, raw)
-}
-
 func (c Config) importAnyRouterSession(ctx context.Context, tx *sql.Tx, a *Account) error {
 	now := c.Now().Unix()
-	a.CookieUpdated, a.CookieStatus = &now, "unverified"
-	_, err := tx.ExecContext(ctx, `INSERT INTO anyrouter_sessions(account_id,updated_at,auth_mode,reason) VALUES (?,?,?,'unverified')
- ON CONFLICT(account_id) DO UPDATE SET updated_at=excluded.updated_at,auth_mode=excluded.auth_mode,revision=revision+1,reason='unverified',
- owner=NULL,lease_until=NULL,needs_credentials=0`, a.ID, now, a.AnyRouterAuth)
+	a.CredentialUpdated, a.SessionStatus = &now, "unverified"
+	_, err := tx.ExecContext(ctx, `INSERT INTO anyrouter_sessions(account_id,updated_at,reason) VALUES (?,?,'unverified')
+ ON CONFLICT(account_id) DO UPDATE SET updated_at=excluded.updated_at,revision=revision+1,reason='unverified',
+ owner=NULL,lease_until=NULL,needs_credentials=0`, a.ID, now)
 	return err
 }
 
@@ -82,31 +68,6 @@ type AnyRouterSession struct {
 	verifiedID int64 // Identity confirmed by /self during this operation.
 	client     *anyrouter.Client
 }
-
-func cookieFailure(code string) *outbound.Failure { return &outbound.Failure{Code: code} }
-
-func sessionWrite(res sql.Result, err error) error {
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n != 1 {
-		return cookieFailure("credential_changed")
-	}
-	return err
-}
-func cookieError(err error) *outbound.Failure {
-	if err == nil {
-		return nil
-	}
-	var f *outbound.Failure
-	if errors.As(err, &f) {
-		return f
-	}
-	return cookieFailure("session_unavailable")
-}
-
-const cookieLeaseSeconds = 45
 
 func (c Config) OpenAnyRouterSession(ctx context.Context, site Site, a Account, route outbound.Route) (*AnyRouterSession, *outbound.Failure) {
 	s := &AnyRouterSession{config: c, account: a, owner: secret.ID()}
@@ -120,39 +81,37 @@ func (c Config) OpenAnyRouterSession(ctx context.Context, site Site, a Account, 
 				return err
 			}
 			if current.Version != a.Version {
-				return cookieFailure("credential_changed")
-			}
-			if current.AnyRouterAuth != anyrouter.CookieAuth {
-				return cookieFailure("anyrouter_cookie_required")
+				return sessionFailure("credential_changed")
 			}
 			if current.RemoteUserID <= 0 {
-				return cookieFailure("remote_user_id_required")
+				return sessionFailure("remote_user_id_required")
 			}
 			if current.NeedsCredentials {
-				return cookieFailure(current.CookieStatus)
+				return sessionFailure(current.SessionStatus)
 			}
 			now := c.Now().Unix()
 			err = tx.QueryRowContext(ctx, `UPDATE anyrouter_sessions SET owner=?,lease_until=?
- WHERE account_id=? AND COALESCE(lease_until,0)<=? RETURNING revision`, s.owner, now+cookieLeaseSeconds, a.ID, now).Scan(&s.revision)
+ WHERE account_id=? AND COALESCE(lease_until,0)<=? RETURNING revision`, s.owner, now+sessionLeaseSeconds, a.ID, now).Scan(&s.revision)
 			if errors.Is(err, sql.ErrNoRows) {
-				return cookieFailure("session_busy")
+				return sessionFailure("session_busy")
 			}
 			if err != nil {
 				return err
 			}
-			raw, err := c.Vault.Token("cookie/"+site.ID, a.ID, current.Box)
-			if err != nil || raw == "" {
-				return cookieFailure("credential_unreadable")
+			raw, err := c.Vault.Token("anyrouter/access-token/"+site.ID, a.ID, current.Box)
+			if err != nil {
+				return sessionFailure("credential_unreadable")
 			}
-			if json.Unmarshal([]byte(raw), &credential.Cookies) != nil {
-				return cookieFailure("credential_unreadable")
+			credential, err = anyrouter.ParseAccessToken(raw)
+			if err != nil {
+				return sessionFailure("credential_unreadable")
 			}
 			s.account = current
 			return nil
 		})
-		f := cookieError(err)
+		f := sessionError(err)
 		if f == nil {
-			s.client = anyrouter.New(site.BaseURL, route, credential, c.UserAgent, c.Now, s.renew, s.save)
+			s.client = anyrouter.New(site.BaseURL, route, credential, c.UserAgent, c.Now, s.renew)
 			return s, nil
 		}
 		if f.Code != "session_busy" {
@@ -172,40 +131,18 @@ func (s *AnyRouterSession) Close(ctx context.Context) {
 	_, _ = s.config.DB.ExecContext(context.WithoutCancel(ctx), "UPDATE anyrouter_sessions SET owner=NULL,lease_until=NULL WHERE account_id=? AND owner=?", s.account.ID, s.owner)
 }
 
-const cookieFence = ` WHERE account_id=? AND owner=? AND revision=? AND lease_until>? AND
- EXISTS(SELECT 1 FROM accounts WHERE id=account_id AND credential_version=?)`
-
 func (s *AnyRouterSession) update(ctx context.Context, tx *sql.Tx, fields string, args ...any) error {
 	args = append(args, s.account.ID, s.owner, s.revision, s.config.Now().Unix(), s.account.Version)
-	return sessionWrite(tx.ExecContext(ctx, "UPDATE anyrouter_sessions SET "+fields+cookieFence, args...))
+	return sessionWrite(tx.ExecContext(ctx, "UPDATE anyrouter_sessions SET "+fields+sessionFence, args...))
 }
 
 // Fence is also checked in the transaction that records each POST.
 func (s *AnyRouterSession) Fence(ctx context.Context, tx *sql.Tx) error {
-	return s.update(ctx, tx, "lease_until=?", s.config.Now().Unix()+cookieLeaseSeconds)
+	return s.update(ctx, tx, "lease_until=?", s.config.Now().Unix()+sessionLeaseSeconds)
 }
 
 func (s *AnyRouterSession) renew(ctx context.Context) *outbound.Failure {
-	return cookieError(s.config.Write(ctx, func(tx *sql.Tx) error { return s.Fence(ctx, tx) }))
-}
-
-func (s *AnyRouterSession) save(ctx context.Context, state routersession.State) *outbound.Failure {
-	box, fp := s.config.sealCookieState(s.account, state)
-	err := s.config.Write(ctx, func(tx *sql.Tx) error {
-		if err := s.update(ctx, tx, "revision=revision+1,updated_at=?", s.config.Now().Unix()); err != nil {
-			return err
-		}
-		// A logout can leave the same non-authentication cookies on multiple accounts.
-		// Still persist the deletion, even when another account already owns that fingerprint.
-		scoped := s.config.Vault.Fingerprint("cookie/"+s.account.SiteID+"/"+s.account.ID, state.Encode())
-		return sessionWrite(tx.ExecContext(ctx, `UPDATE accounts SET token_box=?,token_fingerprint=CASE
- WHEN EXISTS(SELECT 1 FROM accounts WHERE site_id=? AND id<>? AND token_fingerprint=?) THEN ? ELSE ? END
- WHERE id=? AND credential_version=?`, box, s.account.SiteID, s.account.ID, fp, scoped, fp, s.account.ID, s.account.Version))
-	})
-	if err == nil {
-		s.revision++
-	}
-	return cookieError(err)
+	return sessionError(s.config.Write(ctx, func(tx *sql.Tx) error { return s.Fence(ctx, tx) }))
 }
 
 func (s *AnyRouterSession) recordFailure(ctx context.Context, f *outbound.Failure) *outbound.Failure {
@@ -213,14 +150,14 @@ func (s *AnyRouterSession) recordFailure(ctx context.Context, f *outbound.Failur
 		return nil
 	}
 	switch f.Code {
-	case "auth_invalid", "session_invalid", "cookie_missing", "identity_changed", "interaction_required", "remote_user_id_required", "remote_user_id_invalid":
-		needs := f.Code == "auth_invalid" || f.Code == "session_invalid" || f.Code == "cookie_missing" || f.Code == "identity_changed" && s.account.VerifiedUserID != 0
+	case "auth_invalid", "identity_changed", "interaction_required", "remote_user_id_required", "remote_user_id_invalid":
+		needs := f.Code == "auth_invalid" || f.Code == "identity_changed" && s.account.VerifiedUserID != 0
 		ctx = context.WithoutCancel(ctx)
 		err := s.config.Write(ctx, func(tx *sql.Tx) error {
 			return s.update(ctx, tx, "reason=?,needs_credentials=?", f.Code, needs)
 		})
 		if err != nil {
-			return cookieError(err)
+			return sessionError(err)
 		}
 	}
 	return f
@@ -240,27 +177,22 @@ func (s *AnyRouterSession) Profile(ctx context.Context) (anyrouter.Profile, *out
 		return s.update(ctx, tx, "verified_user_id=?,reason='session_valid',needs_credentials=0", p.ID)
 	})
 	if err != nil {
-		return p, cookieError(err)
+		return p, sessionError(err)
 	}
 	s.verifiedID, s.account.VerifiedUserID = p.ID, p.ID
 	return p, nil
 }
 
-func (s *AnyRouterSession) PrepareProtection(ctx context.Context) (int, *outbound.Failure) {
-	code, f := s.client.PrepareProtection(ctx)
-	return code, s.recordFailure(ctx, f)
-}
-
-func (s *AnyRouterSession) Status(ctx context.Context, cfg anyrouter.Config, day string, loc *time.Location) (checkinrule.Status, *outbound.Failure) {
-	state, f := s.client.Status(ctx, s.verifiedID, cfg, day, loc)
+func (s *AnyRouterSession) Status(ctx context.Context, day string, loc *time.Location) (checkinrule.Status, *outbound.Failure) {
+	state, f := s.client.Status(ctx, s.verifiedID, day, loc)
 	if f == nil {
 		f = s.renew(ctx)
 	}
 	return state, s.recordFailure(ctx, f)
 }
 
-func (s *AnyRouterSession) Submit(ctx context.Context, path, rewardField string) (anyrouter.Receipt, *outbound.Failure) {
-	r, f := s.client.Submit(ctx, s.verifiedID, path, rewardField)
+func (s *AnyRouterSession) Submit(ctx context.Context) (anyrouter.Receipt, *outbound.Failure) {
+	r, f := s.client.Submit(ctx, s.verifiedID)
 	if fence := s.renew(context.WithoutCancel(ctx)); fence != nil {
 		return anyrouter.Receipt{HTTP: r.HTTP}, fence
 	}

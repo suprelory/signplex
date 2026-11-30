@@ -52,7 +52,7 @@ SignPlex · 站点签到汇总 · 示例站
 
 同一任务从异常进入核对、再次返回相同或不同的异常原因，都属于同一轮异常。告警标记跨越 `checking`、`verifying`，进入任一完成态才结束这轮异常。后续证据若把已核实结果改为 `unknown`，则开始新一轮告警。`confirmed → already_signed` 属于完成状态的细化，只更新仍未封存的汇总。勾选恢复订阅的接收端，在对应异常成功投递后才能投递恢复消息。前序异常仍在重试时，恢复消息保留依赖关系。前序异常取消或最终失败时，取消对应的恢复消息。
 
-**奖励。** 复用现有 `Summary.add` 的规则，用本批首次落库为 `signed` 的成员还原 `NewlySigned`，每个 `run_id` 只计一次。`confirmed` 和 `already_signed` 可展示当日结果，新增奖励只来自新签。USD 使用已保存的十进制值，quota、数值原值和估算值标明来源。零奖励保留为零，缺失或无法折算时显示「金额未知」。通知只从数据库读取已提交的结果，AnyRouter 后补的估算仅进入尚未封存的汇总。[汇总实现](../internal/checkin/runs.go) · [AnyRouter 奖励补充](../internal/checkin/anyrouter.go)
+**奖励。** 复用现有 `Summary.add` 的规则，用本批首次落库为 `signed` 的成员还原 `NewlySigned`，每个 `run_id` 只计一次。`confirmed` 和 `already_signed` 可展示当日结果，新增奖励只来自新签。USD 使用已保存的十进制值，包含 AnyRouter 的 quota 换算奖励；quota、数值原值和估算值标明来源。零奖励保留为零，缺失或无法折算时显示「金额未知」。通知只从数据库读取已提交的结果。[汇总实现](../internal/checkin/runs.go)
 
 ## 事件如何从签到到达渠道
 

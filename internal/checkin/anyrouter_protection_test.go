@@ -8,99 +8,90 @@ import (
 	"testing"
 
 	"signplex/internal/anyrouter"
-	"signplex/internal/service"
 )
 
-func TestAnyRouterProtectionPrecedesAPIAndRecordsFailure(t *testing.T) {
-	for _, mode := range []string{"ready", "blocked", "credential changed"} {
-		t.Run(mode, func(t *testing.T) {
-			var login, profiles, posts atomic.Int32
-			var f *fixture
-			var a service.Account
-			f = setup(t, func(w http.ResponseWriter, r *http.Request) {
-				switch strings.TrimPrefix(r.URL.Path, "/prefix") {
-				case anyrouter.ProtectionPath:
-					if r.Method != "GET" || r.Header.Get("Cookie") != "" || r.Header.Get("New-Api-User") != "" || r.Header.Get("Authorization") != "" {
-						t.Error("private identity on protection request")
+func TestAnyRouterChallengeDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name, endpoint, step, kind, body string
+		httpStatus                       int
+	}{
+		{"profile header", anyrouter.ProfilePath, "status", "cloudflare", "", 200},
+		{"profile HTML", anyrouter.ProfilePath, "status", "acw_sc__v2", "<html>acw_sc__v2 unsupported</html>", 200},
+		{"status HTML", anyrouter.CheckinPath, "status", "turnstile", "<html>Turnstile</html>", 403},
+		{"status error", anyrouter.CheckinPath, "status", "turnstile", `{"success":false,"message_key":"Turnstile token is empty"}`, 200},
+		{"submission HTML", anyrouter.CheckinPath, "submit", "captcha", "<html>CAPTCHA</html>", 200},
+		{"verification HTML", anyrouter.CheckinPath, "verify", "cloudflare", "<html>cf-chl-test</html>", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts atomic.Int32
+			f := routerFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				path := strings.TrimPrefix(r.URL.Path, "/prefix")
+				if r.Method == "POST" {
+					posts.Add(1)
+				}
+				target := path == tc.endpoint
+				switch tc.step {
+				case "submit":
+					target = target && r.Method == "POST"
+				case "verify":
+					target = target && r.Method == "GET" && posts.Load() > 0
+				default:
+					target = target && r.Method == "GET"
+				}
+				if target {
+					if tc.body == "" {
+						w.Header().Set("Cf-Mitigated", "challenge")
 					}
-					value := fmt.Sprintf("shield-%d", login.Add(1))
-					http.SetCookie(w, &http.Cookie{Name: "acw_tc", Value: value, Path: "/"})
-					if mode == "blocked" {
-						fmt.Fprint(w, "<html>acw_sc__v2 unsupported</html>")
-						return
-					}
-					if mode == "credential changed" {
-						if err := f.SetCredentials(t.Context(), a.ID, service.AccountTokens{Cookie: "session=replacement"}); err != nil {
-							t.Error(err)
-						}
-					}
-					fmt.Fprint(w, "<html>Login</html>")
-				case anyrouter.ProfilePath, anyrouter.SignInPath:
-					shield, e := r.Cookie("acw_tc")
-					auth, ae := r.Cookie("session")
-					if e != nil || shield.Value != fmt.Sprintf("shield-%d", login.Load()) || ae != nil || auth.Value != "original" || r.Header.Get("New-Api-User") != "9" {
-						t.Error("missing current protection cookie, account cookie or user ID")
-					}
-					if r.Method == "POST" {
-						posts.Add(1)
-						fmt.Fprint(w, `{"success":true,"message":"签到成功"}`)
+					w.WriteHeader(tc.httpStatus)
+					fmt.Fprint(w, tc.body)
+					return
+				}
+				switch path {
+				case anyrouter.ProfilePath:
+					fmt.Fprint(w, `{"success":true,"data":{"id":71}}`)
+				case anyrouter.CheckinPath:
+					if r.Method == "GET" {
+						status(w, false)
 					} else {
-						profiles.Add(1)
-						fmt.Fprint(w, `{"success":true,"data":{"id":9}}`)
+						receipt(w, today, 42)
 					}
 				default:
-					t.Error("unexpected endpoint")
+					t.Errorf("unexpected endpoint %s", r.URL.Path)
 				}
 			})
-			kind := anyrouter.Kind
-			var err error
-			f.site, err = f.EditSite(t.Context(), f.site.ID, service.SiteEdit{Kind: &kind})
-			if err != nil {
-				t.Fatal(err)
+			a := f.tokenAccount(t)
+			preview, err := f.TestAccount(t.Context(), a.ID)
+			if err != nil || posts.Load() != 0 {
+				t.Fatal(preview, err)
 			}
-			a = f.cookieAccount(t, "member", "session=original", 9)
-			tasks := installVerification(t, f, false, nil)
-			result, err := f.TestAccount(t.Context(), a.ID)
-			if err != nil || posts.Load() != 0 || tasks.Load() != 0 {
-				t.Fatal(result, err)
-			}
-			if mode == "ready" && (!result.SessionValid || profiles.Load() != 1) {
-				t.Fatal(result)
-			}
-			if mode == "blocked" && (result.Status != "interaction_required" || result.Endpoint != anyrouter.ProtectionPath || result.Challenge != "acw_sc__v2" || result.HTTP != 200) {
-				t.Fatal(result)
-			}
-			if mode == "credential changed" && result.Status != "credential_changed" {
-				t.Fatal(result)
+			expectedState := "needs_action"
+			var wantPosts int32
+			if tc.step == "status" {
+				if preview.Status != "interaction_required" || preview.Endpoint != tc.endpoint || preview.Challenge != tc.kind || preview.HTTP != tc.httpStatus {
+					t.Fatal(preview)
+				}
+			} else {
+				expectedState, wantPosts = "unknown", 1
+				if preview.Status != "ready" || preview.Challenge != "" {
+					t.Fatal(preview)
+				}
 			}
 			run := runOne(t, f.Runner, a)
-			if mode == "ready" {
-				if !run.Complete() || posts.Load() != 1 || login.Load() != 2 || profiles.Load() != 3 {
-					t.Fatal(run)
-				}
-				runOne(t, f.Runner, a)
-				if login.Load() != 2 || posts.Load() != 1 {
-					t.Fatal("repeated completed operation")
-				}
-			} else if run.SubmitAttempted || posts.Load() != 0 || profiles.Load() != 0 {
-				t.Fatal("API called after protection or credential failure", run)
+			if run.State != expectedState || run.Reason != "interaction_required" || run.SubmitAttempted != (wantPosts > 0) || posts.Load() != wantPosts {
+				t.Fatal(run, posts.Load())
 			}
 			history, err := f.History(t.Context(), "", "", "", run.ID)
 			if err != nil || len(history) != 1 || len(history[0].Attempts) == 0 {
 				t.Fatal(history, err)
 			}
-			first := history[0].Attempts[0]
-			if first.Endpoint != anyrouter.ProtectionPath || first.Method != "GET" {
-				t.Fatal(first)
+			attempts := history[0].Attempts
+			last := attempts[len(attempts)-1]
+			if last.Step != tc.step || last.Endpoint != tc.endpoint || last.Code != "interaction_required" || last.Challenge != tc.kind || last.HTTP == nil || *last.HTTP != tc.httpStatus {
+				t.Fatal(last)
 			}
-			if mode == "blocked" && (first.Code != "interaction_required" || first.Challenge != "acw_sc__v2") {
-				t.Fatal(first)
-			}
-			if mode == "ready" && first.Code != "protection_ready" {
-				t.Fatal(first)
-			}
-			if tasks.Load() != 0 {
-				t.Fatal("protection GET invoked paid verification")
+			runOne(t, f.Runner, a)
+			if posts.Load() != wantPosts {
+				t.Fatal("challenge triggered another submission")
 			}
 		})
 	}

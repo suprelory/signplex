@@ -39,7 +39,7 @@ func TestNotificationsUpgradePreservesHistoryAndCredentials(t *testing.T) {
 	var version, count int
 	var reward string
 	var box []byte
-	if err = upgraded.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 22 {
+	if err = upgraded.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 23 {
 		t.Fatal(version, err)
 	}
 	if err = upgraded.DB.QueryRow("SELECT reward_value FROM runs WHERE state='signed'").Scan(&reward); err != nil || reward != "0.75" {

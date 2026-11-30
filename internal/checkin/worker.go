@@ -70,7 +70,7 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 			return nil
 		}
 		// A submitted run can recheck an unsigned status during the local retry delay.
-		manualRecheck := mode != "auto" && (j.SiteKind == customhttp.Kind || j.SiteKind == "new-api") && j.SubmitAttempted && j.Reason == "no_record"
+		manualRecheck := mode != "auto" && (j.SiteKind == customhttp.Kind || j.SiteKind == "new-api" || j.SiteKind == anyrouter.Kind) && j.SubmitAttempted && j.Reason == "no_record"
 		if !manualRecheck && j.NextTry != nil && *j.NextTry > now.Unix() {
 			return nil
 		}
@@ -94,21 +94,18 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		}
 		past := now.In(loc).Format(time.DateOnly) != j.Day
 		j.verify = mode == "verify" || j.State == "submitting" || j.State == "verifying" || j.State == "unknown" || j.State == "expired" || j.version != nil
-		if (j.site.Kind == sub2api.Kind || j.site.Kind == anyrouter.Kind || j.site.Kind == customhttp.Kind) && j.version != nil {
+		if (j.site.Kind == sub2api.Kind || j.site.Kind == customhttp.Kind) && j.version != nil {
 			var snapshot []byte
 			if x = tx.QueryRowContext(ctx, "SELECT verify_config FROM runs WHERE id=?", id).Scan(&snapshot); x != nil {
 				return x
 			}
 			var config any = &j.site.Sub2API
-			if j.site.Kind == anyrouter.Kind {
-				config = &j.site.AnyRouter
-			}
 			if j.site.Kind == customhttp.Kind {
 				j.liveCustomHTTP = j.site.CustomHTTP
 				config = &j.site.CustomHTTP
 			}
 			// Decode into a fresh object so fields omitted by the snapshot stay absent.
-			j.site.Sub2API, j.site.AnyRouter = nil, nil
+			j.site.Sub2API = nil
 			j.site.CustomHTTP = nil
 			if x = json.Unmarshal(snapshot, config); x != nil {
 				return x
@@ -190,8 +187,8 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		}
 		j.State = state
 		endpoint := ""
-		if j.site.Kind == anyrouter.Kind && !(j.verify && j.site.AnyRouter.StatusPath == "") {
-			endpoint = anyrouter.ProtectionPath
+		if j.site.Kind == anyrouter.Kind {
+			endpoint = anyrouter.ProfilePath
 		}
 		if j.site.Kind == customhttp.Kind && j.site.CustomHTTP.Status != nil {
 			endpoint = j.site.CustomHTTP.Status.Request.Path
@@ -376,37 +373,34 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 			}
 			verifyConfig = new(string(raw))
 		}
-		if s.Kind == sub2api.Kind || s.Kind == anyrouter.Kind {
+		if s.Kind == sub2api.Kind {
 			if a.NeedsCredentials {
-				reason := a.RefreshResult
-				if s.Kind == anyrouter.Kind {
-					reason = a.CookieStatus
-				}
-				blocked = result{state: "needs_action", reason: reason}
+				blocked = result{state: "needs_action", reason: a.RefreshResult}
 				return nil
 			}
 			if s.ConfigRevision != j.site.ConfigRevision {
 				blocked = result{state: "pending", reason: "config_changed"}
 				return nil
 			}
-			var cfg any = j.site.Sub2API
-			if s.Kind == anyrouter.Kind {
-				cfg = j.site.AnyRouter
-				if err := j.anyRouterSession.Fence(ctx, tx); err != nil {
-					var failure *outbound.Failure
-					if !errors.As(err, &failure) {
-						return err
-					}
-					blocked = result{state: "needs_action", reason: failure.Code}
-					return nil
-				}
-			}
-			raw, err := json.Marshal(cfg)
+			raw, err := json.Marshal(j.site.Sub2API)
 			if err != nil {
 				return err
 			}
-			value := string(raw)
-			verifyConfig = &value
+			verifyConfig = new(string(raw))
+		}
+		if s.Kind == anyrouter.Kind {
+			if a.NeedsCredentials {
+				blocked = result{state: "needs_action", reason: a.SessionStatus}
+				return nil
+			}
+			if err := j.anyRouterSession.Fence(ctx, tx); err != nil {
+				var failure *outbound.Failure
+				if !errors.As(err, &failure) {
+					return err
+				}
+				blocked = result{state: "needs_action", reason: failure.Code}
+				return nil
+			}
 		}
 		if s.Kind == agentrouter.Kind {
 			if a.NeedsCredentials {
@@ -432,18 +426,12 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 		if s.Kind == agentrouter.Kind {
 			code = "login_ready"
 		}
-		var previousVersion *int
-		var previousEndpoint *string
-		if s.Kind == anyrouter.Kind && a.AnyRouterAuth == anyrouter.CookieAuth && endpoint == anyrouter.CheckinPath && j.State == "submitting" {
-			path := anyrouter.SignInPath
-			previousState, code, previousVersion, previousEndpoint = "submitting", "endpoint_missing", &a.Version, &path
-		}
 		x = requireChange(tx.ExecContext(ctx, `UPDATE runs SET state='submitting',submit_version=?,verify_config=?,retry_count=0,lease_until=?,updated_at=?
- WHERE id=? AND state=? AND submit_version IS ? AND lease_id=? AND lease_until>?`, a.Version, verifyConfig, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, previousState, previousVersion, j.lease, now.Unix()))
+ WHERE id=? AND state=? AND submit_version IS NULL AND lease_id=? AND lease_until>?`, a.Version, verifyConfig, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, previousState, j.lease, now.Unix()))
 		if x != nil {
 			return x
 		}
-		if x = requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=?,endpoint=COALESCE(NULLIF(?,''),endpoint) WHERE id=? AND finished_at IS NULL AND (? IS NULL OR endpoint=?)", now.Unix(), statusHTTP, code, j.readEndpoint, j.attempt, previousEndpoint, previousEndpoint)); x != nil {
+		if x = requireChange(tx.ExecContext(ctx, "UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=?,endpoint=COALESCE(NULLIF(?,''),endpoint) WHERE id=? AND finished_at IS NULL", now.Unix(), statusHTTP, code, j.readEndpoint, j.attempt)); x != nil {
 			return x
 		}
 		method := "POST"

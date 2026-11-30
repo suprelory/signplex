@@ -3,7 +3,7 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Checkbox } from '@/components/ui/checkbox'
 import { clock } from './api'
-import type { AnyRouterConfig, ResponseRule, Scalar, Sub2APIConfig } from './api'
+import type { ResponseRule, Scalar, Sub2APIConfig } from './api'
 
 const defaultSuccess: ResponseRule = { field: 'code', value: 0 }
 const text = (form: FormData, field: string) => String(form.get(field) ?? '').trim()
@@ -33,13 +33,6 @@ function statusConfig(form: FormData) {
     status_success: readRule(form, 'status_success', '查询成功匹配值'),
     date_field: text(form, 'date_field'),
     status_reward_field: text(form, 'status_reward_field'),
-  }
-}
-
-export function anyRouterConfig(form: FormData): AnyRouterConfig {
-  return {
-    reward_field: text(form, 'reward_field'),
-    ...(form.has('query_enabled') ? statusConfig(form) : {}),
   }
 }
 
@@ -76,34 +69,27 @@ function RuleFields({ title, name, rule }: { title: string; name: string; rule?:
   )
 }
 
-export function CheckinFields({ config, changed, anyrouter = false }: { config?: Partial<Sub2APIConfig>; changed: () => void; anyrouter?: boolean }) {
-  const [enabled, setEnabled] = useState(!!config?.status_path)
+export function CheckinFields({ config, changed }: { config?: Partial<Sub2APIConfig>; changed: () => void }) {
   const [turnstile, setTurnstile] = useState(!!config?.turnstile)
-  const query = !anyrouter || enabled
   return (
     <fieldset className="checkin-fields" onChange={changed}>
       <legend>签到接口</legend>
-      {anyrouter && <label className="check-field">
-        <Checkbox name="query_enabled" checked={enabled} onCheckedChange={checked => setEnabled(checked === true)} />
-        启用签到状态查询
-      </label>}
-      {anyrouter && !query && <p className="hint">默认按提交回执确认签到。站点提供每日状态接口时，可开启先查后签。</p>}
-      {query && <label className="field">签到状态查询路径（GET）
+      <label className="field">签到状态查询路径（GET）
         <Input name="status_path" required defaultValue={config?.status_path} placeholder="/extensions/attendance/today" spellCheck={false} />
         <small>相对于站点部署目录。查询参数可用 {'{date}'} 传入业务日期。</small>
-      </label>}
-      {!anyrouter && <label className="field">执行签到路径（POST）
+      </label>
+      <label className="field">执行签到路径（POST）
         <Input name="submit_path" required defaultValue={config?.submit_path} placeholder="/extensions/attendance" spellCheck={false} />
-      </label>}
-      {query && <label className="field">响应状态字段
-        <Input name="status_field" required defaultValue={config?.status_rule?.field ?? (anyrouter ? 'data.checked' : 'data.checked_in_today')} placeholder="data.checked" spellCheck={false} />
+      </label>
+      <label className="field">响应状态字段
+        <Input name="status_field" required defaultValue={config?.status_rule?.field ?? 'data.checked_in_today'} placeholder="data.checked" spellCheck={false} />
         <small>按点分隔各层字段。例如响应为 {'{"data":{"checked":true}}'} 时填写 data.checked。</small>
-      </label>}
+      </label>
       <label className="field">签到奖励字段（可选）
-        <Input name="reward_field" defaultValue={config?.reward_field ?? (anyrouter ? 'data.reward' : '')} placeholder="data.reward" spellCheck={false} />
+        <Input name="reward_field" defaultValue={config?.reward_field ?? ''} placeholder="data.reward" spellCheck={false} />
         <small>从提交回执提取数字或文本，在签到结果和执行记录中显示。</small>
       </label>
-      {query && <details className="checkin-rules">
+      <details className="checkin-rules">
         <summary>响应匹配与可选字段</summary>
         <div>
           <p className="hint">匹配值使用 JSON，例如 true、1 或 "signed"。清空成功条件的字段可跳过该条件。</p>
@@ -111,9 +97,9 @@ export function CheckinFields({ config, changed, anyrouter = false }: { config?:
             <label className="field">已签值<Input name="signed_value" defaultValue={JSON.stringify(config?.status_rule?.signed_value ?? true)} /></label>
             <label className="field">未签值<Input name="unsigned_value" defaultValue={JSON.stringify(config?.status_rule?.unsigned_value ?? false)} /></label>
           </div>
-          <RuleFields title="查询成功" name="status_success" rule={config?.status_success ?? (anyrouter ? { field: 'success', value: true } : defaultSuccess)} />
-          {!anyrouter && <RuleFields title="提交成功" name="submit_success" rule={config?.submit_success ?? defaultSuccess} />}
-          {!anyrouter && <RuleFields title="重复签到" name="duplicate" rule={config?.duplicate_rule} />}
+          <RuleFields title="查询成功" name="status_success" rule={config?.status_success ?? defaultSuccess} />
+          <RuleFields title="提交成功" name="submit_success" rule={config?.submit_success ?? defaultSuccess} />
+          <RuleFields title="重复签到" name="duplicate" rule={config?.duplicate_rule} />
           <label className="field">查询响应日期字段
             <Input name="date_field" defaultValue={config?.date_field} placeholder="data.date" spellCheck={false} />
             <small>字段值应为 YYYY-MM-DD。留空时按站点时区判断当天。</small>
@@ -122,10 +108,10 @@ export function CheckinFields({ config, changed, anyrouter = false }: { config?:
             <Input name="status_reward_field" defaultValue={config?.status_reward_field} placeholder="data.reward" spellCheck={false} />
             <small>查到已签且缺少提交奖励时，从此字段补录当天奖励。</small>
           </label>
-          {!anyrouter && <label className="check-field"><Checkbox name="empty_json" defaultChecked={config?.empty_json} />签到 POST 发送空 JSON 对象 {'{}'}</label>}
+          <label className="check-field"><Checkbox name="empty_json" defaultChecked={config?.empty_json} />签到 POST 发送空 JSON 对象 {'{}'}</label>
         </div>
-      </details>}
-      {!anyrouter && <details className="checkin-rules" open={turnstile || undefined}>
+      </details>
+      <details className="checkin-rules" open={turnstile || undefined}>
         <summary>Turnstile 验证</summary>
         <label className="check-field"><Checkbox name="turnstile_enabled" checked={turnstile} onCheckedChange={checked => setTurnstile(checked === true)} />签到接口需要 Turnstile</label>
         {turnstile && <>
@@ -141,7 +127,7 @@ export function CheckinFields({ config, changed, anyrouter = false }: { config?:
             <label className="field">cData（可选）<Input name="turnstile_cdata" defaultValue={config?.turnstile?.cdata} /></label>
           </div>
         </>}
-      </details>}
+      </details>
     </fieldset>
   )
 }

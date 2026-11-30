@@ -22,7 +22,7 @@ SignPlex 是自托管的 HTTP 签到面板。一个站点可以管理多个账�
 | --- | --- | --- |
 | New API | 控制台访问令牌。PAT 需 `wallet:read`、`wallet:write`，读取余额另需 `profile:read`。使用旧版 `access_token` 的站点若要求 `New-Api-User`，还需填写该账号的数字用户 ID | [账号与权限](docs/usage.md#new-api-账号) |
 | Sub2API 二开 | `auth_token`。自动续期需同次登录的 `refresh_token`，可补充毫秒时间戳 `token_expires_at`。站点需提供签到查询和提交接口 | [配置示例](docs/sub2api-design.md) |
-| AnyRouter | `session=xxx` Cookie 和该账号的数字站点用户 ID，两项必填。旧访问令牌账号需更换凭据 | [账号配置与升级](docs/anyrouter-design.md) |
+| AnyRouter | 个人设置中的 Access Token 和数字站点用户 ID；固定使用 `/api/user/checkin` 查询及签到 | [账号配置与升级](docs/anyrouter-design.md) |
 | AgentRouter | 用户名或邮箱、密码。登录可能直接发放当日额度 | [登录与结果核对](docs/agentrouter-design.md) |
 | 自定义 HTTP | 填写站点模板声明的静态凭据，例如 Cookie、Bearer Token、API Key 或 Cookie 和 CSRF Token | [请求模板与完整示例](docs/custom-http.md) |
 

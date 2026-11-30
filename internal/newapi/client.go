@@ -6,11 +6,15 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/singleflight"
 
+	"signplex/internal/acw"
 	"signplex/internal/outbound"
+	"signplex/internal/routersession"
 )
 
 type Client struct {
@@ -84,9 +88,26 @@ func legacyAuthFailure(key string) string {
 }
 
 func (c *Client) requestData(ctx context.Context, method, url string, credentials Credentials) (json.RawMessage, int, *Failure) {
+	// Shield state belongs only to this read and its bounded retries. Public
+	// metadata never adopts a session cookie or shares one with another account.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return c.requestDataWithChallenge(ctx, method, url, credentials, &statusProtection{}, 0)
+}
+
+type statusProtection struct {
+	cookies routersession.State
+	ua      string
+	pinned  bool
+}
+
+func (c *Client) requestDataWithChallenge(ctx context.Context, method, url string, credentials Credentials, shield *statusProtection, challengeAttempts int) (json.RawMessage, int, *Failure) {
 	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		return nil, 0, &Failure{Code: "invalid_url"}
+	}
+	for _, cookie := range shield.cookies.Cookies(req.URL, req.URL, time.Now()) {
+		req.AddCookie(cookie)
 	}
 	if credentials.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+credentials.Token)
@@ -94,10 +115,21 @@ func (c *Client) requestData(ctx context.Context, method, url string, credential
 			req.Header.Set("New-Api-User", strconv.FormatInt(credentials.UserID, 10))
 		}
 	}
-	resp, failure := outbound.Send(c.http, c.userAgent, c.routeKey != "", req)
+	userAgent := func(ctx context.Context) (string, error) {
+		if shield.pinned {
+			return shield.ua, nil
+		}
+		ua, err := c.userAgent(ctx)
+		if err == nil {
+			shield.ua, shield.pinned = ua, true
+		}
+		return ua, err
+	}
+	resp, failure := outbound.Send(c.http, userAgent, c.routeKey != "", req)
 	if failure != nil {
 		return nil, failure.HTTP, failure
 	}
+	shield.ua = req.UserAgent()
 	defer resp.Body.Close()
 	status := resp.StatusCode
 	fail := func(code string) (json.RawMessage, int, *Failure) {
@@ -111,11 +143,33 @@ func (c *Client) requestData(ctx context.Context, method, url string, credential
 	case status >= 300 && status < 400:
 		return fail("redirect")
 	}
+	var cookies []*http.Cookie
+	for _, cookie := range resp.Cookies() {
+		switch cookie.Name {
+		case "acw_tc", "cdn_sec_tc", "acw_sc__v2":
+			cookies = append(cookies, cookie)
+		}
+	}
+	if _, err := shield.cookies.Merge(req.URL, req.URL, cookies, time.Now()); err != nil {
+		return fail("protection_invalid")
+	}
 	limit := 2 << 20
 	if status == http.StatusUnauthorized || status >= 500 {
 		limit = 16 << 10
 	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if readErr == nil && len(body) <= limit && (status/100 == 2 || status == 403) && !outbound.TurnstilePage(body) && !strings.EqualFold(resp.Header.Get("Cf-Mitigated"), "challenge") && acw.IsChallenge(body) {
+		if method == http.MethodGet && challengeAttempts < 2 {
+			if answer := acw.Solve(body); answer != "" {
+				if _, err := shield.cookies.Merge(req.URL, req.URL, []*http.Cookie{{Name: "acw_sc__v2", Value: answer, Path: "/", MaxAge: 3600}}, time.Now()); err != nil {
+					return fail("protection_invalid")
+				}
+				_ = resp.Body.Close()
+				return c.requestDataWithChallenge(ctx, method, url, credentials, shield, challengeAttempts+1)
+			}
+		}
+		return nil, status, &Failure{Code: "interaction_required", HTTP: status, Challenge: "acw_sc__v2", UncertainWrite: method != http.MethodGet, RetryAfter: outbound.RetryAfter(resp.Header.Get("Retry-After"))}
+	}
 	var e envelope
 	err = json.Unmarshal(body, &e)
 	if outbound.TurnstilePage(body) && readErr == nil {

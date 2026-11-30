@@ -78,7 +78,7 @@
 
 **派生会话。** 仅从已确认登录的响应接收会话。优先采用可用于认证的 `Set-Cookie`。旧部署如仅返回 `data.access_token` 或 `data.token`，可将其作为只读 Bearer 会话加密保存。每个请求只选择一种认证方式。`data.id` 支持正整数及其十进制字符串，管理 API 以字符串返回以保留精度。带身份的站内 GET 使用已核实的 `New-API-User` 及现有同系兼容头。只有 Cookie 而缺少 ID 时，可先用本人会话读取 `/api/user/self` 核实归属。会话不可用主要影响日志与余额查询。[旧版令牌兼容](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/internal/sitesync/agentrouter.go#L28-L39) · [私有请求认证](https://github.com/suprelory/octopus-plus/blob/a20d4a50fe1ffb5e5e7390cea21aa2f638c3559d/internal/sitesync/anyrouter_auth.go#L173-L211)
 
-**账号隔离与换证。** 按账号串行执行签到、测试、余额及历史核对。网络请求在事务外进行。Cookie 的 origin、部署目录、Domain、Path、Secure、过期与删除语义复用 AnyRouter 的实现。只读请求收到会话轮换时及时加密保存，提交前校验 `account_id + credential_version + session revision + 租约 owner/有效期`。手工换证递增凭据版本，作废旧租约并清空派生会话和余额快照，同时保留历史身份和当日不确定提交标记。派生会话过期只影响读取能力，原密码被站点明确拒绝时才提示换证。
+**账号隔离与换证。** 按账号串行执行签到、测试、余额及历史核对。网络请求在事务外进行。Cookie 的 origin、部署目录、Domain、Path、Secure、过期与删除语义由共享的 `routersession` 实现。只读请求收到会话轮换时及时加密保存，提交前校验 `account_id + credential_version + session revision + 租约 owner/有效期`。手工换证递增凭据版本，作废旧租约并清空派生会话和余额快照，同时保留历史身份和当日不确定提交标记。派生会话过期只影响读取能力，原密码被站点明确拒绝时才提示换证。
 
 登录成功响应中的 ID 或随后 `/self` 返回的 ID 与既有绑定发生冲突时，隔离该响应的会话，保留可能已送达的提交记录。对已绑定账号改变登录名后，须核对同一远端 ID 才能归属新的签到或读取结果。跨版本核对历史也需要相同的已核实身份，无法证明归属时保留「待确认」。首次建账或继续使用原登录名时，若目标日回执有效且没有身份冲突，即使响应未返回用户 ID 和会话，也可以确认当日已签。如果后续本人资料明确证明该次无 ID 回执附带的会话属于其他用户，系统会隔离会话，并把对应任务改为「待确认」。超时或资料接口暂不可用时保留已有回执。
 
@@ -96,8 +96,8 @@
 
 | 模块 | 改动 |
 | --- | --- |
-| `internal/agentrouter` | 独立处理密码登录、严格回执、本人日志匹配和只读会话。提取 AnyRouter 中可共用的 Cookie 状态及账号身份头。现有 AnyRouter 客户端要求请求先带 Cookie，AgentRouter 的首次登录需要支持空会话 |
-| `internal/service`、`internal/store` | 增加类型、凭据校验、分用途加密、会话读写及 v11 迁移。轮换会话只更新派生密文。已有 AnyRouter 会话将 Cookie 保存到 `accounts.token_box`，这条写入路径须按站点类型区分 |
+| `internal/agentrouter` | 独立处理密码登录、严格回执、本人日志匹配和只读会话。复用 `routersession` 的 Cookie 状态及账号身份头，首次登录使用空会话 |
+| `internal/service`、`internal/store` | 增加类型、凭据校验、分用途加密、会话读写及 v11 迁移。轮换会话只更新 AgentRouter 的派生密文，账号密码保持独立保存 |
 | `internal/checkin` | 接入统一手动、批量、调度与只读恢复分派。在登录前复用 `beginSubmitAt` 的事务检查，增加 AgentRouter 账号租约检查。区分明确拒绝与可能送达，保留对迟到响应的版本检查 |
 | `internal/api`、`web/src` | 扩充类型、凭据输入与状态 DTO。账号总览返回 `balance_usd`、`rate_source`、`balance_at` 和历史值标记。站点详情说明登录副作用，执行记录显示登录和日志 GET 的端点、HTTP 状态及结果来源 |
 

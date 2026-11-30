@@ -16,7 +16,6 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
-	"signplex/internal/anyrouter"
 	"signplex/internal/checkin"
 	"signplex/internal/customhttp"
 	"signplex/internal/diagnostics"
@@ -280,7 +279,6 @@ func (s server) createSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		CustomHTTP         *customhttp.Config `json:"custom_http"`
 		Kind               string             `json:"kind"`
-		AnyRouter          *anyrouter.Config  `json:"anyrouter"`
 		Sub2API            *sub2api.Config    `json:"sub2api"`
 		Name               string             `json:"name"`
 		URL                string             `json:"base_url"`
@@ -293,7 +291,7 @@ func (s server) createSite(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	v, e := s.runner.CreateSite(r.Context(), service.Site{Kind: b.Kind, Sub2API: b.Sub2API, AnyRouter: b.AnyRouter, CustomHTTP: b.CustomHTTP, Name: b.Name, BaseURL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes, ProxyID: b.ProxyID}, b.AllowHTTP)
+	v, e := s.runner.CreateSite(r.Context(), service.Site{Kind: b.Kind, Sub2API: b.Sub2API, CustomHTTP: b.CustomHTTP, Name: b.Name, BaseURL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes, ProxyID: b.ProxyID}, b.AllowHTTP)
 	s.result(w, r, 201, v, e)
 }
 
@@ -301,7 +299,6 @@ func (s server) editSite(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		CustomHTTP         *customhttp.Config `json:"custom_http"`
 		Kind               *string            `json:"kind"`
-		AnyRouter          *anyrouter.Config  `json:"anyrouter"`
 		Sub2API            *sub2api.Config    `json:"sub2api"`
 		Name               *string            `json:"name"`
 		URL                *string            `json:"base_url"`
@@ -316,7 +313,7 @@ func (s server) editSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, e := s.runner.EditSite(r.Context(), siteID(r), service.SiteEdit{
-		Kind: b.Kind, Sub2API: b.Sub2API, AnyRouter: b.AnyRouter, CustomHTTP: b.CustomHTTP,
+		Kind: b.Kind, Sub2API: b.Sub2API, CustomHTTP: b.CustomHTTP,
 		Name: b.Name, URL: b.URL, Timezone: b.Zone, Cron: b.Cron, RandomDelayMinutes: b.RandomDelayMinutes,
 		Enabled: b.Enabled, AllowHTTP: b.AllowHTTP, ProxyID: b.ProxyID.value,
 	})
@@ -367,7 +364,6 @@ type credentialsInput struct {
 	CustomCredentials map[string]string `json:"custom_credentials"`
 	Username          *string           `json:"username"`
 	Password          *string           `json:"password"`
-	Cookie            *string           `json:"cookie"`
 	Token             *string           `json:"token"`
 	AccessToken       *string           `json:"access_token"`
 	AuthToken         *string           `json:"auth_token"`
@@ -378,23 +374,21 @@ type credentialsInput struct {
 func (b credentialsInput) tokens() (service.AccountTokens, error) {
 	var t service.AccountTokens
 	if b.CustomCredentials != nil {
-		if b.Username != nil || b.Password != nil || b.Cookie != nil || b.Token != nil || b.AccessToken != nil || b.AuthToken != nil || b.Refresh != nil || b.Expires != nil {
+		if b.Username != nil || b.Password != nil || b.Token != nil || b.AccessToken != nil || b.AuthToken != nil || b.Refresh != nil || b.Expires != nil {
 			return t, service.InvalidInput("custom_credentials 不能与其他类型凭据混用")
 		}
 		t.CustomCredentials = b.CustomCredentials
 		return t, nil
 	}
 	if b.AccessToken != nil {
-		if b.Token != nil || b.Cookie != nil {
-			return t, service.InvalidInput("Access Token 和 Cookie 请选择其中一种，并只填写一个凭据字段")
+		if b.Token != nil {
+			return t, service.InvalidInput("access_token 与 token 不能同时填写")
 		}
 		t.AccessToken = b.AccessToken
 	}
-	if b.Cookie != nil && b.Token != nil {
-		return t, service.InvalidInput("Access Token 和 Cookie 请选择其中一种")
-	}
+
 	if b.Username != nil || b.Password != nil {
-		if b.Cookie != nil || b.Token != nil || b.AccessToken != nil || b.AuthToken != nil || b.Refresh != nil || b.Expires != nil {
+		if b.Token != nil || b.AccessToken != nil || b.AuthToken != nil || b.Refresh != nil || b.Expires != nil {
 			return t, service.InvalidInput("用户名和密码不能与其他类型凭据混用")
 		}
 		t.Username, t.Password = b.Username, b.Password
@@ -402,9 +396,6 @@ func (b credentialsInput) tokens() (service.AccountTokens, error) {
 	}
 	if b.Token != nil {
 		t.Token = *b.Token
-	}
-	if b.Cookie != nil {
-		t.Cookie = *b.Cookie
 	}
 	if b.AuthToken != nil {
 		t.AuthToken = *b.AuthToken

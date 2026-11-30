@@ -52,7 +52,7 @@ type Run struct {
 	version        *int
 	duplicate      bool
 	accepted       bool
-	receiptQuota   *int64 // Undated New API receipt, private until the target day is confirmed.
+	receiptQuota   *int64 // Receipt quota stays private until the target day is confirmed.
 	leaseUntil     *int64
 	rewardLocation rewardLocation
 	rewardChecked  bool
@@ -74,13 +74,11 @@ type Attempt struct {
 const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.first_trigger,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.next_try_at,r.retry_count,r.submit_version,r.duplicate_reply,r.lease_until,
 s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack,r.receipt_quota,
 CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN COALESCE(r.reward_source,'') ELSE '' END,
-(s.kind='anyrouter' AND COALESCE(json_extract(CASE WHEN r.submit_version IS NULL THEN k.config ELSE r.verify_config END,'$.status_path'),'')='')
-OR (s.kind='custom-http' AND json_extract(CASE WHEN r.submit_version IS NULL THEN h.config ELSE r.verify_config END,'$.status') IS NULL),
+(s.kind='custom-http' AND json_extract(CASE WHEN r.submit_version IS NULL THEN h.config ELSE r.verify_config END,'$.status') IS NULL),
 s.base_url,COALESCE(a.proxy_id,s.proxy_id,''),
 COALESCE(CASE WHEN r.state NOT IN ('signed','confirmed','already_signed') THEN
  (SELECT challenge FROM attempts WHERE run_id=r.id AND result_code=r.reason ORDER BY id DESC LIMIT 1) END,'')
 FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
-LEFT JOIN anyrouter_checkin_configs k ON k.site_id=s.id
 LEFT JOIN custom_http_checkin_configs h ON h.site_id=s.id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {

@@ -32,7 +32,6 @@ function reward(run: Run) {
     case 'quota_usd': return formatUSD(value)
     case 'custom_usd': return formatUSD(value)
     case 'current_rate_usd': return formatUSD(value) + '（按当前比例）'
-    case 'balance_estimate_usd': return formatUSD(value) + '（估算）'
     case 'quota': return BigInt(value).toLocaleString('en-US') + ' quota（美元换算比例不可用）'
     default: return value
   }

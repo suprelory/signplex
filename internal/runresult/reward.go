@@ -30,7 +30,7 @@ func (s *RewardSummary) Add(kind, state string, newly bool, quota *int64, value 
 	if quota != nil {
 		s.NewQuota += *quota
 	}
-	if (kind != "new-api" && kind != "custom-http") || s.NewRewardUSD == nil || (kind == "custom-http" && source == "custom_raw") {
+	if (kind != "new-api" && kind != "anyrouter" && kind != "custom-http") || s.NewRewardUSD == nil || (kind == "custom-http" && source == "custom_raw") {
 		return
 	}
 	if (source != "quota_usd" && source != "custom_usd") || value == nil {

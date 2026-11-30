@@ -118,15 +118,20 @@ func TestBatchTotalsOnlyNewUSDRewards(t *testing.T) {
 		{SiteID: "east", SiteKind: "new-api", State: "signed", NewlySigned: true, Reward: new(int64(7)), RewardSource: quotaUSD, RewardValue: new("0.000014")},
 		{SiteID: "west", SiteKind: "new-api", State: "signed", NewlySigned: true, Reward: new(int64(7)), RewardSource: quotaUSD, RewardValue: new("2.800000")},
 		{SiteID: "east", SiteKind: "new-api", State: "confirmed", Reward: new(int64(7)), RewardSource: quotaUSD, RewardValue: new("0.000014")},
+		{SiteID: "router", SiteKind: "anyrouter", State: "signed", NewlySigned: true, Reward: new(int64(42)), RewardSource: quotaUSD, RewardValue: new("0.000084")},
 		{SiteID: "custom", SiteKind: "sub2api", State: "signed", NewlySigned: true, RewardValue: new("2 积分")},
 	}
 	b := summarize(runs)
-	if b.NewRewardUSD == nil || *b.NewRewardUSD != "2.800014" || *b.Sites["east"].NewRewardUSD != "0.000014" || *b.Sites["west"].NewRewardUSD != "2.8" {
+	if b.NewRewardUSD == nil || *b.NewRewardUSD != "2.800098" || *b.Sites["east"].NewRewardUSD != "0.000014" || *b.Sites["west"].NewRewardUSD != "2.8" || *b.Sites["router"].NewRewardUSD != "0.000084" {
 		t.Fatalf("priced batch %+v", b)
 	}
 	runs[0].RewardValue, runs[0].RewardSource = new("7"), "quota"
 	b = summarize(runs)
 	if b.NewRewardUSD != nil || b.Sites["east"].NewRewardUSD != nil || b.Sites["west"].NewRewardUSD == nil {
 		t.Fatalf("incomplete batch %+v", b)
+	}
+	b = summarize([]Run{{SiteKind: "anyrouter", State: "signed", NewlySigned: true}})
+	if b.NewRewardUSD != nil {
+		t.Fatalf("missing AnyRouter reward was counted as zero: %+v", b)
 	}
 }

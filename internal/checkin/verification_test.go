@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"signplex/internal/anyrouter"
 	"signplex/internal/service"
 	"signplex/internal/sub2api"
 	"signplex/internal/verification"
@@ -214,8 +213,16 @@ func TestRouterTurnstileSubmission(t *testing.T) {
 					if kind == "agentrouter" {
 						fmt.Fprint(w, `{"success":true,"data":{"checked_in":true}}`)
 					} else {
-						fmt.Fprint(w, `{"success":true,"message":"签到成功","data":{"reward":"verification-secret-token"}}`)
+						receipt(w, today, 42)
 					}
+				case kind == "anyrouter" && r.URL.Path == "/prefix/api/user/checkin":
+					if posts.Load() >= 2 {
+						status(w, true, map[string]any{"checkin_date": today, "quota_awarded": 42})
+					} else {
+						status(w, false)
+					}
+				case kind == "anyrouter":
+					fmt.Fprint(w, `{"success":true,"data":{"id":71}}`)
 				default:
 					fmt.Fprint(w, `{"success":true,"data":{"id":42,"quota":100,"used_quota":0}}`)
 				}
@@ -223,16 +230,22 @@ func TestRouterTurnstileSubmission(t *testing.T) {
 			var f *fixture
 			var a service.Account
 			if kind == "anyrouter" {
-				f = routerFixture(t, handler, &anyrouter.Config{})
-				a = f.cookieAccount(t, "member", "session=account-secret", 42)
+				f = routerFixture(t, handler)
+				a = f.tokenAccount(t)
 			} else {
 				f = agentFixture(t, handler)
 				a = f.agentAccount(t, "member")
 			}
 			creates := installVerification(t, f, false, nil)
 			r := runOne(t, f.Runner, a)
-			if !r.Complete() || posts.Load() != 2 || creates.Load() != 1 || r.RewardValue != nil {
+			if !r.Complete() || posts.Load() != 2 || creates.Load() != 1 {
 				t.Fatal(r, posts.Load(), creates.Load())
+			}
+			if kind == "anyrouter" && (r.RewardSource != quotaUSD || r.RewardValue == nil || *r.RewardValue != "0.000084") {
+				t.Fatal(r)
+			}
+			if kind == "agentrouter" && r.RewardValue != nil {
+				t.Fatal(r)
 			}
 			runOne(t, f.Runner, a)
 			if posts.Load() != 2 {
@@ -387,7 +400,11 @@ func TestRejectedSolvedTokenDoesNotCreateMoreTasks(t *testing.T) {
 					posts.Add(1)
 					fmt.Fprint(w, `{"success":false,"message":"Turnstile verification failed"}`)
 				case r.URL.Path == "/prefix/api/user/self":
-					fmt.Fprint(w, `{"success":true,"data":{"id":42}}`)
+					id := 42
+					if kind == "anyrouter" {
+						id = 71
+					}
+					fmt.Fprintf(w, `{"success":true,"data":{"id":%d}}`, id)
 				default:
 					status(w, false)
 				}
@@ -396,8 +413,8 @@ func TestRejectedSolvedTokenDoesNotCreateMoreTasks(t *testing.T) {
 			var a service.Account
 			switch kind {
 			case "anyrouter":
-				f = routerFixture(t, handler, &anyrouter.Config{})
-				a = f.cookieAccount(t, "member", "session=secret", 42)
+				f = routerFixture(t, handler)
+				a = f.tokenAccount(t)
 			case "agentrouter":
 				f = agentFixture(t, handler)
 				a = f.agentAccount(t, "member")
@@ -455,16 +472,26 @@ func TestAnyRouterProfileVerificationUsesGETThenSigns(t *testing.T) {
 				fmt.Fprint(w, `{"success":false,"message":"Turnstile token is empty"}`)
 				return
 			}
-			fmt.Fprint(w, `{"success":true,"data":{"id":42,"quota":1000,"used_quota":0}}`)
-		default:
+			fmt.Fprint(w, `{"success":true,"data":{"id":71,"quota":1000,"used_quota":0}}`)
+		case "/prefix/api/user/checkin":
+			if r.Method == "GET" {
+				if posts.Load() > 0 {
+					status(w, true, map[string]any{"checkin_date": today, "quota_awarded": 42})
+				} else {
+					status(w, false)
+				}
+				return
+			}
 			if r.Method != "POST" || r.URL.Query().Has("turnstile") {
 				t.Error("read token escaped to submission")
 			}
 			posts.Add(1)
-			fmt.Fprint(w, `{"success":true,"message":"签到成功"}`)
+			receipt(w, today, 42)
+		default:
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
 		}
-	}, &anyrouter.Config{})
-	a := f.cookieAccount(t, "member", "session=secret", 42)
+	})
+	a := f.tokenAccount(t)
 	creates := installVerification(t, f, false, nil)
 	r := runOne(t, f.Runner, a)
 	if r.State != "signed" || gets.Load() != 3 || posts.Load() != 1 || creates.Load() != 1 {

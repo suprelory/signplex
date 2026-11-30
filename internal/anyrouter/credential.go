@@ -3,27 +3,22 @@ package anyrouter
 import (
 	"errors"
 	"strings"
-
-	"signplex/internal/routersession"
-)
-
-const (
-	CookieAuth = "cookie"
-	BearerAuth = "bearer" // Legacy database value; these accounts must replace their credentials.
 )
 
 type Credential struct {
-	Cookies routersession.State
+	Token string
 }
 
-func ParseCredential(raw string) (Credential, error) {
-	invalid := errors.New("请填写 Cookie，格式为 session=xxx；防护 Cookie 由系统自动获取")
-	if len(raw) > 16384 || strings.IndexFunc(raw, func(r rune) bool { return r < 32 || r >= 127 }) >= 0 {
-		return Credential{}, invalid
+func ParseAccessToken(raw string) (Credential, error) {
+	if strings.ContainsAny(raw, "\r\n\t") {
+		return Credential{}, errors.New("访问令牌含无效字符")
 	}
-	state, err := routersession.ImportCookie(raw)
-	if err != nil || len(state) != 1 || state[0].Name != "session" || state[0].Value == "" {
-		return Credential{}, invalid
+	raw = strings.TrimSpace(raw)
+	if len(raw) >= 7 && strings.EqualFold(raw[:7], "Bearer ") {
+		raw = strings.TrimSpace(raw[7:])
 	}
-	return Credential{Cookies: state}, nil
+	if raw == "" || strings.EqualFold(raw, "Bearer") || len(raw) > 8192 || strings.IndexFunc(raw, func(r rune) bool { return r <= 32 || r >= 127 }) >= 0 {
+		return Credential{}, errors.New("请填写个人设置中的 Access Token")
+	}
+	return Credential{Token: raw}, nil
 }

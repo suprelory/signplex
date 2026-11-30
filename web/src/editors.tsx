@@ -6,7 +6,7 @@ import type { Account, Site, SiteView } from './api'
 import { Modal } from './ui'
 import { FormEnd, useSave } from '@/components/form'
 import { useProxies } from '@/stores/workspace'
-import { anyRouterConfig, CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
+import { CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
 import { customHTTPConfig, CustomHTTPCredentials, CustomHTTPFields } from './custom-http'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -134,7 +134,6 @@ export function SiteEditor({
     void form.submit(e, async () => {
       const data = {
         kind,
-        ...(kind === 'anyrouter' && (rulesChanged || !site?.anyrouter) ? { anyrouter: anyRouterConfig(fields) } : {}),
         ...(kind === 'sub2api' && (rulesChanged || !site?.sub2api) ? { sub2api: checkinConfig(fields) } : {}),
         ...(kind === 'custom-http' ? { custom_http: customHTTPConfig(fields) } : {}),
         name: fields.get('name'),
@@ -195,7 +194,6 @@ export function SiteEditor({
             </label>
           )}
           {kind === 'sub2api' && <CheckinFields config={site?.sub2api} changed={() => setRulesChanged(true)} />}
-          {kind === 'anyrouter' && <CheckinFields anyrouter config={site?.anyrouter} changed={() => setRulesChanged(true)} />}
           {kind === 'custom-http' && <CustomHTTPFields config={site?.custom_http} />}
           <label className="field">
             站点时区
@@ -236,24 +234,24 @@ export function SiteEditor({
   )
 }
 
-function TokenField({ rotate = false }: { rotate?: boolean }) {
+function TokenField({ rotate = false, anyRouter = false }: { rotate?: boolean; anyRouter?: boolean }) {
   return (
     <label className="field">
-      {rotate ? '新的控制台访问令牌' : '控制台访问令牌'}
+      {anyRouter ? (rotate ? '新的访问令牌（Access Token）' : '访问令牌（Access Token）') : (rotate ? '新的控制台访问令牌' : '控制台访问令牌')}
       <span className="input-icon">
         <KeyRound size={16} />
         <Input
           type="password"
           className="pl-9"
-          name="token"
+          name={anyRouter ? 'access_token' : 'token'}
           required
           maxLength={8192}
           autoComplete="new-password"
           spellCheck={false}
-          placeholder="输入 PAT 或旧版 access_token"
+          placeholder={anyRouter ? '输入个人设置中的 Access Token' : '输入 PAT 或旧版 access_token'}
         />
       </span>
-      <small>使用带权限范围的 PAT 时，签到需要 wallet:read 和 wallet:write，余额查询需要 profile:read。</small>
+      <small>{anyRouter ? '使用站点个人设置中生成的 Access Token。' : '使用带权限范围的 PAT 时，签到需要 wallet:read 和 wallet:write，余额查询需要 profile:read。'}</small>
     </label>
   )
 }
@@ -289,7 +287,10 @@ export function AccountEditor({
         auth_token: fields.get('auth_token'),
         refresh_token: fields.get('refresh_token') || undefined,
         token_expires_at: fields.get('token_expires_at') || undefined,
-      } : anyRouter ? { cookie: fields.get('cookie'), remote_user_id: fields.get('remote_user_id') } : { token: fields.get('token') }
+      } : anyRouter ? {
+        access_token: fields.get('access_token'),
+        remote_user_id: fields.get('remote_user_id'),
+      } : { token: fields.get('token') }
       if (rotate && account) {
         await api(accountPath(site, account) + '/credential', 'PUT', credentials)
         saved('账号凭据已更新')
@@ -339,12 +340,7 @@ export function AccountEditor({
                 <small>签到任务使用此密码登录站点。保存后可手动运行首次签到。</small>
               </label>
             </>
-          ) : anyRouter ? (
-            <label className="field">Cookie
-              <Input name="cookie" type="password" required maxLength={16384} autoComplete="new-password" spellCheck={false} placeholder="session=xxx" />
-              <small>填写本人账号的登录 Cookie，格式为 session=xxx。系统会在签到前自动获取防护 Cookie。</small>
-            </label>
-          ) : panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
+          ) : anyRouter ? <TokenField rotate={rotate} anyRouter /> : panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
           {!rotate && <ProxySelect value={account?.proxy_id} site={site} />}
           {(!rotate || anyRouter) && !panel && !agent && !custom && (
             <label className="field">
@@ -355,15 +351,15 @@ export function AccountEditor({
                 inputMode="numeric"
                 pattern="[1-9][0-9]*"
                 maxLength={19}
-                defaultValue={account?.remote_user_id || (anyRouter ? account?.verified_user_id : undefined)}
+                defaultValue={account?.remote_user_id}
                 title="请输入正整数"
               />
-              <small>{anyRouter ? '必填。填写此 Cookie 所属账号的数字用户 ID，可从站点请求的 New-Api-User 请求头中获取。' : '旧版站点提示缺少 New-Api-User 时，填写此账号在该站点的数字用户 ID。'}</small>
+              <small>{anyRouter ? '必填。填写此凭据所属账号的数字用户 ID，可从站点请求的 New-Api-User 请求头中获取。' : '旧版站点提示缺少 New-Api-User 时，填写此账号在该站点的数字用户 ID。'}</small>
             </label>
           )}
           {rotate ? (
             <p className="hint">
-              请使用同一远端账号的{custom ? '静态凭据' : agent ? '登录凭据' : anyRouter ? 'Cookie 和用户 ID' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
+              请使用同一远端账号的{custom ? '静态凭据' : agent ? '登录凭据' : anyRouter ? '凭据和用户 ID' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
               {(account?.credential_version ?? 0) + 1}。
             </p>
           ) : (

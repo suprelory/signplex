@@ -171,7 +171,7 @@ func TestDeletionCleansHistoryAndPreservesOtherAccounts(t *testing.T) {
 		t.Run(map[bool]string{false: "account", true: "site"}[site], func(t *testing.T) {
 			f := newDeletionFixture(t)
 			f.history(t)
-			for _, table := range []string{"sub2api_checkin_configs", "anyrouter_checkin_configs", "custom_http_checkin_configs"} {
+			for _, table := range []string{"sub2api_checkin_configs", "custom_http_checkin_configs"} {
 				f.exec(t, "INSERT INTO "+table+"(site_id,config) VALUES(?,'{}')", f.site.ID)
 			}
 			f.exec(t, `INSERT INTO site_icons(site_id,base_url,content_type,image,refresh_at) VALUES(?,?,'image/png',X'1234',1)`, f.site.ID, f.site.BaseURL)
@@ -188,7 +188,7 @@ func TestDeletionCleansHistoryAndPreservesOtherAccounts(t *testing.T) {
 			for _, table := range []string{"notification_deliveries", "notification_delivery_attempts", "notification_run_changes"} {
 				f.count(t, want*2, "SELECT COUNT(*) FROM "+table)
 			}
-			for _, table := range []string{"sub2api_checkin_configs", "anyrouter_checkin_configs", "custom_http_checkin_configs", "site_icons"} {
+			for _, table := range []string{"sub2api_checkin_configs", "custom_http_checkin_configs", "site_icons"} {
 				f.count(t, want-1, "SELECT COUNT(*) FROM "+table)
 			}
 			f.count(t, 0, "SELECT COUNT(*) FROM notification_deliveries WHERE kind='batch.summary'")

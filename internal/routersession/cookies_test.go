@@ -9,16 +9,8 @@ import (
 	"time"
 )
 
-func TestCookieImportAndPersistedScope(t *testing.T) {
-	for _, invalid := range []string{"", "opaque", "Set-Cookie: session=a", "session=a; session=b", "session=a\nX-Test: 1", "a=x\x00y", "a=b\t", "Cookie: " + strings.Repeat("z", 16384)} {
-		if _, err := ImportCookie(invalid); err == nil {
-			t.Errorf("accepted malformed cookie of length %d", len(invalid))
-		}
-	}
-	state, err := ImportCookie(" Cookie: session=a==; user_id=42 ")
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestCookiePersistedScope(t *testing.T) {
+	var state State
 	now := time.Now()
 	parse := func(raw string) *url.URL {
 		u, err := url.Parse(raw)
@@ -35,6 +27,9 @@ func TestCookieImportAndPersistedScope(t *testing.T) {
 			req.AddCookie(c)
 		}
 		return req.Header.Get("Cookie")
+	}
+	if _, err := state.Merge(base, target, []*http.Cookie{{Name: "session", Value: "a=="}, {Name: "user_id", Value: "42"}}, now); err != nil {
+		t.Fatal(err)
 	}
 	if cookies(target.String()) != "session=a==; user_id=42" || CandidateID(state.Cookies(base, target, now)) != 42 {
 		t.Fatal("header was not preserved")

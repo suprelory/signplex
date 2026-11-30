@@ -95,10 +95,10 @@ function AccountCard({ site, account }: { site: SiteView; account: Account }) {
           <div><dt>最近成功登录</dt><dd>{account.last_login_at ? clock(account.last_login_at, site.timezone, 'full') : '尚无记录'}</dd></div>
         </>}
         {site.kind === 'anyrouter' && <>
-          <div><dt>账号凭据</dt><dd>{account.anyrouter_auth === 'bearer' ? '旧版访问令牌' : 'Cookie'} · {label(account.cookie_status)}</dd></div>
+          <div><dt>账号凭据</dt><dd>Access Token · {label(account.session_status)}</dd></div>
           <div><dt>站点用户 ID</dt><dd>{account.remote_user_id || '待填写'}<small> · New-Api-User</small></dd></div>
           {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd>{account.verified_user_id}</dd></div>}
-          {account.cookie_updated_at && <div><dt>凭据更新</dt><dd>{clock(account.cookie_updated_at, site.timezone, 'full')}</dd></div>}
+          {account.credential_updated_at && <div><dt>凭据更新</dt><dd>{clock(account.credential_updated_at, site.timezone, 'full')}</dd></div>}
         </>}
         {site.kind === 'sub2api' && <>
           <div><dt>会话续期</dt><dd>{account.needs_credentials ? '需更换凭据' : account.has_refresh_token ? '自动刷新' : '手动续期'}</dd></div>

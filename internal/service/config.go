@@ -27,7 +27,6 @@ type Site struct {
 	CustomHTTP         *customhttp.Config `json:"custom_http,omitempty"`
 	Kind               string             `json:"kind"`
 	Sub2API            *sub2api.Config    `json:"sub2api,omitempty"`
-	AnyRouter          *anyrouter.Config  `json:"anyrouter,omitempty"`
 	ConfigRevision     int                `json:"config_revision,omitempty"`
 	ID                 string             `json:"site_id"`
 	Name               string             `json:"name"`
@@ -42,13 +41,11 @@ type Site struct {
 type Account struct {
 	CustomCredentialFields []string `json:"custom_credential_fields,omitempty"`
 	BalanceRevision        int64    `json:"-"`
-	AnyRouterAuth          string   `json:"anyrouter_auth,omitempty"`
 	LoginResult            string   `json:"last_login_result,omitempty"`
 	SessionStatus          string   `json:"session_status,omitempty"`
 	LastLogin              *int64   `json:"last_login_at,omitempty"`
 	VerifiedUserID         int64    `json:"verified_user_id,string,omitempty"`
-	CookieUpdated          *int64   `json:"cookie_updated_at,omitempty"`
-	CookieStatus           string   `json:"cookie_status,omitempty"`
+	CredentialUpdated      *int64   `json:"credential_updated_at,omitempty"`
 	NeedsCredentials       bool     `json:"needs_credentials,omitempty"`
 	HasRefresh             bool     `json:"has_refresh_token,omitempty"`
 	ExpiresAt              *int64   `json:"token_expires_at,omitempty"`
@@ -83,7 +80,6 @@ type SiteEdit struct {
 	CustomHTTP                *customhttp.Config
 	Kind                      *string
 	Sub2API                   *sub2api.Config
-	AnyRouter                 *anyrouter.Config
 	Name, URL, Timezone, Cron *string
 	ProxyID                   *string
 	RandomDelayMinutes        *int
@@ -168,9 +164,8 @@ func (c Config) CreateSite(ctx context.Context, s Site, allowHTTP bool) (Site, e
 }
 
 const siteSelect = `SELECT id,name,base_url,timezone,default_cron,random_delay_minutes,enabled,COALESCE(proxy_id,''),
-	COALESCE((SELECT revision FROM proxies WHERE id=sites.proxy_id),0),kind,COALESCE(c.config,k.config,h.config),COALESCE(c.revision,k.revision,h.revision,0)
+	COALESCE((SELECT revision FROM proxies WHERE id=sites.proxy_id),0),kind,COALESCE(c.config,h.config),COALESCE(c.revision,h.revision,0)
 	FROM sites LEFT JOIN sub2api_checkin_configs c ON c.site_id=sites.id
-	LEFT JOIN anyrouter_checkin_configs k ON k.site_id=sites.id
 	LEFT JOIN custom_http_checkin_configs h ON h.site_id=sites.id`
 
 type scanner interface{ Scan(...any) error }
@@ -180,8 +175,6 @@ func scanSite(r scanner) (s Site, err error) {
 	err = r.Scan(&s.ID, &s.Name, &s.BaseURL, &s.Timezone, &s.Cron, &s.RandomDelayMinutes, &s.Enabled, &s.ProxyID, &s.ProxyRevision, &s.Kind, &rules, &s.ConfigRevision)
 	if err == nil && s.Kind == sub2api.Kind {
 		err = json.Unmarshal(rules, &s.Sub2API)
-	} else if err == nil && s.Kind == anyrouter.Kind {
-		err = json.Unmarshal(rules, &s.AnyRouter)
 	} else if err == nil && s.Kind == customhttp.Kind {
 		err = json.Unmarshal(rules, &s.CustomHTTP)
 	}
@@ -209,19 +202,14 @@ func Sites(ctx context.Context, q store.Queryer) ([]Site, error) {
 
 const accountSelect = `SELECT id,site_id,name,COALESCE(remote_user_id,0),COALESCE(cron_override,''),enabled,credential_version,balance_revision,next_scheduled_at,next_due_at,last_run_at,token_box,COALESCE(proxy_id,''),
 	s.refresh_box IS NOT NULL,s.expires_at_ms,COALESCE(s.refresh_result,''),s.last_refresh_ms,COALESCE(s.needs_credentials,k.needs_credentials,g.needs_credentials,0),
-	COALESCE(k.verified_user_id,g.verified_user_id,0),k.updated_at,COALESCE(k.reason,''),COALESCE(k.auth_mode,''),COALESCE(g.reason,''),g.last_login_at,COALESCE(g.last_login_result,''),custom_credential_fields FROM accounts LEFT JOIN sub2api_sessions s ON s.account_id=accounts.id
+	COALESCE(k.verified_user_id,g.verified_user_id,0),k.updated_at,COALESCE(k.reason,g.reason,''),g.last_login_at,COALESCE(g.last_login_result,''),custom_credential_fields FROM accounts LEFT JOIN sub2api_sessions s ON s.account_id=accounts.id
 	LEFT JOIN anyrouter_sessions k ON k.account_id=accounts.id LEFT JOIN agentrouter_sessions g ON g.account_id=accounts.id`
 
 func scanAccount(r scanner) (a Account, err error) {
 	var fields []byte
-	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.BalanceRevision, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box, &a.ProxyID, &a.HasRefresh, &a.ExpiresAt, &a.RefreshResult, &a.LastRefresh, &a.NeedsCredentials, &a.VerifiedUserID, &a.CookieUpdated, &a.CookieStatus, &a.AnyRouterAuth, &a.SessionStatus, &a.LastLogin, &a.LoginResult, &fields)
+	err = r.Scan(&a.ID, &a.SiteID, &a.Name, &a.RemoteUserID, &a.Override, &a.Enabled, &a.Version, &a.BalanceRevision, &a.nextScheduledAt, &a.NextDue, &a.LastRunAt, &a.Box, &a.ProxyID, &a.HasRefresh, &a.ExpiresAt, &a.RefreshResult, &a.LastRefresh, &a.NeedsCredentials, &a.VerifiedUserID, &a.CredentialUpdated, &a.SessionStatus, &a.LastLogin, &a.LoginResult, &fields)
 	if err == nil && fields != nil {
 		err = json.Unmarshal(fields, &a.CustomCredentialFields)
-	}
-	if err == nil && a.AnyRouterAuth == anyrouter.BearerAuth {
-		a.NeedsCredentials, a.CookieStatus = true, "anyrouter_cookie_required"
-	} else if err == nil && a.AnyRouterAuth == anyrouter.CookieAuth && a.RemoteUserID == 0 {
-		a.CookieStatus = "remote_user_id_required"
 	}
 	return
 }
@@ -318,19 +306,15 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 		}
 		if old.Kind != s.Kind {
 			s.Sub2API = nil
-			s.AnyRouter = nil
 			s.CustomHTTP = nil
 		}
 		if e.Sub2API != nil {
 			s.Sub2API = e.Sub2API
 		}
-		if e.AnyRouter != nil {
-			s.AnyRouter = e.AnyRouter
-		}
 		if e.CustomHTTP != nil {
 			s.CustomHTTP = e.CustomHTTP
 		}
-		if e.Sub2API != nil || e.AnyRouter != nil || e.CustomHTTP != nil || old.Kind != s.Kind {
+		if e.Sub2API != nil || e.CustomHTTP != nil || old.Kind != s.Kind {
 			if x = s.validateKind(); x != nil {
 				return x
 			}

@@ -5,18 +5,16 @@ import (
 	"testing"
 )
 
-func TestParseCredential(t *testing.T) {
-	for _, input := range []string{"session=abc==", "Cookie: session=abc", "session=="} {
-		c, err := ParseCredential(input)
-		if err != nil || len(c.Cookies) != 1 || c.Cookies[0].Name != "session" {
-			t.Errorf("incorrect format for %q: %v", input, err)
+func TestParseAccessToken(t *testing.T) {
+	for _, raw := range []string{"access-secret==", "Bearer access-secret==", " bearer access-secret== "} {
+		credential, err := ParseAccessToken(raw)
+		if err != nil || credential.Token != "access-secret==" {
+			t.Fatal("valid access token was not normalized", err)
 		}
 	}
-	for _, input := range []string{"", "Bearer ", "Bearer x y", "Bearer session=abc", "session=", "Cookie: opaque",
-		"opaque-token", "Bearer abc==", "token=foo", "session=foo; acw_sc__v2=bar", "session=foo; user_id=7",
-		"Set-Cookie: session=x", "Bearer a\r\nX: 1", "abc\n", "session=a; session=b", strings.Repeat("x", 16385)} {
-		if _, err := ParseCredential(input); err == nil {
-			t.Error("accepted an invalid credential")
+	for _, raw := range []string{"", "Bearer ", "Bearer x y", "secret\r\n", "secret\t", strings.Repeat("x", 8193)} {
+		if _, err := ParseAccessToken(raw); err == nil {
+			t.Fatal("accepted invalid token")
 		}
 	}
 }

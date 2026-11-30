@@ -67,8 +67,8 @@ func TestAgentRouterUpgradeFromMixedV10AndRollback(t *testing.T) {
 			t.Fatal("v10 account or history changed", kind, err)
 		}
 	}
-	var agentRev, subRev, cfgRev, verified int
-	if err := db.DB.QueryRow("SELECT k.revision,s.revision,c.revision,k.verified_user_id FROM anyrouter_sessions k,sub2api_sessions s,anyrouter_checkin_configs c").Scan(&agentRev, &subRev, &cfgRev, &verified); err != nil || agentRev != 7 || subRev != 5 || cfgRev != 3 || verified != 42 {
+	var agentRev, subRev, verified int
+	if err := db.DB.QueryRow("SELECT k.revision,s.revision,k.verified_user_id FROM anyrouter_sessions k,sub2api_sessions s").Scan(&agentRev, &subRev, &verified); err != nil || agentRev != 7 || subRev != 5 || verified != 42 {
 		t.Fatal("v10 sessions changed", err)
 	}
 	exec("INSERT INTO sites(id,name,kind,base_url,timezone,default_cron) VALUES ('a','a','agentrouter','https://a.example','UTC','0 8 * * *')")
@@ -76,7 +76,7 @@ func TestAgentRouterUpgradeFromMixedV10AndRollback(t *testing.T) {
 		exec("INSERT INTO accounts(id,site_id,name,token_box,token_fingerprint) VALUES (?,'a',?,X'00',?)", id, id, []byte(id))
 		exec("INSERT INTO agentrouter_sessions(account_id) VALUES (?)", id)
 	}
-	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 22 {
+	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 23 {
 		t.Fatal(n, err)
 	}
 	if err := db.DB.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&n); err != nil || n != 0 {

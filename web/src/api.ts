@@ -1,12 +1,10 @@
 export interface Account {
   custom_credential_fields?: string[]
-  anyrouter_auth?: 'cookie' | 'bearer'
   session_status?: string
   last_login_at?: number
   last_login_result?: string
   verified_user_id?: string
-  cookie_updated_at?: number
-  cookie_status?: string
+  credential_updated_at?: number
   has_refresh_token?: boolean
   needs_credentials?: boolean
   token_expires_at?: number
@@ -43,7 +41,6 @@ export const siteKindLabels = {
 export interface Site {
   kind: keyof typeof siteKindLabels
   sub2api?: Sub2APIConfig
-  anyrouter?: AnyRouterConfig
   custom_http?: CustomHTTPConfig
   site_id: string
   proxy_id: string
@@ -105,8 +102,6 @@ export interface SiteView extends Site {
   accounts: Account[]
   today: Record<string, string>
 }
-export type AnyRouterConfig = Partial<Pick<Sub2APIConfig,
-  'reward_field' | 'status_path' | 'status_rule' | 'status_success' | 'date_field' | 'status_reward_field'>>
 export interface DayActivity {
   total: number
   completed: number
@@ -156,7 +151,7 @@ export interface Attempt {
   result_code?: string
 }
 export interface Run {
-  reward_source?: 'receipt' | 'status' | 'balance_estimate_usd' | 'quota_usd' | 'current_rate_usd' | 'quota' | 'custom_raw' | 'custom_usd'
+  reward_source?: 'receipt' | 'status' | 'quota_usd' | 'current_rate_usd' | 'quota' | 'custom_raw' | 'custom_usd'
   receipt_only?: boolean
   submit_attempted?: boolean
   site_kind: Site['kind']
@@ -273,15 +268,11 @@ const labels: Record<string, string> = {
   session_valid: '会话有效',
   unverified: '待验证',
   receipt_only: '该站点仅提供签到回执',
-  checkin_unavailable: '签到接口不可用',
   session_unavailable: '暂时无法保存或读取账号会话',
   session_invalid: '站点返回的 Cookie 超过容量限制',
   cookie_missing: '此接口缺少有效的账号 Cookie',
-  anyrouter_cookie_required: '请更换为 session Cookie 并填写站点用户 ID',
-  protection_ready: '防护 Cookie 准备完成',
   protection_invalid: '站点返回的防护 Cookie 超过容量限制',
   accepted: '已收到成功回执',
-  completion_receipt: '回执确认当日已完成，本次是否新签未知',
   refreshed: '刷新成功',
   config_changed: '签到配置已修改，等待重新查询',
   signed: '签到成功',

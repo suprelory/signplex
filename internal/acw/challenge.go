@@ -1,4 +1,6 @@
-package anyrouter
+// Package acw parses the known acw_sc__v2 browser challenge without evaluating
+// JavaScript returned by a remote server.
+package acw
 
 import (
 	"encoding/base64"
@@ -8,7 +10,6 @@ import (
 	"strings"
 )
 
-// Parse the known permutation/XOR challenge as data. Never evaluate remote JavaScript.
 // Protocol references: https://github.com/suprelory/octopus-plus and
 // https://github.com/millylee/anyrouter-check-in.
 var (
@@ -17,7 +18,15 @@ var (
 	acwString   = regexp.MustCompile(`['"]([A-Za-z0-9+/=]{40,128})['"]`)
 )
 
-func solveACW(raw []byte) string {
+// IsChallenge reports whether raw is an HTML page for the supported challenge.
+func IsChallenge(raw []byte) bool {
+	page := strings.ToLower(strings.TrimSpace(string(raw)))
+	return strings.HasPrefix(page, "<") && strings.Contains(page, "acw_sc__v2")
+}
+
+// Solve returns the challenge cookie value, or an empty string when the page
+// uses an unsupported or ambiguous variant.
+func Solve(raw []byte) string {
 	if len(raw) > 256<<10 {
 		return ""
 	}

@@ -17,13 +17,13 @@ import (
 func (c Config) agentCredentials(a Account) (v agentrouter.Credentials, err error) {
 	raw, err := c.Vault.Token("agentrouter/password/"+a.SiteID, a.ID, a.Box)
 	if err != nil || json.Unmarshal([]byte(raw), &v) != nil || strings.TrimSpace(v.Username) == "" || strings.TrimSpace(v.Password) == "" {
-		return v, cookieFailure("credential_unreadable")
+		return v, sessionFailure("credential_unreadable")
 	}
 	return v, nil
 }
 
 func (c Config) sealAgentCredentials(a Account, input AccountTokens) ([]byte, []byte, error) {
-	if input.Cookie != "" || input.Token != "" || input.AuthToken != "" || input.Refresh != "" || input.ExpiresAt != nil {
+	if input.Token != "" || input.AuthToken != "" || input.Refresh != "" || input.ExpiresAt != nil {
 		return nil, nil, InvalidInput("AgentRouter 账号只接受登录名和密码")
 	}
 	if input.Password == nil || strings.TrimSpace(*input.Password) == "" {
@@ -117,15 +117,15 @@ func (c Config) OpenAgentSession(ctx context.Context, site Site, a Account, rout
 				return err
 			}
 			if current.Version != a.Version {
-				return cookieFailure("credential_changed")
+				return sessionFailure("credential_changed")
 			}
 			now := c.Now().Unix()
 			var box []byte
 			err = tx.QueryRowContext(ctx, `UPDATE agentrouter_sessions SET owner=?,lease_until=? WHERE account_id=? AND COALESCE(lease_until,0)<=?
  RETURNING revision,session_box,bound_login_fingerprint,(SELECT token_fingerprint FROM accounts WHERE id=?)`,
-				s.owner, now+cookieLeaseSeconds, a.ID, now, a.ID).Scan(&s.revision, &box, &s.boundFingerprint, &s.fingerprint)
+				s.owner, now+sessionLeaseSeconds, a.ID, now, a.ID).Scan(&s.revision, &box, &s.boundFingerprint, &s.fingerprint)
 			if errors.Is(err, sql.ErrNoRows) {
-				return cookieFailure("session_busy")
+				return sessionFailure("session_busy")
 			}
 			if err != nil {
 				return err
@@ -133,13 +133,13 @@ func (c Config) OpenAgentSession(ctx context.Context, site Site, a Account, rout
 			if len(box) > 0 {
 				raw, e := c.Vault.Token("agentrouter/session/"+a.SiteID, a.ID, box)
 				if e != nil || json.Unmarshal([]byte(raw), &s.state) != nil {
-					return cookieFailure("session_unavailable")
+					return sessionFailure("session_unavailable")
 				}
 			}
 			s.account = current
 			return nil
 		})
-		f := cookieError(err)
+		f := sessionError(err)
 		if f == nil {
 			s.client = agentrouter.New(site.BaseURL, route, c.UserAgent, c.Now, s.renew, s.save)
 			return s, nil
@@ -167,13 +167,13 @@ func (s *AgentSession) Close(ctx context.Context) {
 
 func (s *AgentSession) update(ctx context.Context, tx *sql.Tx, fields string, args ...any) error {
 	args = append(args, s.account.ID, s.owner, s.revision, s.config.Now().Unix(), s.account.Version)
-	return sessionWrite(tx.ExecContext(ctx, "UPDATE agentrouter_sessions SET "+fields+cookieFence, args...))
+	return sessionWrite(tx.ExecContext(ctx, "UPDATE agentrouter_sessions SET "+fields+sessionFence, args...))
 }
 func (s *AgentSession) Fence(ctx context.Context, tx *sql.Tx) error {
-	return s.update(ctx, tx, "lease_until=?", s.config.Now().Unix()+cookieLeaseSeconds)
+	return s.update(ctx, tx, "lease_until=?", s.config.Now().Unix()+sessionLeaseSeconds)
 }
 func (s *AgentSession) renew(ctx context.Context) *outbound.Failure {
-	return cookieError(s.config.Write(ctx, func(tx *sql.Tx) error { return s.Fence(ctx, tx) }))
+	return sessionError(s.config.Write(ctx, func(tx *sql.Tx) error { return s.Fence(ctx, tx) }))
 }
 func (s *AgentSession) box(state agentrouter.Session) []byte {
 	if len(state.Cookies) == 0 && state.Bearer == "" {
@@ -198,7 +198,7 @@ func (s *AgentSession) save(ctx context.Context, state agentrouter.Session) *out
 			s.account.SessionStatus = "session_expired"
 		}
 	}
-	return cookieError(err)
+	return sessionError(err)
 }
 
 func (s *AgentSession) RequiresIdentity(id int64) bool {
@@ -256,7 +256,7 @@ func (s *AgentSession) readFailure(ctx context.Context, f *outbound.Failure, unv
 			return nil
 		})
 		if err != nil {
-			return cookieError(err)
+			return sessionError(err)
 		}
 		if changedRun != 0 && s.config.Logger != nil {
 			s.config.Logger.WarnContext(ctx, "check-in receipt invalidated", "site_id", s.account.SiteID, "account_id", s.account.ID,
@@ -273,15 +273,15 @@ func (s *AgentSession) readFailure(ctx context.Context, f *outbound.Failure, unv
 // ReadAccess distinguishes an expired session from cookies restricted to another endpoint.
 func (s *AgentSession) ReadAccess(ctx context.Context, path string) *outbound.Failure {
 	if !s.HasSession() {
-		return cookieFailure(s.MissingReason())
+		return sessionFailure(s.MissingReason())
 	}
 	if s.client.CanRead(s.state, path) {
 		return nil
 	}
 	if s.client.CanRead(s.state, agentrouter.ProfilePath) || s.client.CanRead(s.state, agentrouter.LogPath) {
-		return cookieFailure("session_scope")
+		return sessionFailure("session_scope")
 	}
-	return s.readFailure(ctx, cookieFailure("session_expired"), 0)
+	return s.readFailure(ctx, sessionFailure("session_expired"), 0)
 }
 
 func (s *AgentSession) Profile(ctx context.Context) (agentrouter.Profile, *outbound.Failure) {
@@ -309,7 +309,7 @@ func (s *AgentSession) Profile(ctx context.Context) (agentrouter.Profile, *outbo
 		s.revision++
 		s.state, s.account.VerifiedUserID, s.boundFingerprint, s.account.SessionStatus = state, p.ID, s.fingerprint, status
 	}
-	return p, cookieError(err)
+	return p, sessionError(err)
 }
 
 func (s *AgentSession) Logs(ctx context.Context, day string, loc *time.Location) (agentrouter.LogEvidence, *outbound.Failure) {

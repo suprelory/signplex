@@ -32,7 +32,7 @@ func stepLevel(j claim, operation string, o result) slog.Level {
 	if o.reason == "date_mismatch" || operation == "submit" && (o.reason == "network" || o.reason == "proxy_unavailable") {
 		return slog.LevelWarn
 	}
-	if o.next != nil || o.state == "checking" || o.state == "submitting" || o.reason == "protection_ready" || o.reason == "session_valid" {
+	if o.next != nil || o.state == "checking" || o.state == "submitting" || o.reason == "session_valid" {
 		return slog.LevelDebug
 	}
 	return slog.LevelInfo

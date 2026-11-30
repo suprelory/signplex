@@ -67,7 +67,9 @@ func TestProxyLocationUpgradeCacheAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.DB.Exec(`DROP TRIGGER notification_run_result;
+	if _, err := c.DB.Exec(`CREATE TABLE anyrouter_checkin_configs (
+ site_id TEXT PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE, config TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1);
+DROP TRIGGER notification_run_result;
 DROP TABLE history_cleanup_items; DROP TABLE history_cleanup_jobs; DROP TABLE history_cleanup_settings; DROP INDEX runs_cleanup_date;
 DROP TRIGGER remember_run_id; ALTER TABLE settings DROP COLUMN last_run_id;
 DROP TABLE notification_delivery_attempts; DROP TABLE notification_deliveries; DROP TABLE notification_run_changes;
@@ -77,7 +79,7 @@ DROP TRIGGER balance_proxy_changed; DROP TRIGGER balance_site_proxy_changed; DRO
 DROP TABLE custom_http_checkin_configs; ALTER TABLE accounts DROP COLUMN custom_credential_fields; ALTER TABLE attempts DROP COLUMN method;
 DROP TABLE account_balances; ALTER TABLE accounts DROP COLUMN balance_revision;
 DROP TABLE verification_tasks; DROP TABLE verification_platforms; ALTER TABLE attempts DROP COLUMN response_detail; ALTER TABLE runs DROP COLUMN receipt_quota;
-ALTER TABLE anyrouter_sessions DROP COLUMN auth_mode; ALTER TABLE attempts DROP COLUMN challenge; DROP TABLE proxy_locations; PRAGMA user_version=11`); err != nil {
+ALTER TABLE attempts DROP COLUMN challenge; DROP TABLE proxy_locations; PRAGMA user_version=11`); err != nil {
 		t.Fatal(err)
 	}
 	c.DB.Close()

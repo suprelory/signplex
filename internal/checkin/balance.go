@@ -38,20 +38,24 @@ func routerUSD(rate newapi.QuotaRate, amount *big.Int, defaultSource string) (st
 	return new(big.Rat).SetFrac(amount, big.NewInt(500000)).FloatString(6), defaultSource
 }
 
-func (w Runner) saveRouterBalance(ctx context.Context, j claim, quota *int64, f *outbound.Failure) newapi.QuotaRate {
-	var rate newapi.QuotaRate
+func (w Runner) routerQuotaRate(ctx context.Context, j claim) newapi.QuotaRate {
+	client := w.Client
+	if client == nil {
+		client = newapi.New(nil, w.UserAgent)
+	}
+	return client.Via(j.route).QuotaRate(ctx, j.site.BaseURL)
+}
+
+func (w Runner) saveRouterBalance(ctx context.Context, j claim, quota *int64, f *outbound.Failure, rate *newapi.QuotaRate) {
 	var b service.AccountBalance
 	if f == nil && quota != nil {
-		client := w.Client
-		if client == nil {
-			client = newapi.New(nil, w.UserAgent)
+		if rate == nil {
+			rate = new(w.routerQuotaRate(ctx, j))
 		}
-		rate = client.Via(j.route).QuotaRate(ctx, j.site.BaseURL)
-		usd, source := routerUSD(rate, big.NewInt(*quota), j.site.Kind+"_default")
+		usd, source := routerUSD(*rate, big.NewInt(*quota), j.site.Kind+"_default")
 		b.Quota, b.USD, b.RateSource = quota, &usd, source
 	} else if f == nil {
 		b.Reason = "invalid_response"
 	}
 	w.saveBalance(ctx, j, b, f)
-	return rate
 }

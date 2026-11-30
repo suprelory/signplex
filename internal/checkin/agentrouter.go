@@ -99,7 +99,7 @@ func (w Runner) finishAgentEvidence(ctx context.Context, j claim, o result) (Run
 		ctx, cancel := postCheckinContext(ctx)
 		defer cancel()
 		profile, f := j.agent.Profile(ctx)
-		w.saveRouterBalance(ctx, j, profile.Quota, f)
+		w.saveRouterBalance(ctx, j, profile.Quota, f, nil)
 	}
 	return run, err
 }
@@ -377,6 +377,6 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, loc *time.Location
 	} else {
 		f = nil // The identity read already supplied the post-login balance.
 	}
-	w.saveRouterBalance(ctx, j, profile.Quota, f)
+	w.saveRouterBalance(ctx, j, profile.Quota, f, nil)
 	return run, nil
 }

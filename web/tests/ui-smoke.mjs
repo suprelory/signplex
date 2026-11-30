@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { checkPerformance } from './ui-performance.mjs'
 import { checkSettings } from './ui-settings.mjs'
+import { checkAnyRouter } from './ui-anyrouter.mjs'
 
 // Run against the production assets embedded in a fresh, isolated Go instance.
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -205,6 +206,7 @@ try {
   console.log('UI smoke checks passed: authentication/expiry/logout, store reset/navigation, form validation/submission, pending guards, destructive cancel/error/retry, toast layout and mobile focus/overflow.')
   await checkPerformance(browser, baseURL, adminToken)
   await checkSettings(browser, baseURL, adminToken)
+  await checkAnyRouter(browser, baseURL, adminToken)
 } finally {
   if (browser) await browser.close()
   if (server && server.exitCode === null) {

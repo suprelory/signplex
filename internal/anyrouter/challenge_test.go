@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+
+	"signplex/internal/acw"
 )
 
 // Reduced protocol fixture from https://github.com/suprelory/octopus-plus.
@@ -20,7 +22,7 @@ func shieldHTML() string {
 
 func TestACWChallenge(t *testing.T) {
 	html := shieldHTML()
-	if got := solveACW([]byte(html)); got != challengeAnswer {
+	if got := acw.Solve([]byte(html)); got != challengeAnswer {
 		t.Fatalf("obfuscated challenge: %q", got)
 	}
 	encoding := base64.NewEncoding("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/").WithPadding(base64.NoPadding)
@@ -29,7 +31,7 @@ func TestACWChallenge(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := strings.Replace(html, challengeSeed, string(seed), 1)
-	if got := solveACW([]byte(plain)); got != challengeAnswer {
+	if got := acw.Solve([]byte(plain)); got != challengeAnswer {
 		t.Fatalf("plain challenge: %q", got)
 	}
 	for name, bad := range map[string]string{
@@ -43,7 +45,7 @@ func TestACWChallenge(t *testing.T) {
 		"oversized":         html + strings.Repeat("x", 256<<10),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if solveACW([]byte(bad)) != "" {
+			if acw.Solve([]byte(bad)) != "" {
 				t.Fatal("accepted unsupported or ambiguous challenge")
 			}
 		})

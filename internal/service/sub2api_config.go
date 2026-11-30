@@ -15,9 +15,6 @@ func (s *Site) validateKind() error {
 	if s.Kind != customhttp.Kind && s.CustomHTTP != nil {
 		return InvalidInput("此类型站点不使用自定义 HTTP 配置")
 	}
-	if s.Kind != anyrouter.Kind && s.AnyRouter != nil {
-		return InvalidInput("此类型站点不使用 AnyRouter 签到配置")
-	}
 	if s.Kind != sub2api.Kind && s.Sub2API != nil {
 		return InvalidInput("此类型站点不使用 Sub2API 签到配置")
 	}
@@ -29,14 +26,7 @@ func (s *Site) validateKind() error {
 		if err := s.CustomHTTP.Validate(); err != nil {
 			return InvalidInput(err.Error())
 		}
-	case "new-api", agentrouter.Kind:
-	case anyrouter.Kind:
-		if s.AnyRouter == nil {
-			s.AnyRouter = &anyrouter.Config{}
-		}
-		if err := s.AnyRouter.Validate(); err != nil {
-			return InvalidInput(err.Error())
-		}
+	case "new-api", agentrouter.Kind, anyrouter.Kind:
 	case sub2api.Kind:
 		if s.Sub2API == nil {
 			return InvalidInput("请填写 Sub2API 签到配置")
@@ -57,7 +47,6 @@ func (s *Site) saveRules(ctx context.Context, tx *sql.Tx) error {
 		rules       any
 	}{
 		{sub2api.Kind, "sub2api_checkin_configs", s.Sub2API},
-		{anyrouter.Kind, "anyrouter_checkin_configs", s.AnyRouter},
 		{customhttp.Kind, "custom_http_checkin_configs", s.CustomHTTP},
 	} {
 		if entry.kind != s.Kind {
@@ -82,18 +71,15 @@ func (s *Site) saveRules(ctx context.Context, tx *sql.Tx) error {
 
 // AccountTokens is a complete manual credential replacement. Only encrypted values are stored.
 type AccountTokens struct {
-	RemoteUserID                      *int64 // Optional atomic AnyRouter Cookie + user-ID replacement.
-	CustomCredentials                 map[string]string
-	Username, Password                *string
-	AccessToken                       *string // Legacy field, rejected for AnyRouter; use Cookie instead.
-	Token, AuthToken, Refresh, Cookie string
-	ExpiresAt                         *int64
+	RemoteUserID              *int64 // Optional atomic AnyRouter credential + user-ID replacement.
+	CustomCredentials         map[string]string
+	Username, Password        *string
+	AccessToken               *string // AnyRouter personal access token.
+	Token, AuthToken, Refresh string
+	ExpiresAt                 *int64
 }
 
 func (i AccountTokens) access(kind string) (string, error) {
-	if i.Cookie != "" {
-		return "", InvalidInput("此站点使用访问令牌")
-	}
 	if kind != sub2api.Kind {
 		if i.AuthToken != "" || i.Refresh != "" || i.ExpiresAt != nil {
 			return "", InvalidInput("此站点使用 New API 访问令牌")

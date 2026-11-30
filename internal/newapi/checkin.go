@@ -77,6 +77,14 @@ var (
 	errDailyDate    = errors.New("data.checked_in 只表示站点当日状态，无法核对目标日期")
 )
 
+// ParseStatus decodes the shared New API check-in data, including dated monthly
+// records. Daily booleans are evidence only when read within the target day.
+func ParseStatus(raw json.RawMessage, day string, current bool) (Status, error) {
+	var s Status
+	err := s.read(raw, day, current)
+	return s, err
+}
+
 func (s *Status) read(raw json.RawMessage, day string, current bool) error {
 	var data fields
 	if raw == nil {
