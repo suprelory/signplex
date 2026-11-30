@@ -29,7 +29,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     await page.getByRole('dialog').getByRole('heading', { name: '正在加载…', exact: true }).waitFor()
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'detached' })
-    assert.equal(await add.evaluate(element => element === document.activeElement), true)
+    await add.and(page.locator(':focus')).waitFor()
     const loaded = page.waitForResponse(response => /\/editors-.*\.js$/.test(response.url()))
     releaseEditor()
     await loaded
@@ -38,7 +38,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     await page.getByRole('dialog').getByLabel('站点名称', { exact: true }).waitFor()
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'detached' })
-    assert.equal(await add.evaluate(element => element === document.activeElement), true)
+    await add.and(page.locator(':focus')).waitFor()
 
     // Catch even a short committed fallback on a warm mount or after preloading.
     await page.evaluate(() => {

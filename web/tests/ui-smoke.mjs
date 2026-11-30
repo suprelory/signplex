@@ -106,10 +106,10 @@ try {
   const remove = page.getByRole('button', { name: '删除站点', exact: true })
   await remove.click()
   const confirm = page.getByRole('alertdialog')
-  assert.equal(await confirm.getByRole('button', { name: '取消', exact: true }).evaluate(e => e === document.activeElement), true)
+  await confirm.getByRole('button', { name: '取消', exact: true }).and(page.locator(':focus')).waitFor()
   await confirm.getByRole('button', { name: '取消', exact: true }).click()
   await confirm.waitFor({ state: 'detached' })
-  assert.equal(await remove.evaluate(e => e === document.activeElement), true)
+  await remove.and(page.locator(':focus')).waitFor()
   await remove.click()
   let releaseDelete, deletes = 0
   const deleteGate = new Promise(resolve => { releaseDelete = resolve })
@@ -152,7 +152,7 @@ try {
     }
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
-    assert.equal(await trigger.evaluate(e => e === document.activeElement), true)
+    await trigger.and(page.locator(':focus')).waitFor()
   }
 
   // Store lifetime follows authentication, while route changes dismiss overlays.
