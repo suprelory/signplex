@@ -95,7 +95,8 @@ export async function checkLists(browser, baseURL) {
     await page.getByRole('button', { name: '筛选（0）' }).click()
     const sheet = page.getByRole('dialog', { name: '筛选执行记录' })
     const bounds = await sheet.boundingBox()
-    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391 && Math.abs(bounds.y + bounds.height - 844) <= 2)
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391 && Math.abs(bounds.y + bounds.height - 844) <= 2,
+      `bottom sheet bounds: ${JSON.stringify(bounds)}`)
     const selector = sheet.getByLabel('按签到状态筛选')
     assert.equal(await selector.evaluate(e => getComputedStyle(e).fontSize), '16px')
     await selector.selectOption('failed')
