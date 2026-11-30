@@ -65,6 +65,8 @@ Tailwind 标准断点保留，另提供 `compact`（38.125rem）、`tablet`（50
 - 成功和失败提示通过 `ui.notify` 使用 Sonner 队列。移动端提示避开底部导航，提示层位于弹窗之下。
 - `Tabs`、`Switch`、`DropdownMenu` 和 `Collapsible` 用于设置分类、启用开关、次要操作与折叠详情，保留 Radix 的键盘导航和焦点行为。设置开关只修改草稿，由对应模块保存；`SettingsActions` 在有修改时统一显示保存与取消，`SettingsDetails` 按需展开辅助信息。
 
+生产页面的 CSP 要求样式来自同源文件。`web/patches/` 中的 pnpm 补丁用于 Sonner 和 Radix 使用的 `react-remove-scroll-bar`。Sonner 的样式由 `app.css` 导入，Radix 管理 `body[data-scroll-locked]` 的计数，页面样式据此锁定滚动。升级这两个依赖时，用 `pnpm test:ui` 检查操作提示、弹窗滚动和浏览器的 CSP 事件。
+
 Vite 对 `react`、`react-dom` 使用 `dedupe`，避免链接依赖或路径大小写差异导致重复 React 实例。仅过滤纯客户端应用中无效的依赖 `use client` 构建提示，其余警告正常显示。
 
 首屏依赖通过 Rolldown 的 `output.codeSplitting.groups` 拆成 `vendor-react`（React、ReactDOM、scheduler）和 `vendor`（其余首屏依赖）。分组带 `$initial` 标签，只按需页面使用的依赖继续留在对应页面的 chunk。只改业务代码时这两个文件名不变，浏览器可以继续使用缓存。`pnpm test` 中的 `scripts/check-vendor-chunks.mjs` 会构建两次来验证这一点。
@@ -115,7 +117,7 @@ Vite 对 `react`、`react-dom` 使用 `dedupe`，避免链接依赖或路径大�
 
 页面首次加载时按布局显示骨架，等待超过 200 毫秒时显示 2px 顶部进度条。弹窗和设置面板使用各自的内容骨架。骨架对读屏软件隐藏，加载说明通过 `role="status"` 提供，动画遵守系统的减少动态效果设置。正在加载的弹窗可以关闭，焦点返回原按钮。
 
-导入失败时，重试界面会以 `cache: 'no-store'` 读取入口 HTML。若入口模块已更换，当前标签页自动刷新一次，并用 `sessionStorage` 记录，以免循环刷新。入口相同、检查失败或浏览器存储不可用时均可手动重试。
+导入失败时，重试界面会以 `cache: 'no-store'` 读取入口 HTML。发现新的同源入口时，当前标签页将目标脚本地址记入 `sessionStorage` 并刷新一次。目标入口启动后清除标记，下次升级可再次恢复。如果刷新仍拿到旧 HTML，同一目标只尝试一次。入口相同、检查失败或浏览器存储不可用时均可手动重试。
 
 ## 列表与移动端
 

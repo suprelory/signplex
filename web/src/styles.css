@@ -7,6 +7,7 @@
 }
 :root {
   font-synthesis: none;
+  scrollbar-gutter: stable;
 }
 * {
   box-sizing: border-box;
@@ -14,6 +15,11 @@
 body {
   margin: 0;
   min-width: 320px;
+}
+/* Radix counts open scroll locks on the body, including nested dialogs and menus. */
+body[data-scroll-locked] {
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 button,
 input,
@@ -95,6 +101,7 @@ time,
   min-height: 100dvh;
 }
 .sidebar {
+  --ring: var(--sidebar-indicator);
   position: fixed;
   inset: 0 auto 0 0;
   width: 224px;
@@ -819,7 +826,8 @@ a.identity:hover strong {
 .accounts-table th:last-child {
   text-align: right;
 }
-.accounts-table td {
+.accounts-table td,
+:is(.proxy-table, .notification-table) :is(td, strong) {
   overflow-wrap: break-word;
 }
 .account-name, .account-site-text > strong, .account-site-text > small {
@@ -1234,11 +1242,11 @@ legend,
   justify-content: space-between;
 }
 .verification-form dd small { display: block; color: var(--muted-foreground); }
-.proxy-table td {
-  overflow-wrap: anywhere;
+.proxy-table {
+  table-layout: fixed;
 }
-.proxy-table td:nth-child(3) {
-  white-space: nowrap;
+.proxy-table th:first-child {
+  width: 32%;
 }
 .proxy-table .head-actions {
   justify-content: flex-end;

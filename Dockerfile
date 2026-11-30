@@ -1,6 +1,7 @@
 FROM --platform=$BUILDPLATFORM node:24-alpine AS web
 WORKDIR /src/web
-COPY web/package.json web/pnpm-lock.yaml ./
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+COPY web/patches/ ./patches/
 RUN npm install -g "$(node -p 'require("./package.json").packageManager')" && pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm run build

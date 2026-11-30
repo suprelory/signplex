@@ -5,23 +5,30 @@ import { Skeleton } from './loading'
 
 class ChunkLoadError extends Error {}
 
+const reloadKey = 'signplex:chunk-reload'
+const entrySelector = 'script[type="module"][src]'
+const currentEntry = document.querySelector<HTMLScriptElement>(entrySelector)?.src
+
+try {
+  // A stale index must keep the target guard. Older builds used the unscoped value '1'.
+  const target = sessionStorage.getItem(reloadKey)
+  if (target === currentEntry || target === '1') sessionStorage.removeItem(reloadKey)
+} catch { /* Manual retry remains available when browser storage is disabled. */ }
+
 function CheckForUpdate() {
   useEffect(() => {
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 5000)
-    const key = 'signplex:chunk-reload'
     async function check() {
-      const selector = 'script[type="module"][src]'
-      const current = document.querySelector<HTMLScriptElement>(selector)?.src
-      if (!current || sessionStorage.getItem(key)) return
+      if (!currentEntry) return
       const response = await fetch('/', { cache: 'no-store', signal: controller.signal })
       if (!response.ok) return
       const html = new DOMParser().parseFromString(await response.text(), 'text/html')
-      const src = html.querySelector(selector)?.getAttribute('src')
+      const src = html.querySelector(entrySelector)?.getAttribute('src')
       if (!src || controller.signal.aborted) return
       const next = new URL(src, response.url)
-      if (next.origin === location.origin && next.href !== current && !sessionStorage.getItem(key)) {
-        sessionStorage.setItem(key, '1')
+      if (next.origin === location.origin && next.href !== currentEntry && sessionStorage.getItem(reloadKey) !== next.href) {
+        sessionStorage.setItem(reloadKey, next.href)
         location.reload()
       }
     }

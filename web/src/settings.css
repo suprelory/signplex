@@ -54,7 +54,7 @@
 .settings-page .notification-history { border: 0; padding: 24px; }
 .settings-page .notification-filters { margin-top: 0; margin-bottom: 24px; gap: 16px; }
 .settings-page .notification-table { table-layout: fixed; }
-.settings-page .notification-table td { overflow-wrap: anywhere; line-height: 1.6; padding-block: 20px; }
+.settings-page .notification-table td { line-height: 1.6; padding-block: 20px; }
 .settings-page .notification-table th:last-child { text-align: right; }
 .settings-page .channel-table th:first-child { width: 28%; }
 .settings-page .channel-table th:nth-child(2) { width: 29%; }

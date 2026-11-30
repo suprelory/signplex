@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 
 // Contrast of the computed foreground over the nearest opaque background.
-function contrastReport() {
+function contrastReport(control) {
+  const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
   const parse = value => {
-    const probe = document.createElement('canvas').getContext('2d')
+    probe.clearRect(0, 0, 1, 1)
     probe.fillStyle = value
-    const hex = probe.fillStyle
-    if (hex.startsWith('#')) return [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).concat(1)
-    const parts = hex.match(/[\d.]+/g).map(Number)
-    return [parts[0], parts[1], parts[2], parts[3] ?? 1]
+    probe.fillRect(0, 0, 1, 1)
+    const [r, g, b, alpha] = probe.getImageData(0, 0, 1, 1).data
+    return [r, g, b, alpha / 255]
   }
   const luminance = ([r, g, b]) => [r, g, b].reduce((sum, v, i) => {
     const n = v / 255
@@ -22,8 +22,16 @@ function contrastReport() {
     return parse(getComputedStyle(document.documentElement).backgroundColor)
   }
   const ratio = (a, b) => {
-    const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m)
+    const blended = a.slice(0, 3).map((v, i) => v * a[3] + b[i] * (1 - a[3]))
+    const [x, y] = [luminance(blended), luminance(b)].sort((m, n) => n - m)
     return (x + 0.05) / (y + 0.05)
+  }
+  if (control) {
+    const style = getComputedStyle(control)
+    const color = control.matches(':focus-visible')
+      ? style.boxShadow.match(/([\w-]+\([^()]*\)) 0px 0px 0px 3px/)?.[1]
+      : style.borderLeftColor
+    return color ? ratio(parse(color), background(control.parentElement)) : 0
   }
   const failures = []
   const seen = new Set()
@@ -76,9 +84,21 @@ export async function checkDarkMode(browser, baseURL, adminToken) {
     assert.deepEqual(await page.evaluate(contrastReport), [], 'low contrast in the site editor')
     const surfaces = await dialog.evaluate(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element.querySelector('input')).backgroundColor])
     assert.deepEqual(surfaces, ['rgb(34, 33, 44)', 'rgb(27, 26, 36)'])
-    await page.keyboard.press('Escape')
 
-    await page.emulateMedia({ colorScheme: 'light' })
+    const input = dialog.getByLabel('站点名称', { exact: true })
+    for (const scheme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await dialog.getByLabel('站点类型', { exact: true }).focus()
+      await input.evaluate(e => Promise.all(e.getAnimations().map(a => a.finished)))
+      const border = await input.evaluate(contrastReport)
+      await input.focus()
+      await input.and(page.locator(':focus-visible')).waitFor()
+      await input.evaluate(e => Promise.all(e.getAnimations().map(a => a.finished)))
+      const ring = await input.evaluate(contrastReport)
+      assert.ok(Math.min(border, ring) >= 3, `${scheme} input contrast: border ${border}, focus ring ${ring}`)
+      console.log(`${scheme} input contrast: border ${border.toFixed(2)}:1, focus ring ${ring.toFixed(2)}:1`)
+    }
+    await page.keyboard.press('Escape')
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(246, 246, 250)')
     assert.deepEqual(errors, [])
     console.log('PASS: dark scheme from the first frame without scripts, 4.5:1 text contrast on every page and the site editor, light scheme restored')

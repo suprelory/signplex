@@ -50,7 +50,13 @@ try {
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })
   const page = await context.newPage()
   page.setDefaultTimeout(10000)
-  const errors = [], warnings = [], nativeDialogs = []
+  const errors = [], warnings = [], nativeDialogs = [], styleViolations = []
+  await page.exposeFunction('reportStyleViolation', directive => styleViolations.push(directive))
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', event => {
+      if (event.effectiveDirective.startsWith('style-src')) window.reportStyleViolation(event.effectiveDirective)
+    })
+  })
   page.on('pageerror', error => errors.push(String(error)))
   page.on('console', event => { if (event.type() === 'warning') warnings.push(event.text()) })
   page.on('dialog', async dialog => { nativeDialogs.push(dialog.message()); await dialog.dismiss() })
@@ -68,8 +74,12 @@ try {
   assert.ok((await context.cookies()).some(cookie => cookie.name === 'signplex_session' && cookie.httpOnly))
 
   // Native validation and Radix's form input must agree on the HTTP consent value.
+  const bodyWidth = () => page.locator('body').evaluate(body => body.clientWidth)
+  const unlockedWidth = await bodyWidth()
   await page.getByRole('button', { name: '添加站点', exact: true }).click()
   const dialog = page.getByRole('dialog')
+  await page.waitForFunction(() => getComputedStyle(document.body).overflowY === 'hidden')
+  assert.equal(await bodyWidth(), unlockedWidth, 'locking scroll moved the page')
   assert.equal(await dialog.locator('form :is(input, select, textarea)').first().getAttribute('id'), 'site-kind')
   await dialog.getByLabel('站点名称', { exact: true }).fill('组件回归站点')
   await dialog.getByLabel('站点地址', { exact: true }).fill('http://ui-test.invalid')
@@ -96,6 +106,7 @@ try {
     assert.equal(await dialog.getByRole('button', { name: '关闭', exact: true }).isDisabled(), true)
   } finally { releaseSave() }
   await dialog.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => getComputedStyle(document.body).overflowY !== 'hidden')
   assert.equal(submitted.allow_http, true)
   await page.unroute('**/api/v1/sites')
   await page.locator('[data-sonner-toast]').filter({ hasText: '站点已创建' }).waitFor()
@@ -222,6 +233,7 @@ try {
   assert.deepEqual(errors, [])
   assert.deepEqual(warnings, [])
   assert.deepEqual(nativeDialogs, [])
+  assert.deepEqual(styleViolations, [], 'runtime styles violated the production CSP')
   console.log('UI smoke checks passed: authentication/expiry/logout, store reset/navigation, form validation/submission, pending guards, destructive cancel/error/retry, toast layout and mobile focus/overflow.')
   await checkPerformance(browser, baseURL, adminToken)
   await checkLists(browser, baseURL)

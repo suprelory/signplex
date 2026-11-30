@@ -1,5 +1,17 @@
 import assert from 'node:assert/strict'
 
+async function checkTableWrapping(table) {
+  const result = await table.evaluate(el => {
+    const cell = el.tBodies[0].rows[0].cells[0]
+    return {
+      cell: getComputedStyle(cell).overflowWrap,
+      name: getComputedStyle(cell.querySelector('strong')).overflowWrap,
+      fits: cell.scrollWidth <= cell.clientWidth + 1 && el.parentElement.scrollWidth <= el.parentElement.clientWidth + 1,
+    }
+  })
+  assert.deepEqual(result, { cell: 'break-word', name: 'break-word', fits: true })
+}
+
 export async function checkSettings(browser, baseURL, adminToken) {
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })
   try {
@@ -11,7 +23,14 @@ export async function checkSettings(browser, baseURL, adminToken) {
     page.on('console', event => { if (event.type() === 'warning') errors.push(event.text()) })
     let platform = { provider: 'pigeonw', enabled: false, has_api_key: false, snapshot: null }
     let platformWrite, channelWrite
-    let channel = { id: 'settings-test', kind: 'webhook', name: '界面回归通知', enabled: true, revision: 1, proxy_id: '', site_scope: 'all', site_ids: [], triggers: ['manual', 'scheduled'], events: ['batch.summary', 'run.alert'], target_summary: 'https://notifications.example/signplex', has_url: true, has_secret: false, has_bearer: false, last_success_at: null, last_error_code: '' }
+    const longLabel = 'notificationservice'.repeat(3)
+    let channel = { id: 'settings-test', kind: 'webhook', name: '界面回归通知 ' + longLabel, enabled: true, revision: 1, proxy_id: '', site_scope: 'all', site_ids: [], triggers: ['manual', 'scheduled'], events: ['batch.summary', 'run.alert'], target_summary: 'https://' + longLabel + '.example/signplex', has_url: true, has_secret: false, has_bearer: false, last_success_at: null, last_error_code: '' }
+    await page.route('**/api/v1/overview', async route => {
+      const overview = await (await route.fetch()).json()
+      const proxy = { proxy_id: 'settings-proxy', name: longLabel, address: 'https://' + longLabel + '.example:1080', revision: 1,
+        authenticated: false, notification_channels: 0, location: { refresh_at: overview.as_of + 3600, attempted_at: overview.as_of } }
+      await route.fulfill({ json: { ...overview, proxies: [proxy] } })
+    })
     await page.route('**/api/v1/verification-platforms**', async route => {
       if (route.request().method() === 'PATCH') {
         platformWrite = route.request().postDataJSON()
@@ -32,6 +51,8 @@ export async function checkSettings(browser, baseURL, adminToken) {
 
     // Category navigation keeps drafts in memory and supports history/deep links.
     await page.goto('/#/settings')
+    const proxyTable = page.locator('.proxy-table')
+    await checkTableWrapping(proxyTable)
     const ua = page.getByLabel('User-Agent', { exact: true })
     await ua.and(page.locator(':enabled')).waitFor()
     await ua.fill('Settings-Draft/1.0')
@@ -87,10 +108,12 @@ export async function checkSettings(browser, baseURL, adminToken) {
     assert.equal(await platformForm.getByLabel('API Key', { exact: true }).count(), 0)
 
     // Mobile channel cards expose every action without horizontal scrolling.
-    await page.setViewportSize({ width: 390, height: 844 })
     await page.getByRole('tab', { name: '消息通知', exact: true }).click()
     await page.getByRole('heading', { name: '通知渠道', exact: true }).waitFor()
     await page.locator('.channel-table').getByText(channel.name, { exact: true }).waitFor()
+    await checkTableWrapping(page.locator('.channel-table'))
+    await page.setViewportSize({ width: 390, height: 844 })
+    await checkTableWrapping(page.locator('.channel-table'))
     const more = page.getByRole('button', { name: '更多操作：' + channel.name, exact: true })
     await more.click()
     await page.getByRole('menuitem', { name: '停用渠道', exact: true }).click()
@@ -109,6 +132,7 @@ export async function checkSettings(browser, baseURL, adminToken) {
     await page.getByRole('button', { name: '返回渠道', exact: true }).click()
     for (const label of ['网络设置', '记录清理', '验证平台', '消息通知']) {
       await page.getByRole('tab', { name: label, exact: true }).click()
+      if (label === '网络设置') await checkTableWrapping(proxyTable)
       assert.equal(await page.getByRole('tabpanel').count(), 1)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     }
