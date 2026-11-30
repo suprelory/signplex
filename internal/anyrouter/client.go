@@ -31,7 +31,11 @@ type Client struct {
 
 func New(base string, route outbound.Route, credential Credential, ua func(context.Context) (string, error), now func() time.Time, renew func(context.Context) *outbound.Failure) *Client {
 	u, _ := url.Parse(base) // normalized by the site service
-	return &Client{base: u, http: outbound.NewHTTPClient(route.Transport), proxied: route.Key != "", token: credential.Token, ua: ua, now: now, renew: renew}
+	var transport http.RoundTripper
+	if route.Transport != nil {
+		transport = route.Transport
+	}
+	return &Client{base: u, http: outbound.NewHTTPClient(transport), proxied: route.Key != "", token: credential.Token, ua: ua, now: now, renew: renew}
 }
 
 func (c *Client) request(ctx context.Context, method, path string, id int64) (checkinrule.Response, *outbound.Failure) {
