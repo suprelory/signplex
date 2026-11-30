@@ -1,5 +1,5 @@
 import { Card } from '@/components/ui/card'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -30,6 +30,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { usePolling } from '@/hooks/use-polling'
 import { lazyView } from '@/components/lazy-view'
 import { PageSkeleton, Skeleton } from '@/components/loading'
+import { routePath, useRoutePath } from '@/lib/route'
 
 const Dashboard = lazyView(() => import('./dashboard').then(module => ({ default: module.Dashboard })))
 const Sites = lazyView(() => import('./sites').then(module => ({ default: module.Sites })))
@@ -45,17 +46,12 @@ const nav = [
   { path: '/runs', label: '执行记录', icon: ClipboardList, preload: History.preload },
   { path: '/settings', label: '全局设置', icon: Settings, preload: GlobalSettings.preload },
 ]
-function subscribe(change: () => void) {
-  window.addEventListener('hashchange', change)
-  return () => window.removeEventListener('hashchange', change)
-}
-const getRoute = () => location.hash.slice(1) || '/'
 function routePage(route: string) {
   if (route.startsWith('/sites/')) return SiteDetail
   if (route === '/schedule') return Accounts
   return nav.find(item => item.path === '/' + (route.split('/')[1] || ''))
 }
-routePage(getRoute())?.preload()
+routePage(routePath())?.preload()
 
 function Login() {
   const login = useSessionStore(state => state.login)
@@ -104,7 +100,7 @@ function Workspace() {
   const protectedSession = useSessionStore(state => state.session?.protected)
   const logout = useSessionStore(state => state.logout)
   const loggingOut = useSessionStore(state => state.loggingOut)
-  const path = useSyncExternalStore(subscribe, getRoute)
+  const path = useRoutePath()
   const route = path === '/schedule' ? '/accounts' : path
   useEffect(() => {
     if (path !== route) window.location.replace('#' + route)

@@ -102,14 +102,14 @@ export function Empty({
 export function StateTag({ value, emptyLabel = '未执行' }: { value?: string; emptyLabel?: string }) {
   const tone = completed(value)
     ? 'success'
-    : needsAttention(value)
+    : value === 'failed' ? 'failure' : needsAttention(value)
       ? 'warning'
       : value
         ? 'info'
         : 'neutral'
   return (
     <Badge variant={tone}>
-      <i className="size-1.5 rounded-full bg-current" />
+      <i className="status-dot size-1.5 rounded-full" />
       {value ? label(value) : emptyLabel}
     </Badge>
   )
@@ -117,7 +117,7 @@ export function StateTag({ value, emptyLabel = '未执行' }: { value?: string; 
 export function Enabled({ on }: { on: boolean }) {
   return (
     <Badge variant={on ? 'success' : 'neutral'}>
-      <i className="size-1.5 rounded-full bg-current" />
+      <i className="status-dot size-1.5 rounded-full" />
       {on ? '已启用' : '已暂停'}
     </Badge>
   )

@@ -14,9 +14,13 @@
 @source './';
 
 @layer utilities {
+  @media (prefers-reduced-motion: no-preference) {
+    [data-slot='button'] { transition-property: color, background-color, border-color, scale; transition-duration: 120ms; }
+    [data-slot='button']:not(:disabled):active { scale: .98; }
+  }
   @media (max-width: 800px) {
-    input:not([type='checkbox']):not([type='radio']), select, textarea { font-size: 16px; }
-    select[data-slot], textarea[data-slot] { font-size: 16px; }
+    input:not([type='checkbox']):not([type='radio']), select, textarea { font-size: var(--text-base); }
+    select[data-slot], textarea[data-slot] { font-size: var(--text-base); }
   }
 }
 

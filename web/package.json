@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
+    "test": "node scripts/check-style-tokens.mjs && vitest run",
     "test:ui": "pnpm run build && node tests/ui-smoke.mjs"
   },
   "dependencies": {
@@ -35,6 +35,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "playwright": "^1.65.1",
+    "postcss": "8.5.34",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "vite": "8.4.0",

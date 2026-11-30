@@ -19,7 +19,8 @@ import { useSites, useWorkspaceStore } from '@/stores/workspace'
 import { verificationResults } from '@/lib/verification-labels'
 import { HistoryCleanup } from './history-cleanup'
 import { Button } from '@/components/ui/button'
-import { HistoryFilters, emptyFilters } from '@/components/history-filters'
+import { HistoryFilters } from '@/components/history-filters'
+import { replaceRunParams, useRouteSearch } from '@/lib/route'
 import { Skeleton } from '@/components/loading'
 import { usePolling } from '@/hooks/use-polling'
 
@@ -69,28 +70,26 @@ export function History() {
   const revision = useWorkspaceStore(state => state.revision)
   const refresh = useWorkspaceStore(state => state.refresh)
   const open = useUIStore(state => state.open)
-  const [filters, setFilters] = useState(emptyFilters)
-  const [result, setResult] = useState<{ query: string; data: Page } | null>(null)
+  const params = new URLSearchParams(useRouteSearch())
+  const filters = { site: params.get('site') ?? '', account: params.get('account') ?? '', day: params.get('day') ?? '', state: params.get('state') ?? '' }
+  const criteria = new URLSearchParams({ site_id: filters.site, account_id: filters.account, day: filters.day, state: filters.state }).toString()
+  const [result, setResult] = useState<{ criteria: string; query: string; data: Page } | null>(null)
   const [failure, setFailure] = useState<{ query: string; text: string } | null>(null)
   const [reload, setReload] = useState(0)
-  const paging = usePagination(result?.data.total)
-  const { site, account, day, state } = filters
-  const query = new URLSearchParams({
-    site_id: site, account_id: account, day, state, offset: String(paging.offset), limit: String(paging.pageSize),
-  }).toString()
+  const paging = usePagination(result?.criteria === criteria ? result.data.total : undefined, params)
+  const query = criteria + '&offset=' + paging.offset + '&limit=' + paging.pageSize
   const page = result?.data
   const stale = !!result && result.query !== query
   const error = failure?.query === query ? failure.text : ''
   const filtered = Object.values(filters).some(Boolean)
   usePolling(async signal => {
     const data = await api<Page>('/runs?' + query, 'GET', undefined, signal)
-    if (!signal.aborted) { setResult({ query, data }); setFailure(null) }
+    if (!signal.aborted) { setResult({ criteria, query, data }); setFailure(null) }
     return data.items.some(run => running(run.state)) ? 5000 : 60000
   }, [query, revision, reload], { onError: err => setFailure({ query, text: message(err) }) })
   return <>
     <PageHead title="执行记录" sub="按业务日期查询签到结果，查看每个任务的请求与回执">
-      <HistoryCleanup sites={sites} siteID={site} accountID={account} changed={() => {
-        paging.setPage(1)
+      <HistoryCleanup sites={sites} siteID={filters.site} accountID={filters.account} changed={() => {
         setReload(n => n + 1)
         void refresh({ invalidate: false })
       }} />
@@ -99,7 +98,7 @@ export function History() {
       <PanelHead title="签到记录" icon={ClipboardList}>
         {stale && !error && <span className="history-loading" role="status"><LoaderCircle className="spin" size={16} />正在更新记录…</span>}
       </PanelHead>
-      <HistoryFilters sites={sites} value={filters} change={next => { setFilters(next); paging.setPage(1); setFailure(null) }} />
+      <HistoryFilters sites={sites} value={filters} change={next => { replaceRunParams({ ...next, page: '' }); setFailure(null) }} />
       {error && <div className="history-error"><Problem text={error + (stale ? '。当前显示上一次查询的结果。' : '')} />
         <Button variant="outline" size="sm" onClick={() => { setFailure(null); setReload(n => n + 1) }}>重试</Button></div>}
       <div className="history-results" data-stale={stale} inert={stale} aria-busy={stale && !error}>
@@ -108,7 +107,7 @@ export function History() {
               detail={filtered ? '可调整筛选条件。' : '定时或手动完成第一次签到后，结果将在这里显示。'} />
           : !error && <Skeleton shape="table" rows={paging.pageSize} label="正在读取记录…" />}
       </div>
-      <Pagination {...paging} />
+      <Pagination {...paging} total={page?.total ?? 0} />
     </section></Card>
   </>
 }

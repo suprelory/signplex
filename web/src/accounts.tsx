@@ -1,15 +1,17 @@
 import { TableRow, TableCell, Table, TableHeader, TableHead, TableBody } from '@/components/ui/table'
 import { Card } from '@/components/ui/card'
 import { useMemo, useState } from 'react'
-import { Check, LoaderCircle, Pencil, Play, Trash2, UsersRound } from 'lucide-react'
+import { Check, LoaderCircle, Pencil, Play, UsersRound } from 'lucide-react'
 import { accountPath, clock, completed, formatUSD, label, needsAttention, planLabel, running, sitePath } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
-import { execute, remove, runOperation } from '@/lib/site-actions'
+import { execute, runOperation } from '@/lib/site-actions'
 import { Pagination, usePagination } from './pagination'
 import { Empty, ListSearch, PageHead, SiteIcon, StateTag, TextLink } from './ui'
 import { resourceBusy, useControls } from '@/stores/ui'
 import { useBalances, useSites } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
+import { ResourceMenu } from '@/components/resource-menu'
+import { RelativeTime, useVisibleNow, ValueDetails } from '@/components/time-value'
 
 interface AccountRow {
   site: SiteView
@@ -31,24 +33,18 @@ function BalanceValue({ row, reading }: { row: AccountRow; reading?: AccountBala
   const { balance_usd, reason, rate_source: source } = reading
   const error = row.site.kind === 'new-api' && reason === 'scope_denied' ? '缺少 profile:read 权限' : label(reason)
   if (balance_usd != null) {
-    return <><span className="numeric">{formatUSD(balance_usd)}</span>
-      {reading.balance_at != null && <small>{reading.stale ? '上次余额' : '读取于'} · {clock(reading.balance_at, row.site.timezone, 'full')}{reading.stale && reason && ' · ' + error}</small>}
-      {source && <small>{source === 'custom' ? '按自定义余额规则' : source === 'site' ? '站点公布比例' : '默认比例 · 500,000 quota/USD'}</small>}
-    </>
+    const detail = [
+      reading.balance_at != null && (reading.stale ? '上次余额' : '读取于') + ' · ' + clock(reading.balance_at, row.site.timezone, 'full') + ' · ' + row.site.timezone,
+      reading.stale && reason && error,
+      source && (source === 'custom' ? '按自定义余额规则' : source === 'site' ? '站点公布比例' : '默认比例 · 500,000 quota/USD'),
+    ].filter(Boolean).join('\n')
+    const amount = <span className="numeric">{formatUSD(balance_usd)}</span>
+    return detail ? <ValueDetails detail={detail} label={'余额明细，' + formatUSD(balance_usd)}>{amount}</ValueDetails> : amount
   }
   return <span className="muted">{reason ? error : '暂不可用'}</span>
 }
 
-function RunTime({ at, zone, empty }: { at: number | null; zone: string; empty: string }) {
-  if (at === null) return <span className="muted">{empty}</span>
-  return (
-    <time dateTime={new Date(at * 1000).toISOString()} title={zone}>
-      {clock(at, zone, 'full')}
-    </time>
-  )
-}
-
-function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBalance }) {
+function AccountListRow({ row, reading, now }: { row: AccountRow; reading?: AccountBalance; now: number }) {
   const ui = useControls()
   const { site, account, state } = row
   const plan = planLabel(account.cron_override || site.default_cron, site.random_delay_minutes)
@@ -78,25 +74,12 @@ function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBa
         <BalanceValue row={row} reading={reading} />
       </TableCell>
       <TableCell data-label="最近运行时间" className="account-run-time">
-        <RunTime at={account.last_run_at} zone={site.timezone} empty="尚未运行" />
+        {account.last_run_at != null ? <RelativeTime at={account.last_run_at} zone={site.timezone} now={now} /> : <span className="muted">尚未运行</span>}
       </TableCell>
       <TableCell data-label="下次运行时间" className="account-run-time">
-        <RunTime
-          at={paused ? null : account.next_due_at}
-          zone={site.timezone}
-          empty={paused ? '已暂停' : '暂无计划'}
-        />
-        <Button
-          type="button"
-          variant="ghost" size="inline" className="account-plan h-auto whitespace-normal text-left"
-          aria-label={`编辑签到计划，${site.name} / ${account.name}，${plan} · ${planSource}`}
-          title="编辑签到计划"
-          disabled={busy}
-          onClick={() => ui.open({ kind: 'plan', site, account })}
-        >
-          <span>{plan} · {planSource}</span>
-          <Pencil aria-hidden="true" />
-        </Button>
+        {!paused && account.next_due_at != null ? <RelativeTime at={account.next_due_at} zone={site.timezone} now={now} /> :
+          <span className="muted">{paused ? '已暂停' : '暂无计划'}</span>}
+        <small className="account-plan" title={plan + ' · ' + planSource}>{plan} · {planSource}</small>
       </TableCell>
       <TableCell className="account-action">
         <div className="head-actions">
@@ -109,14 +92,8 @@ function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBa
             {working ? <LoaderCircle className="spin" /> : done ? <Check /> : <Play />}
             {working ? '签到中…' : done ? '已签到' : site.kind === 'agentrouter' ? '登录并签到' : '立即签到'}
           </Button>
-          <Button
-            variant="destructive-ghost" size="sm"
-            disabled={busy}
-            aria-label={`删除账号，${site.name} / ${account.name}`}
-            onClick={() => remove(ui, site, account)}
-          >
-            <Trash2 />删除
-          </Button>
+          <ResourceMenu site={site} account={account} disabled={busy} action={<><Pencil />编辑签到计划</>}
+            onAction={() => ui.open({ kind: 'plan', site, account })} />
         </div>
       </TableCell>
     </TableRow>
@@ -126,6 +103,7 @@ function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBa
 export function Accounts() {
   const sites = useSites()
   const balances = useBalances()
+  const now = useVisibleNow()
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState<Status>('all')
   const rows = useMemo(() => {
@@ -185,7 +163,7 @@ export function Accounts() {
               </TableHeader>
               <TableBody>
                 {matches.slice(paging.offset, paging.offset + paging.pageSize).map((row) => (
-                  <AccountListRow key={row.account.account_id} row={row} reading={balances[row.account.account_id]} />
+                  <AccountListRow key={row.account.account_id} row={row} reading={balances[row.account.account_id]} now={now} />
                 ))}
               </TableBody>
             </Table>

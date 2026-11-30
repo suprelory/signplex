@@ -2,22 +2,45 @@ import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
+import { replaceRunParams } from '@/lib/route'
 
 const pageSizes = [10, 20, 50, 100]
+const sizeKey = 'signplex:page-size'
 
-export function usePagination(total?: number) {
-  const [requestedPage, setPage] = useState(1)
-  const [pageSize, setSize] = useState(pageSizes[0])
+function preferredSize() {
+  try {
+    const size = Number(localStorage.getItem(sizeKey))
+    if (pageSizes.includes(size)) return size
+  } catch { /* Storage can be unavailable in private browsing. */ }
+  return pageSizes[0]
+}
+
+export function usePagination(total?: number, params?: URLSearchParams) {
+  const [localPage, setLocalPage] = useState(1)
+  const [localSize, setSize] = useState(preferredSize)
+  const rawPage = params?.get('page')
+  const number = Number(rawPage)
+  const requestedPage = params ? (Number.isSafeInteger(number * 100) && number >= 1 && Number.isInteger(number) ? number : 1) : localPage
+  const urlSize = Number(params?.get('size'))
+  const pageSize = pageSizes.includes(urlSize) ? urlSize : localSize
   const pageCount = total === undefined ? requestedPage : Math.max(1, Math.ceil(total / pageSize))
   const page = Math.min(requestedPage, pageCount)
 
   useEffect(() => {
-    if (requestedPage !== page) setPage(page)
-  }, [requestedPage, page])
+    if (rawPage && rawPage !== String(page)) replaceRunParams({ page: page > 1 ? String(page) : '' })
+    else if (!rawPage && localPage !== page) setLocalPage(page)
+  }, [rawPage, localPage, page])
 
+  function setPage(next: number) {
+    if (params) replaceRunParams({ page: next > 1 ? String(next) : '' })
+    else setLocalPage(next)
+  }
   function setPageSize(size: number) {
+    if (!pageSizes.includes(size)) return
+    try { localStorage.setItem(sizeKey, String(size)) } catch { /* Use the in-memory preference. */ }
     setSize(size)
-    setPage(1)
+    if (params) replaceRunParams({ size: String(size), page: '' })
+    else setLocalPage(1)
   }
   return { total: total ?? 0, page, pageCount, pageSize, offset: (page - 1) * pageSize, setPage, setPageSize }
 }

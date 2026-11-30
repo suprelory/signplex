@@ -1,6 +1,13 @@
 @theme {
-  --font-sans: 'Geist Variable', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-sans: 'Geist Variable', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Source Han Sans SC', 'Noto Sans CJK SC', system-ui, sans-serif;
   --font-mono: ui-monospace, monospace;
+  --text-xs: 0.75rem;
+  --text-ui: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.875rem;
 
   /* Match the existing layout widths; Tailwind's standard breakpoints remain available. */
   --breakpoint-compact: 38.125rem;
@@ -31,6 +38,9 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive-hover: var(--destructive-hover);
   --color-destructive-muted: var(--destructive-muted);
+  --color-scrim: var(--scrim);
+  --color-native-option: Canvas;
+  --color-native-option-foreground: CanvasText;
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -47,6 +57,7 @@
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
+  --radius-xs: var(--detail-radius);
   --radius-sm: var(--input-radius);
   --radius-md: var(--control-radius);
   --radius-lg: var(--radius);
@@ -92,9 +103,37 @@
     --sidebar-accent: #403752;
     --sidebar-accent-foreground: #f4ecff;
     --sidebar-border: #39364a;
-    --radius: 15px;
-    --input-radius: 7px;
-    --control-radius: 8px;
-    --dialog-radius: 16px;
+    --sidebar-muted: #b2adc2;
+    --sidebar-hover: #302d43;
+    --sidebar-indicator: #c3a9ff;
+    --sidebar-online: #90dbbe;
+    --sidebar-online-surface: #273c38;
+    --sidebar-online-border: #36504a;
+    --table-heading: #f9f9fc;
+    --tint-blue: #eaf0fc;
+    --tint-blue-foreground: #4168b5;
+    --chart-surface: #302943;
+    --chart-surface-end: #52406b;
+    --chart-text: #f8f5ff;
+    --chart-muted: #d5c9e1;
+    --chart-grid: #ffffff38;
+    --chart-label-surface: #ffffff13;
+    --chart-completed: #90dfbf;
+    --chart-pending: #b4a0d5;
+    --success-fill: #39936b;
+    --warning-fill: #d28a37;
+    --destructive-fill: #ce4959;
+    --info-fill: #9271c4;
+    --neutral-fill: #868291;
+    --scrim: #00000080;
+    --panel-shadow: 0 2px 5px #25213f03;
+    --dialog-shadow: 0 24px 90px #16112235;
+    --auth-shadow: 0 12px 55px #3123440d;
+    --radius: 0.875rem;
+    --detail-radius: calc(var(--radius) * .25);
+    --input-radius: calc(var(--radius) * .5);
+    --control-radius: calc(var(--radius) * .65);
+    --dialog-radius: calc(var(--radius) * 1.15);
+    --round-radius: 9999px;
   }
 }

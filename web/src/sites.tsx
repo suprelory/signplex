@@ -7,7 +7,6 @@ import {
   Pencil,
   Play,
   Plus,
-  Trash2,
   Unplug,
   UserRound,
   UsersRound,
@@ -15,7 +14,8 @@ import {
 import { accountPath, api, clock, eligible, label, planLabel, resultLabel, running, siteKindLabels, sitePath } from './api'
 import type { Account, AccountTest, SiteView } from './api'
 import { SiteTable } from '@/components/site-table'
-import { execute, remove, runOperation } from '@/lib/site-actions'
+import { execute, runOperation } from '@/lib/site-actions'
+import { ResourceMenu } from '@/components/resource-menu'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Enabled, ListSearch, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag } from './ui'
 import { resourceBusy, useControls, type Controls } from '@/stores/ui'
@@ -169,14 +169,9 @@ function AccountCard({ site, account }: { site: SiteView; account: Account }) {
           <KeyRound />
           更换凭据
         </Button>
-        <Button variant="ghost" size="inline" disabled={busy} onClick={() => toggle(ui, site, account)}>
-          <PauseIcon enabled={account.enabled} />
-          {account.enabled ? '暂停' : '启用'}
-        </Button>
-        <Button variant="destructive-ghost" size="inline" disabled={busy} onClick={() => remove(ui, site, account)}>
-          <Trash2 />
-          删除
-        </Button>
+        <ResourceMenu site={site} account={account} disabled={busy}
+          action={<><PauseIcon enabled={account.enabled} />{account.enabled ? '暂停账号' : '启用账号'}</>}
+          onAction={() => toggle(ui, site, account)} />
       </div>
     </article>
   )
@@ -204,10 +199,6 @@ export function SiteDetail({ site }: { site: SiteView }) {
         }
         sub={site.base_url}
       >
-        <Button variant="destructive-outline" disabled={busy} onClick={() => remove(ui, site)}>
-          <Trash2 />
-          删除站点
-        </Button>
         <Button variant="outline" disabled={busy} onClick={() => ui.open({ kind: 'site', site })}>
           <Pencil />
           编辑站点
@@ -220,6 +211,9 @@ export function SiteDetail({ site }: { site: SiteView }) {
           <Play />
           {ui.busy.get(path)?.kind === 'run' ? '签到中…' : '站点签到'}
         </Button>
+        <ResourceMenu site={site} disabled={busy}
+          action={<><PauseIcon enabled={site.enabled} />{site.enabled ? '暂停站点' : '启用站点'}</>}
+          onAction={() => toggle(ui, site)} />
       </PageHead>
       <section className="site-strip">
         <div><span>代理配置</span><strong>{proxy?.name ?? '默认网络'}</strong></div>
@@ -239,10 +233,6 @@ export function SiteDetail({ site }: { site: SiteView }) {
           <span>站点状态</span>
           <Enabled on={site.enabled} />
         </div>
-        <Button variant="ghost" size="inline" disabled={busy} onClick={() => toggle(ui, site)}>
-          <PauseIcon enabled={site.enabled} />
-          {site.enabled ? '暂停站点' : '启用站点'}
-        </Button>
       </section>
       <Card asChild><section className="panel">
         <PanelHead title={'站内账号 · ' + site.accounts.length} icon={UsersRound}>

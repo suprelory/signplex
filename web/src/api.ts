@@ -352,7 +352,14 @@ export function formatUSD(amount: string) {
   return (negative ? '-$' : '$') + BigInt(whole).toLocaleString('en-US') + '.' + decimals
 }
 
-export function clock(at: number, zone?: string, withDate: boolean | 'full' = false) {
+type DateDetail = boolean | 'full'
+type ClockFormat = { formatter: Intl.DateTimeFormat; suffix: string }
+const clockFormats = new Map<string, ClockFormat>()
+
+function clockFormat(zone: string | undefined, withDate: DateDetail): ClockFormat {
+  const key = JSON.stringify([zone, withDate])
+  const cached = clockFormats.get(key)
+  if (cached) return cached
   const options: Intl.DateTimeFormatOptions = {
     timeZone: zone,
     hour: '2-digit',
@@ -361,14 +368,23 @@ export function clock(at: number, zone?: string, withDate: boolean | 'full' = fa
     ...(withDate ? { month: '2-digit', day: '2-digit' } as const : {}),
     ...(withDate === 'full' ? { year: 'numeric' } as const : {}),
   }
-  const date = new Date(at * 1000)
+  let format: ClockFormat
   try {
-    return date.toLocaleTimeString('zh-CN', options)
+    format = { formatter: new Intl.DateTimeFormat('zh-CN', options), suffix: '' }
   } catch (err) {
     // Browsers and the embedded Go timezone database may support different IANA aliases.
     if (!(err instanceof RangeError)) throw err
-    return date.toLocaleTimeString('zh-CN', { ...options, timeZone: 'UTC' }) + ' UTC'
+    format = { formatter: clockFormat('UTC', withDate).formatter, suffix: ' UTC' }
   }
+  clockFormats.set(key, format)
+  return format
+}
+
+export function clock(at: number, zone?: string, withDate: DateDetail = false) {
+  const date = new Date(at * 1000)
+  if (Number.isNaN(date.getTime())) return date.toString()
+  const { formatter, suffix } = clockFormat(zone, withDate)
+  return formatter.format(date) + suffix
 }
 export function dailyTime(cron: string) {
   const match = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*$/.exec(cron.trim())

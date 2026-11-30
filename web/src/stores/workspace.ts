@@ -35,7 +35,8 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => {
     signal?.addEventListener('abort', abort, { once: true })
     const task = { controller, promise: Promise.resolve() }
     request = task
-    set({ loading: !background || !get().data })
+    const foreground = !background || !get().data
+    if (foreground) set({ loading: true })
     task.promise = (async () => {
       try {
         const data = await api<Overview>('/overview', 'GET', undefined, controller.signal)
@@ -46,7 +47,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => {
         signal?.removeEventListener('abort', abort)
         if (request === task) {
           request = undefined
-          set({ loading: false })
+          if (foreground) set({ loading: false })
         }
       }
     })()

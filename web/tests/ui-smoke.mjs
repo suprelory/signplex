@@ -106,13 +106,17 @@ try {
   assert.ok(paused.ok())
 
   // The cancel button gets focus; a rejected deletion stays open and can be retried.
-  const remove = page.getByRole('button', { name: '删除站点', exact: true })
-  await remove.click()
+  const more = page.getByRole('button', { name: '更多操作，组件回归站点', exact: true })
+  const remove = page.getByRole('menuitem', { name: '删除站点', exact: true })
+  await more.press('ArrowDown')
+  await page.keyboard.press('End')
+  await remove.and(page.locator(':focus')).press('Enter')
   const confirm = page.getByRole('alertdialog')
   await confirm.getByRole('button', { name: '取消', exact: true }).and(page.locator(':focus')).waitFor()
   await confirm.getByRole('button', { name: '取消', exact: true }).click()
   await confirm.waitFor({ state: 'detached' })
-  await remove.and(page.locator(':focus')).waitFor()
+  await more.and(page.locator(':focus')).waitFor()
+  await more.click()
   await remove.click()
   let releaseDelete, deletes = 0
   const deleteGate = new Promise(resolve => { releaseDelete = resolve })

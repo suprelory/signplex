@@ -16,7 +16,7 @@ import {
   UsersRound,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { accountPath, clock, completed, eligible, needsAttention, number, upcoming } from './api'
+import { accountPath, completed, eligible, needsAttention, number, upcoming } from './api'
 import type { DayActivity, SiteView } from './api'
 import { Empty, PageHead, PanelHead, StateTag, TextLink } from './ui'
 import { execute, runOperation } from '@/lib/site-actions'
@@ -24,6 +24,7 @@ import { SiteTable } from '@/components/site-table'
 import { resourceBusy, useControls, useUIStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
+import { RelativeTime, useVisibleNow } from '@/components/time-value'
 
 function Metric({
   icon: Icon,
@@ -135,6 +136,7 @@ function AttentionAccounts({ sites }: { sites: SiteView[] }) {
 export function Dashboard() {
   const data = useWorkspaceStore(state => state.data)
   const open = useUIStore(state => state.open)
+  const now = useVisibleNow()
   if (!data) return null
   const { sites } = data
   const enabled = sites.flatMap(eligible)
@@ -195,7 +197,7 @@ export function Dashboard() {
                       {site.name} · {site.timezone}
                     </small>
                   </div>
-                  <time>{clock(at, site.timezone, true)}</time>
+                  <RelativeTime at={at} zone={site.timezone} now={now} />
                 </li>
               ))}
             </ol>
