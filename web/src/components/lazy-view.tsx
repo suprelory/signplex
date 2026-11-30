@@ -25,11 +25,22 @@ export function LoadError({ retry }: { retry: () => void }) {
   </div>
 }
 
-// Recreate React.lazy after failure; its rejected Promise is otherwise cached.
 export function lazyView<T extends ComponentType<any>>(loader: () => Promise<{ default: T }>) {
-  return function LazyView(props: ComponentProps<T> & { fallback?: ReactNode; failed?: (retry: () => void) => ReactNode }) {
+  let resolved: T | undefined
+  let pending: Promise<{ default: T }> | undefined
+  function load() {
+    return pending ??= loader().then(module => {
+      resolved = module.default
+      return module
+    }, error => {
+      pending = undefined
+      throw error
+    })
+  }
+  function LazyView(props: ComponentProps<T> & { fallback?: ReactNode; failed?: (retry: () => void) => ReactNode }) {
     const [attempt, setAttempt] = useState(0)
-    const Loaded = useMemo(() => lazy(loader), [attempt])
+    // Keep the component type stable within a mount, including when its import resolves.
+    const Loaded = useMemo(() => resolved ?? lazy(load), [attempt])
     const { fallback, failed, ...contentProps } = props
     return <LoadBoundary key={attempt} retry={() => setAttempt(n => n + 1)} failed={failed}>
       <Suspense fallback={fallback ?? <p className="loading" role="status">正在加载页面…</p>}>
@@ -37,4 +48,6 @@ export function lazyView<T extends ComponentType<any>>(loader: () => Promise<{ d
       </Suspense>
     </LoadBoundary>
   }
+  LazyView.preload = () => { void load().catch(() => { /* A later visit can retry. */ }) }
+  return LazyView
 }

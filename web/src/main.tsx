@@ -40,11 +40,11 @@ const History = lazyView(() => import('./history').then(module => ({ default: mo
 const GlobalSettings = lazyView(() => import('./settings').then(module => ({ default: module.GlobalSettings })))
 
 const nav = [
-  { path: '/', label: '签到总览', icon: LayoutDashboard },
-  { path: '/sites', label: '站点与账号', icon: Globe2 },
-  { path: '/accounts', label: '账号总览', icon: UsersRound },
-  { path: '/runs', label: '执行记录', icon: ClipboardList },
-  { path: '/settings', label: '全局设置', icon: Settings },
+  { path: '/', label: '签到总览', icon: LayoutDashboard, preload: Dashboard.preload },
+  { path: '/sites', label: '站点与账号', icon: Globe2, preload: Sites.preload },
+  { path: '/accounts', label: '账号总览', icon: UsersRound, preload: Accounts.preload },
+  { path: '/runs', label: '执行记录', icon: ClipboardList, preload: History.preload },
+  { path: '/settings', label: '全局设置', icon: Settings, preload: GlobalSettings.preload },
 ]
 function subscribe(change: () => void) {
   window.addEventListener('hashchange', change)
@@ -113,7 +113,8 @@ function Workspace() {
   const cancelRefresh = useWorkspaceStore(state => state.cancelRefresh)
   const poll = useWorkspaceStore(state => state.poll)
   const closeOverlays = useUIStore(state => state.closeOverlays)
-  usePolling(poll, [poll])
+  const manualRun = useUIStore(state => Array.from(state.busy.values()).some(operation => operation.kind === 'run'))
+  usePolling(signal => poll(signal, manualRun), [poll, manualRun])
   useEffect(() => cancelRefresh, [cancelRefresh])
   useEffect(() => {
     closeOverlays()
@@ -126,10 +127,12 @@ function Workspace() {
     document.title = title + ' · SignPlex'
   }, [title])
   const online = !!data && !error
-  const links = nav.map(({ path, icon: Icon, label }) => (
+  const links = nav.map(({ path, icon: Icon, label, preload }) => (
     <a
       key={path}
       href={'#' + path}
+      onPointerEnter={preload}
+      onFocus={preload}
       className={path === section ? 'active' : ''}
       aria-current={path === section ? 'page' : undefined}
     >

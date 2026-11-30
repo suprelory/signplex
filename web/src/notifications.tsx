@@ -109,7 +109,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => void act(async () => { await api('/notification-channels/' + c.id, 'PATCH', { revision: c.revision, enabled: !c.enabled }) })}>{c.enabled ? '停用渠道' : '启用渠道'}</DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => ui.confirm({ title: '删除通知渠道', description: '删除通知渠道「' + c.name + '」并取消尚未完成的投递？', actionLabel: '确认删除渠道', work: async () => { await api('/notification-channels/' + c.id + '?revision=' + c.revision, 'DELETE'); ui.notify('通知渠道已删除') } })}><Trash2 />删除渠道</DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onSelect={() => ui.confirm({ resource: '/notification-channels/' + c.id, title: '删除通知渠道', description: '删除通知渠道「' + c.name + '」并取消尚未完成的投递？', actionLabel: '确认删除渠道', work: async () => { await api('/notification-channels/' + c.id + '?revision=' + c.revision, 'DELETE'); ui.notify('通知渠道已删除') } })}><Trash2 />删除渠道</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div></TableCell>
@@ -138,7 +138,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
 }
 
 function ChannelEditor({ channel, sites, close, saved }: { channel?: Channel; sites: SiteView[]; close: () => void; saved: () => void }) {
-  const form = useSave(close)
+  const form = useSave(close, channel ? '/notification-channels/' + channel.id : 'new-channel')
   const proxies = useProxies()
   const [kind, setKind] = useState(channel?.kind ?? 'webhook')
   const [scope, setScope] = useState(channel?.site_scope ?? 'all')

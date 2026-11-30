@@ -35,6 +35,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 	r := chi.NewRouter()
 	r.Use(a.guardHost, http.NewCrossOriginProtection().Handler)
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(compressJSON)
 		r.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
@@ -102,7 +103,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 		})
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") })
 	})
-	files := http.FileServerFS(webui.Assets())
+	files := compressedFiles(webui.Assets())
 	r.Get("/*", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

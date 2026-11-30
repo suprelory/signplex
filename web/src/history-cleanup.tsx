@@ -124,7 +124,7 @@ export function HistoryCleanupSettings({ active = true }: { active?: boolean }) 
       <div className="settings-field-hint"><small>需要按站点或指定日期清理？</small><Button variant="link" size="inline" asChild><a href="#/runs">前往执行记录批量清理</a></Button></div>
       {error && <Problem text={error} />}
       {!settings && !error && <p className="hint" role="status">正在读取清理设置…</p>}
-      <SettingsActions dirty={dirty} busy={saving || !!ui.busy} reset={() => { setDraft(null); setError('') }} label="保存清理设置" />
+      <SettingsActions dirty={dirty} busy={saving} reset={() => { setDraft(null); setError('') }} label="保存清理设置" />
     </form>
   </section></Card>
 }

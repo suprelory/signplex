@@ -123,7 +123,7 @@ export function SiteEditor({
   close: () => void
   saved: Saved
 }) {
-  const form = useSave(close)
+  const form = useSave(close, site ? sitePath(site) : 'new-site')
   const [url, setURL] = useState(site?.base_url || '')
   const [kind, setKind] = useState<Site['kind']>(site?.kind ?? 'new-api')
   const [rulesChanged, setRulesChanged] = useState(false)
@@ -269,7 +269,7 @@ export function AccountEditor({
   close: () => void
   saved: Saved
 }) {
-  const form = useSave(close)
+  const form = useSave(close, account ? accountPath(site, account) : sitePath(site))
   const [cron, setCron] = useState(account?.cron_override ?? '')
   const panel = site.kind === 'sub2api'
   const anyRouter = site.kind === 'anyrouter'
@@ -378,7 +378,7 @@ export function AccountPlanEditor({ site, account, close, saved }: {
   close: () => void
   saved: Saved
 }) {
-  const form = useSave(close)
+  const form = useSave(close, accountPath(site, account))
   const [cron, setCron] = useState(account.cron_override ?? '')
   function submit(event: FormEvent<HTMLFormElement>) {
     void form.submit(event, async () => {

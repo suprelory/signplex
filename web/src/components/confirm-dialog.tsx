@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle } from 'lucide-react'
 import { message } from '@/api'
 import type { Confirmation } from '@/stores/ui'
+import { resourceBusy, useUIStore } from '@/stores/ui'
 import { useDialogFocus } from '@/hooks/use-dialog-focus'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -17,6 +18,8 @@ export function ConfirmDialog({ request, close, refreshed }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef(false)
+  const withLock = useUIStore(state => state.withLock)
+  const blocked = useUIStore(state => resourceBusy(state.busy, request.resource))
   const restoreFocus = useDialogFocus()
   async function submit() {
     if (pending.current) return
@@ -24,9 +27,11 @@ export function ConfirmDialog({ request, close, refreshed }: {
     setBusy(true)
     setError('')
     try {
-      await request.work()
-      await refreshed()
-      close()
+      await withLock(request.resource, async () => {
+        await request.work()
+        await refreshed()
+        close()
+      })
     } catch (err) {
       setError(message(err))
     } finally {
@@ -43,7 +48,7 @@ export function ConfirmDialog({ request, close, refreshed }: {
       {error && <Alert variant="destructive"><CircleAlert /><AlertDescription>{error}</AlertDescription></Alert>}
       <AlertDialogFooter>
         <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
-        <AlertDialogAction variant="destructive" disabled={busy} onClick={event => { event.preventDefault(); void submit() }}>
+        <AlertDialogAction variant="destructive" disabled={busy || blocked} onClick={event => { event.preventDefault(); void submit() }}>
           {busy && <LoaderCircle className="animate-spin" />}{busy ? '处理中…' : request.actionLabel}
         </AlertDialogAction>
       </AlertDialogFooter>

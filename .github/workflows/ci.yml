@@ -52,6 +52,12 @@ jobs:
         run: go vet ./...
       - name: Test with the race detector
         run: go test -race -count=1 -timeout=5m ./...
+      - name: Test the embedded web UI in Chromium
+        if: runner.os == 'Linux'
+        working-directory: web
+        run: |
+          ./node_modules/.bin/playwright install --with-deps chromium
+          node tests/ui-smoke.mjs
       - name: Build the server and check its entry point
         env:
           CGO_ENABLED: '0'

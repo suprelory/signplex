@@ -4,7 +4,7 @@ import type { FormEvent } from 'react'
 import { KeyRound, ShieldCheck } from 'lucide-react'
 import { api, clock, label, message } from './api'
 import { Problem } from './ui'
-import { useControls, useUIStore } from '@/stores/ui'
+import { resourceBusy, useControls, useUIStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -43,11 +43,11 @@ function PlatformForm({ platform: p, updated, reload }: {
   const url = path + '/' + p.provider
   const enabled = enabledDraft ?? p.enabled
   const dirty = key.trim() !== '' || enabled !== p.enabled
-  const busy = !!ui.busy
+  const busy = resourceBusy(ui.busy, url)
   function save(event: FormEvent) {
     event.preventDefault()
-    if (!dirty) return
-    ui.act('verification-save-' + p.provider, async () => {
+    if (!dirty || testing) return
+    ui.act(url, async () => {
       updated(await api<Platform>(url, 'PATCH', {
         enabled: enabled !== p.enabled ? enabled : undefined,
         api_key: key.trim() || undefined,
@@ -59,7 +59,7 @@ function PlatformForm({ platform: p, updated, reload }: {
     })
   }
   function clear() {
-    ui.confirm({ title: '清除验证平台密钥', description: '清除 ' + name + ' 的 API Key 和额度记录，并停用该平台？', actionLabel: '确认清除密钥', work: async () => {
+    ui.confirm({ resource: url, title: '清除验证平台密钥', description: '清除 ' + name + ' 的 API Key 和额度记录，并停用该平台？', actionLabel: '确认清除密钥', work: async () => {
       updated(await api<Platform>(url + '/credential', 'DELETE'))
       setEnabledDraft(null)
       setKey('')
@@ -99,7 +99,7 @@ function PlatformForm({ platform: p, updated, reload }: {
           required={enabled && !p.has_api_key} onChange={e => setKey(e.target.value)} />
       </label>}
       <div className="head-actions">
-        <Button type="button" variant="outline" disabled={busy || testing || !p.enabled || dirty} onClick={() => void test()}>
+        <Button type="button" variant="outline" disabled={ui.busy.has(url) || testing || !p.enabled || dirty} onClick={() => void test()}>
           {testing ? '正在查询…' : '测试并查询额度'}
         </Button>
       </div>
@@ -115,14 +115,14 @@ function PlatformForm({ platform: p, updated, reload }: {
           {!snapshot && !p.last_result && <p className="hint">暂无连接和额度记录。</p>}
           {p.has_api_key && <Button type="button" variant="destructive-ghost" size="inline" disabled={busy || testing} onClick={clear}>清除密钥并停用</Button>}
       </SettingsDetails>
-      <SettingsActions dirty={dirty} busy={busy} reset={() => { setEnabledDraft(null); setKey(''); setConfiguring(!p.has_api_key) }} />
+      <SettingsActions dirty={dirty} busy={busy || testing} reset={() => { setEnabledDraft(null); setKey(''); setConfiguring(!p.has_api_key) }} />
     </form></Card>
   )
 }
 
 export function VerificationPlatformsPanel({ active = true }: { active?: boolean }) {
   const revision = useWorkspaceStore(state => state.revision)
-  const writing = useUIStore(state => state.busy.startsWith('verification-'))
+  const writing = useUIStore(state => Array.from(state.busy.keys()).some(key => key.startsWith(path + '/')))
   const [platforms, setPlatforms] = useState<Platform[] | null>(null)
   const [error, setError] = useState('')
   const [balanceRevision, setBalanceRevision] = useState(0)

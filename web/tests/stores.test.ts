@@ -30,6 +30,21 @@ afterEach(() => {
 })
 
 describe('workspace requests', () => {
+  it('polls every four seconds for manual or observed runs and slows down after completion', async () => {
+    const { poll, reset } = useWorkspaceStore.getState()
+    reset(true)
+    const signal = new AbortController().signal
+    const snapshot = (state: string) => Response.json({ ...overview(), sites: [{ today: { account: state } }] })
+    fetchMock.mockResolvedValueOnce(snapshot('signed'))
+    expect(await poll(signal, true)).toBe(4000)
+    for (const state of ['pending', 'checking', 'submitting', 'verifying']) {
+      fetchMock.mockResolvedValueOnce(snapshot(state))
+      expect(await poll(signal)).toBe(4000)
+    }
+    fetchMock.mockResolvedValueOnce(snapshot('failed'))
+    expect(await poll(signal)).toBe(60000)
+  })
+
   it('joins a running refresh for background polls without invalidating page queries again', async () => {
     useWorkspaceStore.getState().reset(true)
     const first = deferred<Response>()
@@ -142,7 +157,7 @@ describe('session lifecycle', () => {
     await useSessionStore.getState().logout()
     expect(useSessionStore.getState()).toMatchObject({ session: loggedOut, loggingOut: false })
     expect(useWorkspaceStore.getState().data).toBeNull()
-    expect(useUIStore.getState()).toMatchObject({ dialog: null, confirmation: null, busy: '' })
+    expect(useUIStore.getState()).toMatchObject({ dialog: null, confirmation: null, busy: new Map() })
   })
 
   it('rejects invalid credentials and ignores an obsolete login response', async () => {
@@ -172,6 +187,44 @@ describe('session lifecycle', () => {
 })
 
 describe('shared UI actions', () => {
+  it('allows sibling runs, but locks their site and the configuration they share', async () => {
+    const { act } = useUIStore.getState()
+    const site = '/sites/one'
+    const account = site + '/accounts/a'
+    const sibling = site + '/accounts/ab'
+    const run = { kind: 'run' as const, uses: ['/proxies/p', '/verification-platforms'] }
+    const first = deferred<void>()
+    const second = deferred<void>()
+    const a = act(account, () => first.promise, run)
+    const b = act(sibling, () => second.promise, run)
+    const blocked = vi.fn(async () => {})
+    const independent = vi.fn(async () => {})
+    await act(site, blocked, run)
+    await act(account, blocked, { kind: 'test' })
+    await act('/proxies/p', blocked)
+    await act('/verification-platforms/solverq', blocked)
+    await act('/sites/one-more', independent, run)
+    await act('settings', independent)
+    await act('/proxies/p2', independent)
+    expect(independent).toHaveBeenCalledTimes(3)
+    first.resolve()
+    await a
+    expect([...useUIStore.getState().busy.keys()]).toEqual([sibling])
+    await act(site, blocked)
+    await act('/proxies/p', blocked)
+    expect(blocked).not.toHaveBeenCalled()
+    second.resolve()
+    await b
+    const wholeSite = act(site, () => first.promise, run)
+    await act(account, blocked)
+    await wholeSite
+    const edit = act('/proxies/p', () => first.promise)
+    await act(account, blocked, run)
+    await edit
+    expect(blocked).not.toHaveBeenCalled()
+    expect(useUIStore.getState().busy.size).toBe(0)
+  })
+
   it('locks synchronously against duplicate actions and refreshes once on success', async () => {
     useWorkspaceStore.getState().reset(true)
     fetchMock.mockResolvedValueOnce(Response.json(overview()))
@@ -181,18 +234,18 @@ describe('shared UI actions', () => {
     const first = act('run', work)
     await act('run', work)
     expect(work).toHaveBeenCalledTimes(1)
-    expect(useUIStore.getState().busy).toBe('run')
+    expect([...useUIStore.getState().busy.keys()]).toEqual(['run'])
     pending.resolve()
     await first
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(useUIStore.getState().busy).toBe('')
+    expect(useUIStore.getState().busy.size).toBe(0)
   })
 
   it('reports a failed action and unlocks for retry', async () => {
     const { act } = useUIStore.getState()
     await act('run', async () => { throw new Error('签到失败') })
     expect(toast.error).toHaveBeenCalledWith('签到失败')
-    expect(useUIStore.getState().busy).toBe('')
+    expect(useUIStore.getState().busy.size).toBe(0)
     expect(fetchMock).not.toHaveBeenCalled()
     const retry = vi.fn(async () => {})
     await act('run', retry)
@@ -213,7 +266,8 @@ describe('shared UI actions', () => {
     const nextAction = useUIStore.getState().act('new', () => next.promise)
     pending.resolve()
     await oldAction
-    expect(useUIStore.getState()).toMatchObject({ dialog: null, busy: 'new' })
+    expect(useUIStore.getState().dialog).toBeNull()
+    expect([...useUIStore.getState().busy.keys()]).toEqual(['new'])
     expect(toast.success).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
     expect(window.location.hash).toBe('#/sites')
@@ -234,7 +288,7 @@ describe('shared UI actions', () => {
     await saved(old, '站点已创建', 'old')
     expect(useUIStore.getState().dialog).toBe(next)
     expect(window.location.hash).toBe('#/sites')
-    const first = { title: '删除', description: '旧请求', actionLabel: '删除', work: async () => {} }
+    const first = { resource: '/sites/old', title: '删除', description: '旧请求', actionLabel: '删除', work: async () => {} }
     const second = { ...first, description: '新请求' }
     confirm(first)
     confirm(second)

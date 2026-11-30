@@ -2,12 +2,12 @@ import { TableRow, TableCell, Table, TableHeader, TableHead, TableBody } from '@
 import { Card } from '@/components/ui/card'
 import { useMemo, useState } from 'react'
 import { Check, LoaderCircle, Pencil, Play, Trash2, UsersRound } from 'lucide-react'
-import { accountPath, clock, completed, formatUSD, label, planLabel, sitePath } from './api'
+import { accountPath, clock, completed, formatUSD, label, planLabel, running, sitePath } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
-import { execute, remove } from '@/lib/site-actions'
+import { execute, remove, runOperation } from '@/lib/site-actions'
 import { Pagination, usePagination } from './pagination'
 import { Empty, ListSearch, PageHead, SiteIcon, StateTag, TextLink } from './ui'
-import { useControls } from '@/stores/ui'
+import { resourceBusy, useControls } from '@/stores/ui'
 import { useBalances, useSites } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 
@@ -46,7 +46,9 @@ function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBa
   const plan = planLabel(account.cron_override || site.default_cron, site.random_delay_minutes)
   const planSource = account.cron_override ? '账号自定义' : '继承站点'
   const paused = !site.enabled ? '站点已暂停' : !account.enabled ? '账号已暂停' : ''
-  const working = ui.busy === accountPath(site, account) + '/runs' || state === 'checking' || state === 'submitting'
+  const path = accountPath(site, account)
+  const working = ui.busy.get(path)?.kind === 'run' || running(state)
+  const busy = working || resourceBusy(ui.busy, path)
   const done = completed(state)
   return (
     <TableRow>
@@ -81,7 +83,7 @@ function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBa
           variant="ghost" size="inline" className="account-plan h-auto whitespace-normal text-left"
           aria-label={`编辑签到计划，${site.name} / ${account.name}，${plan} · ${planSource}`}
           title="编辑签到计划"
-          disabled={!!ui.busy}
+          disabled={busy}
           onClick={() => ui.open({ kind: 'plan', site, account })}
         >
           <span>{plan} · {planSource}</span>
@@ -92,7 +94,7 @@ function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBa
         <div className="head-actions">
           <Button
             variant="outline" size="sm"
-            disabled={!!ui.busy || !!paused || working || done}
+            disabled={!!paused || working || done || resourceBusy(ui.busy, path, runOperation(site, account))}
             title={paused || undefined}
             onClick={() => execute(ui, site, account)}
           >
@@ -101,7 +103,7 @@ function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBa
           </Button>
           <Button
             variant="destructive-ghost" size="sm"
-            disabled={!!ui.busy}
+            disabled={busy}
             aria-label={`删除账号，${site.name} / ${account.name}`}
             onClick={() => remove(ui, site, account)}
           >

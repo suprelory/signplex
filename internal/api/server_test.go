@@ -82,10 +82,18 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 	if asset.Body.Len() < 1000 || !strings.Contains(asset.Header().Get("Content-Type"), "javascript") {
 		t.Fatal("missing bundled app")
 	}
+	compressed := compressionRequest(h, "GET", "https://panel.example"+path[1], "gzip", nil)
+	if !strings.Contains(compressed.Header().Get("Cache-Control"), "immutable") || decodedBody(t, compressed) != asset.Body.String() {
+		t.Fatal("incorrect gzip variant of the embedded bundle")
+	}
 
 	const session = "/api/v1/session"
 	const overview = "/api/v1/overview"
 	const globalSettings = "/api/v1/settings"
+	sessionGzip := compressionRequest(h, "GET", "https://panel.example"+session, "gzip", nil)
+	if sessionGzip.Header().Get("Cache-Control") != "no-store" || !json.Valid([]byte(decodedBody(t, sessionGzip))) {
+		t.Fatal("incorrect compressed session response")
+	}
 	request("GET", overview, "", "", nil, 401)
 	request("GET", globalSettings, "", "", nil, 401)
 	request("PUT", globalSettings, `{"user_agent":"custom"}`, "", nil, 401)

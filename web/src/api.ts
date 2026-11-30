@@ -230,6 +230,8 @@ export const accountPath = (site: Site, account: Account) =>
   sitePath(site) + '/accounts/' + encodeURIComponent(account.account_id)
 export const completed = (state?: string) =>
   ['signed', 'already_signed', 'confirmed'].includes(state ?? '')
+export const running = (state?: string) =>
+  state === 'pending' || state === 'checking' || state === 'submitting' || state === 'verifying'
 export function eligible(site: SiteView) {
   return site.accounts.filter((a) => site.enabled && a.enabled)
 }

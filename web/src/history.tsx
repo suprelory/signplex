@@ -10,7 +10,7 @@ import {
   LoaderCircle,
   RotateCw,
 } from 'lucide-react'
-import { api, challengeKinds, clock, completed, formatUSD, message, resultLabel } from './api'
+import { api, challengeKinds, clock, completed, formatUSD, message, resultLabel, running } from './api'
 import type { Attempt, Batch, Page, Run, SiteView } from './api'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
@@ -22,8 +22,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { usePolling } from '@/hooks/use-polling'
-
-const running = (state: string) => ['pending', 'checking', 'submitting', 'verifying'].includes(state)
 
 function reward(run: Run) {
   const value = run.reward_value
