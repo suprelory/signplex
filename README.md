@@ -32,6 +32,8 @@ v0.3.0 起支持配置 Webhook、Telegram、飞书、钉钉和企业微信，接
 
 v0.3.1 将全局设置整理为网络设置、记录清理、验证平台、消息通知四个分类，切换分类保留未保存的表单输入。[设置页使用说明](docs/usage.md#全局设置) · [桌面与移动端预览](docs/assets/web-preview/README.md)
 
+v0.3.2 适配 AnyRouter 升级后的 Access Token 签到，固定使用 `/api/user/checkin`，并将签到奖励换算为 USD。升级前请备份并清理旧 AnyRouter 站点数据，升级后使用个人设置中的 Access Token 与用户 ID 重新添加。[AnyRouter 升级说明](docs/anyrouter-design.md#数据库升级)
+
 ## 部署配置
 
 | 环境变量 | 用途 | 默认值 |
@@ -52,7 +54,7 @@ v0.3.1 将全局设置整理为网络设置、记录清理、验证平台、消�
 
 首次部署时，用 `cp .env.example .env` 复制模板（PowerShell 可用 `Copy-Item .env.example .env`）。在 `.env` 中填写 `SIGNPLEX_ADMIN_TOKEN` 作为面板登录令牌，可用 `openssl rand -hex 32` 生成。也可通过宿主机环境传入同名变量。
 
-- **使用发布镜像**时，默认拉取 `ghcr.io/suprelory/signplex:latest`。要固定版本，将 `.env` 中的 `SIGNPLEX_IMAGE` 设为带已发布 Git 标签的完整镜像名，例如 `ghcr.io/suprelory/signplex:v0.2.2`。
+- **使用发布镜像**时，默认拉取 `ghcr.io/suprelory/signplex:latest`。要固定版本，将 `.env` 中的 `SIGNPLEX_IMAGE` 设为带已发布 Git 标签的完整镜像名，例如 `ghcr.io/suprelory/signplex:v0.3.2`。
 - **从源码部署**时，在项目根目录执行 `docker build -t signplex:local .`，然后在 `.env` 中设置 `SIGNPLEX_IMAGE=signplex:local`。
 
 Compose 将 `compose.yml` 同级的 `./data` 目录挂载到容器内的 `/data`。容器以 UID/GID `10001:10001` 运行，需要能读写这个目录。在容器与宿主机 UID 一致的 Linux 部署中，可在首次启动前创建目录并设置所有者。

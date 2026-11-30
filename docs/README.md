@@ -9,7 +9,7 @@
 | [Web 页面预览](assets/web-preview/README.md) | v0.3.1 实际界面，使用虚构演示数据 | 桌面端、移动端与常用弹窗 |
 | [自定义 HTTP](custom-http.md) | 已实现，数据库 v19 引入 | 请求模板、静态凭据、响应匹配和管理 API 示例 |
 | [Sub2API 二开](sub2api-design.md) | 已实现，数据库 v9 引入 | 站点自有签到接口、账号会话和令牌刷新 |
-| [AnyRouter](anyrouter-design.md) | Access Token 签到，数据库 v23 清理旧配置 | 账号配置、月记录核验与 ACW 防护 |
+| [AnyRouter](anyrouter-design.md) | v0.3.2 改用 Access Token，数据库 v23 清理旧配置 | 账号配置、月记录核验、ACW 防护与 USD 奖励 |
 | [AgentRouter](agentrouter-design.md) | 已实现，数据库 v11 引入 | 密码登录签到、会话、日志和余额 |
 | [代理配置](proxy-management-design.md) | 已实现，出口位置由数据库 v12 引入 | 测试节点、查询出口位置、查看站点和账号引用 |
 | [验证平台配置](verification-platforms-design.md) | 已实现，配置和任务记录分别由数据库 v17、v18 引入 | 启用平台、查询额度、查看任务结果 |

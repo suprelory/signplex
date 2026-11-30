@@ -33,7 +33,7 @@ AnyRouter 使用个人设置中生成的 **Access Token** 和同一账号的数�
 
 ## 防护与恢复
 
-`anyrouter_response.txt` 中的 `/api/status` 响应是 `acw_sc__v2` HTML 防护页。客户端仅解析已知挑战参数，不执行服务端 JavaScript。实际 API GET 遇到此挑战时最多重试两次；挑战重试使用固定 User-Agent 和代理，仅接受 `acw_tc`、`cdn_sec_tc`、`acw_sc__v2` 防护 Cookie。防护 Cookie 仅存于内存，不接收认证会话 Cookie。
+`/api/status` 可能返回 `acw_sc__v2` HTML 防护页。客户端仅解析已知挑战参数，不执行服务端 JavaScript。实际 API GET 遇到此挑战时最多重试两次；挑战重试使用固定 User-Agent 和代理，仅接受 `acw_tc`、`cdn_sec_tc`、`acw_sc__v2` 防护 Cookie。防护 Cookie 仅存于内存，不接收认证会话 Cookie。
 
 POST 收到防护页、超时、断连或服务端错误时保留提交标记，之后只查询月记录，不再次提交。重启和跨月恢复使用任务原始目标日及其月份。明确的应用层 Turnstile 拒绝可通过已启用的验证平台安全重试一次，详见[验证平台设计](verification-platforms-design.md)；只读核对不创建验证任务。
 
@@ -49,4 +49,6 @@ USD 金额在任务完成时保存为 `quota_usd`，执行记录和通知直接�
 
 ## 数据库升级
 
-数据库 v23 删除 AnyRouter 的自定义签到配置表及认证模式列。运行实例中的旧 AnyRouter 数据已备份并删除，本次不转换旧凭据或任务。历史数据库迁移保留在迁移链中，其他站点类型可正常升级。升级后重新创建 AnyRouter 站点与账号即可使用上述固定协议。
+v0.3.2 将数据库升级到 v23，删除 AnyRouter 的自定义签到配置表及认证模式列，不转换旧 Cookie 凭据或任务，也不保留旧签到路径。
+
+升级前请备份数据目录及主密钥，并在旧版中删除旧 AnyRouter 站点及其账号、签到记录。升级后重新创建 AnyRouter 站点，使用个人设置中的 Access Token 与同一账号的用户 ID 添加账号。其他站点类型可沿用原数据目录和主密钥正常升级。
