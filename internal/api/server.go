@@ -539,7 +539,7 @@ func (s server) history(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	page, err := s.runner.HistoryPage(r.Context(), q.Get("site_id"), q.Get("account_id"), q.Get("day"), size, offset)
+	page, err := s.runner.HistoryPage(r.Context(), q.Get("site_id"), q.Get("account_id"), q.Get("day"), q.Get("state"), size, offset)
 	s.result(w, r, 200, page, err)
 }
 

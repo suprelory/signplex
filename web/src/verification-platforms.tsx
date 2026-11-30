@@ -1,4 +1,5 @@
 import { Card } from '@/components/ui/card'
+import { Skeleton } from '@/components/loading'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { KeyRound, ShieldCheck } from 'lucide-react'
@@ -138,7 +139,9 @@ export function VerificationPlatformsPanel({ active = true }: { active?: boolean
     <section className="verification-settings">
       <div className="settings-section-intro"><h2><ShieldCheck size={19} />验证平台</h2><p>自动处理签到过程中支持的 Turnstile 验证。两家同时启用时优先使用 PigeonW，失败后尝试 SolverQ。</p></div>
       {error && <Problem text={error} />}
-      {!platforms && !error && <p className="loading" role="status">正在读取验证平台设置…</p>}
+      {!platforms && !error && <div className="platform-grid">{['PigeonW', 'SolverQ'].map(name => <div className="panel" key={name}>
+        <h3 className="panel-note">{name}</h3><Skeleton label={`正在读取 ${name} 设置…`} rows={4} />
+      </div>)}</div>}
       <div className="platform-grid">
         {platforms?.map(p => <PlatformForm key={p.provider} platform={p} updated={updated}
           reload={() => setBalanceRevision(n => n + 1)} />)}

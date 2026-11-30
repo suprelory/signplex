@@ -23,7 +23,7 @@ export function usePagination(total?: number) {
 }
 
 export function Pagination({ total, page, pageCount, pageSize, setPage, setPageSize }: ReturnType<typeof usePagination>) {
-  if (total === 0) return null
+  if (total <= pageSizes[0]) return null
   return (
     <nav className="pager" aria-label="分页">
       <span className="pager-total">共 {total} 条</span>

@@ -101,6 +101,7 @@ export interface AccountTest {
 export interface SiteView extends Site {
   accounts: Account[]
   today: Record<string, string>
+  today_run_ids?: Record<string, number>
 }
 export interface DayActivity {
   total: number
@@ -230,6 +231,8 @@ export const accountPath = (site: Site, account: Account) =>
   sitePath(site) + '/accounts/' + encodeURIComponent(account.account_id)
 export const completed = (state?: string) =>
   ['signed', 'already_signed', 'confirmed'].includes(state ?? '')
+export const needsAttention = (state?: string) =>
+  state === 'failed' || state === 'needs_action' || state === 'unknown' || state === 'expired'
 export const running = (state?: string) =>
   state === 'pending' || state === 'checking' || state === 'submitting' || state === 'verifying'
 export function eligible(site: SiteView) {

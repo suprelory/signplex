@@ -1,6 +1,10 @@
 import { Card } from '@/components/ui/card'
 import {
   Activity,
+  CircleAlert,
+  KeyRound,
+  ListTree,
+  RotateCw,
   ArrowRight,
   BadgeCheck,
   CalendarClock,
@@ -12,11 +16,12 @@ import {
   UsersRound,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { clock, completed, eligible, number, upcoming } from './api'
-import type { DayActivity } from './api'
-import { Empty, PageHead, PanelHead, TextLink } from './ui'
+import { accountPath, clock, completed, eligible, needsAttention, number, upcoming } from './api'
+import type { DayActivity, SiteView } from './api'
+import { Empty, PageHead, PanelHead, StateTag, TextLink } from './ui'
+import { execute, runOperation } from '@/lib/site-actions'
 import { SiteTable } from '@/components/site-table'
-import { useUIStore } from '@/stores/ui'
+import { resourceBusy, useControls, useUIStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 
@@ -103,6 +108,30 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
   )
 }
 
+function AttentionAccounts({ sites }: { sites: SiteView[] }) {
+  const ui = useControls()
+  const rows = sites.flatMap(site => site.accounts.filter(account => needsAttention(site.today[account.account_id])).map(account => ({ site, account })))
+  return <section className="panel attention-panel">
+    <PanelHead title={`需处理 · ${rows.length}`} icon={CircleAlert} />
+    {rows.length === 0 ? <p className="panel-note">今天没有需要处理的账号。</p> : <ul>
+      {rows.map(({ site, account }) => {
+        const path = accountPath(site, account)
+        const id = site.today_run_ids?.[account.account_id]
+        return <li key={path}>
+          <div className="attention-identity"><strong>{account.name}</strong><small>{site.name}</small></div>
+          <StateTag value={site.today[account.account_id]} />
+          <div className="head-actions">
+            <Button size="sm" variant="ghost" disabled={!id} onClick={() => id && ui.open({ kind: 'run', id })}><ListTree />查看记录</Button>
+            <Button size="sm" variant="ghost" disabled={resourceBusy(ui.busy, path)} onClick={() => ui.open({ kind: 'token', site, account })}><KeyRound />更换凭据</Button>
+            <Button size="sm" variant="outline" disabled={!site.enabled || !account.enabled || resourceBusy(ui.busy, path, runOperation(site, account))}
+              onClick={() => execute(ui, site, account)}><RotateCw />重新签到</Button>
+          </div>
+        </li>
+      })}
+    </ul>}
+  </section>
+}
+
 export function Dashboard() {
   const data = useWorkspaceStore(state => state.data)
   const open = useUIStore(state => state.open)
@@ -146,6 +175,7 @@ export function Dashboard() {
           tone="mint"
         />
       </div>
+      <AttentionAccounts sites={sites} />
       <div className="dashboard-grid">
         <ActivityChart days={data.activity} />
         <Card asChild><section className="panel upcoming">

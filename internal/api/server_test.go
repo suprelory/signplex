@@ -310,6 +310,10 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 		return p
 	}
 	first := read("", 200)
+	failed := read("&state=failed&account_id="+b.ID+"&day=2026-10-03", 200)
+	if failed.Total != 1 || len(failed.Items) != 1 || failed.Items[0].ID != snapshot.Sites[1].TodayRunIDs[b.ID] || failed.Items[0].State != "failed" {
+		t.Fatalf("attention record and filtered history disagree: %+v", failed)
+	}
 	last := read("&offset=30", 200)
 	if first.Total != 36 || len(first.Items) != 30 || !first.More || last.Total != 36 || len(last.Items) != 6 || last.More || first.Items[29].ID == last.Items[0].ID {
 		t.Fatalf("invalid history pages %v %v", first, last)
@@ -320,6 +324,7 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 		more        bool
 	}{
 		{"&limit=10&offset=10", 36, 10, true},
+		{"&state=confirmed&limit=10&offset=30", 35, 5, false},
 		{"&limit=10&offset=36", 36, 0, false},
 		{"&limit=100&account_id=" + b.ID + "&day=2026-10-03", 1, 1, false},
 		{"&account_id=" + a.ID, 0, 0, false},
@@ -329,7 +334,7 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 			t.Fatalf("query %q returned %+v", tc.query, p)
 		}
 	}
-	for _, query := range []string{"&limit=0", "&limit=-1", "&limit=101", "&limit=ten", "&offset=-1", "&day=bad"} {
+	for _, query := range []string{"&limit=0", "&limit=-1", "&limit=101", "&limit=ten", "&offset=-1", "&day=bad", "&state=bogus"} {
 		read(query, 400)
 	}
 }

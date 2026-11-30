@@ -1,17 +1,48 @@
-import { Component, Suspense, createElement, lazy, useMemo, useState } from 'react'
+import { Component, Suspense, createElement, lazy, useEffect, useMemo, useState } from 'react'
 import type { ComponentProps, ComponentType, ReactNode } from 'react'
 import { Button } from './ui/button'
+import { Skeleton } from './loading'
+
+class ChunkLoadError extends Error {}
+
+function CheckForUpdate() {
+  useEffect(() => {
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 5000)
+    const key = 'signplex:chunk-reload'
+    async function check() {
+      const selector = 'script[type="module"][src]'
+      const current = document.querySelector<HTMLScriptElement>(selector)?.src
+      if (!current || sessionStorage.getItem(key)) return
+      const response = await fetch('/', { cache: 'no-store', signal: controller.signal })
+      if (!response.ok) return
+      const html = new DOMParser().parseFromString(await response.text(), 'text/html')
+      const src = html.querySelector(selector)?.getAttribute('src')
+      if (!src || controller.signal.aborted) return
+      const next = new URL(src, response.url)
+      if (next.origin === location.origin && next.href !== current && !sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1')
+        location.reload()
+      }
+    }
+    void check().catch(() => { /* Keep the retry controls when the check is unavailable. */ })
+    return () => { controller.abort(); window.clearTimeout(timeout) }
+  }, [])
+  return null
+}
 
 class LoadBoundary extends Component<{
   children: ReactNode
   retry: () => void
   failed?: (retry: () => void) => ReactNode
-}, { error: boolean }> {
-  state = { error: false }
-  static getDerivedStateFromError() { return { error: true } }
+}, { failed: boolean; chunk: boolean }> {
+  state = { failed: false, chunk: false }
+  static getDerivedStateFromError(error: unknown) { return { failed: true, chunk: error instanceof ChunkLoadError } }
   render() {
-    if (!this.state.error) return this.props.children
-    return this.props.failed?.(this.props.retry) ?? <LoadError retry={this.props.retry} />
+    if (!this.state.failed) return this.props.children
+    return <>{this.state.chunk && <CheckForUpdate />}
+      {this.props.failed?.(this.props.retry) ?? <LoadError retry={this.props.retry} />}
+    </>
   }
 }
 
@@ -34,7 +65,7 @@ export function lazyView<T extends ComponentType<any>>(loader: () => Promise<{ d
       return module
     }, error => {
       pending = undefined
-      throw error
+      throw new ChunkLoadError('模块加载失败', { cause: error })
     })
   }
   function LazyView(props: ComponentProps<T> & { fallback?: ReactNode; failed?: (retry: () => void) => ReactNode }) {
@@ -43,7 +74,7 @@ export function lazyView<T extends ComponentType<any>>(loader: () => Promise<{ d
     const Loaded = useMemo(() => resolved ?? lazy(load), [attempt])
     const { fallback, failed, ...contentProps } = props
     return <LoadBoundary key={attempt} retry={() => setAttempt(n => n + 1)} failed={failed}>
-      <Suspense fallback={fallback ?? <p className="loading" role="status">正在加载页面…</p>}>
+      <Suspense fallback={fallback ?? <Skeleton label="正在加载内容…" />}>
         {createElement(Loaded, contentProps as ComponentProps<T>)}
       </Suspense>
     </LoadBoundary>

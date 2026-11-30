@@ -99,7 +99,7 @@ func (r Run) Complete() bool {
 	return r.State == "signed" || r.State == "already_signed" || r.State == "confirmed"
 }
 
-func historyWhere(site, account, day string, id int64) (string, []any, error) {
+func historyWhere(site, account, day, state string, id int64) (string, []any, error) {
 	var conditions []string
 	var args []any
 	if site != "" {
@@ -116,6 +116,15 @@ func historyWhere(site, account, day string, id int64) (string, []any, error) {
 		}
 		conditions = append(conditions, "r.target_day=?")
 		args = append(args, day)
+	}
+	if state != "" {
+		switch state {
+		case "pending", "checking", "submitting", "verifying", "signed", "already_signed", "confirmed", "failed", "needs_action", "unknown", "expired":
+			conditions = append(conditions, "r.state=?")
+			args = append(args, state)
+		default:
+			return "", nil, service.InvalidInput("签到状态无效")
+		}
 	}
 	if id != 0 {
 		conditions = append(conditions, "r.id=?")
@@ -152,9 +161,9 @@ type RunPage struct {
 	HasMore bool  `json:"has_more"`
 }
 
-func (w Runner) HistoryPage(ctx context.Context, site, account, day string, limit, offset int) (RunPage, error) {
+func (w Runner) HistoryPage(ctx context.Context, site, account, day, state string, limit, offset int) (RunPage, error) {
 	var page RunPage
-	where, args, err := historyWhere(site, account, day, 0)
+	where, args, err := historyWhere(site, account, day, state, 0)
 	if err != nil {
 		return page, err
 	}
@@ -180,7 +189,7 @@ func (w Runner) HistoryPage(ctx context.Context, site, account, day string, limi
 }
 
 func (w Runner) History(ctx context.Context, site, account, day string, id int64) ([]Run, error) {
-	where, args, err := historyWhere(site, account, day, id)
+	where, args, err := historyWhere(site, account, day, "", id)
 	if err != nil {
 		return nil, err
 	}

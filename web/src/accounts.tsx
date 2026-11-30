@@ -2,7 +2,7 @@ import { TableRow, TableCell, Table, TableHeader, TableHead, TableBody } from '@
 import { Card } from '@/components/ui/card'
 import { useMemo, useState } from 'react'
 import { Check, LoaderCircle, Pencil, Play, Trash2, UsersRound } from 'lucide-react'
-import { accountPath, clock, completed, formatUSD, label, planLabel, running, sitePath } from './api'
+import { accountPath, clock, completed, formatUSD, label, needsAttention, planLabel, running, sitePath } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
 import { execute, remove, runOperation } from '@/lib/site-actions'
 import { Pagination, usePagination } from './pagination'
@@ -15,6 +15,14 @@ interface AccountRow {
   site: SiteView
   account: Account
   state?: string
+}
+
+const statuses = { all: '全部', pending: '待签到', done: '已签到', attention: '需处理' } as const
+type Status = keyof typeof statuses
+function rowStatus({ site, account, state }: AccountRow): Status | undefined {
+  if (completed(state)) return 'done'
+  if (needsAttention(state)) return 'attention'
+  if (site.enabled && account.enabled) return 'pending'
 }
 
 function BalanceValue({ row, reading }: { row: AccountRow; reading?: AccountBalance }) {
@@ -52,13 +60,13 @@ function AccountListRow({ row, reading }: { row: AccountRow; reading?: AccountBa
   const done = completed(state)
   return (
     <TableRow>
-      <TableCell><strong>{account.name}</strong></TableCell>
+      <TableCell><strong className="account-name" title={account.name}>{account.name}</strong></TableCell>
       <TableCell className="account-site">
         <a className="identity" href={'#' + sitePath(site)}>
           <SiteIcon site={site} />
-          <span>
-            <strong>{site.name}</strong>
-            <small>{site.base_url}</small>
+          <span className="account-site-text">
+            <strong title={site.name}>{site.name}</strong>
+            <small title={site.base_url}>{site.base_url}</small>
           </span>
         </a>
       </TableCell>
@@ -119,6 +127,7 @@ export function Accounts() {
   const sites = useSites()
   const balances = useBalances()
   const [search, setSearch] = useState('')
+  const [status, setStatus] = useState<Status>('all')
   const rows = useMemo(() => {
     const accounts = sites.flatMap((site) => site.accounts.map((account) => {
       const state = site.today[account.account_id]
@@ -127,9 +136,15 @@ export function Accounts() {
     return accounts.sort((a, b) => a.account.name.localeCompare(b.account.name, 'zh-CN'))
   }, [sites])
   const query = search.trim().toLowerCase()
-  const matches = query ? rows.filter(({ account, site }) =>
+  const searched = query ? rows.filter(({ account, site }) =>
     [account.name, site.name, site.base_url].some((field) => field.toLowerCase().includes(query)),
   ) : rows
+  const counts = { all: searched.length, pending: 0, done: 0, attention: 0 }
+  for (const row of searched) {
+    const group = rowStatus(row)
+    if (group) counts[group]++
+  }
+  const matches = status === 'all' ? searched : searched.filter(row => rowStatus(row) === status)
   const paging = usePagination(matches.length)
   return (
     <>
@@ -142,12 +157,18 @@ export function Accounts() {
         )}
       </PageHead>
       <Card asChild><section className="panel accounts-panel">
+        {rows.length > 0 && <div className="account-statuses" role="group" aria-label="按今日状态筛选">
+          {(Object.keys(statuses) as Status[]).map(key => <Button key={key} size="sm" variant={status === key ? 'secondary' : 'ghost'}
+            aria-pressed={status === key} onClick={() => { setStatus(key); paging.setPage(1) }}>
+            {statuses[key]} <span className="numeric">{counts[key]}</span>
+          </Button>)}
+        </div>}
         {!rows.length ? (
           <Empty icon={UsersRound} title="还没有账号" detail="进入站点详情即可添加账号。">
             <TextLink href="#/sites">前往站点与账号</TextLink>
           </Empty>
         ) : matches.length === 0 ? (
-          <Empty icon={UsersRound} title="没有匹配的账号" detail="试试其他账号名、站点名或地址。" />
+          <Empty icon={UsersRound} title="没有匹配的账号" detail="可调整今日状态或搜索条件。" />
         ) : (
           <div className="table-scroll">
             <Table className="accounts-table" aria-label="全部账号">

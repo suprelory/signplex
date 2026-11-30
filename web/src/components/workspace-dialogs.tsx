@@ -4,6 +4,7 @@ import type { DialogState } from '../stores/ui'
 import { useSites, useWorkspaceStore } from '../stores/workspace'
 import { ConfirmDialog } from './confirm-dialog'
 import { lazyView, LoadError } from './lazy-view'
+import { Skeleton } from './loading'
 import { Modal } from '../ui'
 import { DialogTriggerContext } from '../hooks/use-dialog-focus'
 
@@ -33,7 +34,7 @@ function EditorDialog({ dialog, close, saved }: { dialog: DialogState; close: ()
   const sites = useSites()
   const refresh = useWorkspaceStore(state => state.refresh)
   const loading = {
-    fallback: <Modal title="正在加载…" close={close}><p className="form-body" role="status">正在加载内容…</p></Modal>,
+    fallback: <Modal title="正在加载…" close={close}><Skeleton label="正在加载内容…" shape={dialog.kind === 'batch' || dialog.kind === 'run' ? 'detail' : 'form'} rows={4} /></Modal>,
     failed: (retry: () => void) => <Modal title="加载失败" close={close}><LoadError retry={retry} /></Modal>,
   }
   return <DialogTriggerContext.Provider value={trigger.current}>

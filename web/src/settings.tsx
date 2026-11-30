@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { SettingsActions } from '@/components/settings-form'
 import { lazyView } from '@/components/lazy-view'
+import { Skeleton } from '@/components/loading'
 import { usePolling } from '@/hooks/use-polling'
 
 const ProxiesPanel = lazyView(() => import('./proxies').then(module => ({ default: module.ProxiesPanel })))
@@ -76,7 +77,7 @@ function RequestSettings({ active }: { active: boolean }) {
 
   return <Card asChild><section className="panel settings-card">
     <PanelHead title="请求配置" sub="统一配置所有站点与账号的请求标识" icon={Globe2} />
-    <form className="settings-form" onSubmit={save}>
+    {current === null && !error ? <Skeleton label="正在读取设置…" rows={2} /> : <form className="settings-form" onSubmit={save}>
         <div className="field">
           <label htmlFor="user-agent">User-Agent</label>
           <Textarea
@@ -94,8 +95,7 @@ function RequestSettings({ active }: { active: boolean }) {
           </div>
         </div>
         {error && <Problem text={error} />}
-        {current === null && !error && <p className="hint" role="status">正在读取设置…</p>}
         <SettingsActions dirty={dirty} busy={saving} reset={() => setDraft(null)} label="保存设置" />
-    </form>
+    </form>}
   </section></Card>
 }

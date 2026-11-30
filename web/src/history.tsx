@@ -1,11 +1,11 @@
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
 import { Card } from '@/components/ui/card'
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   ChevronRight,
   ClipboardList,
   ExternalLink,
-  ListFilter,
   ListTree,
   LoaderCircle,
   RotateCw,
@@ -19,8 +19,8 @@ import { useSites, useWorkspaceStore } from '@/stores/workspace'
 import { verificationResults } from '@/lib/verification-labels'
 import { HistoryCleanup } from './history-cleanup'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { NativeSelect } from '@/components/ui/native-select'
+import { HistoryFilters, emptyFilters } from '@/components/history-filters'
+import { Skeleton } from '@/components/loading'
 import { usePolling } from '@/hooks/use-polling'
 
 function reward(run: Run) {
@@ -43,163 +43,74 @@ function receiptDateMessage(run: Run) {
   return ''
 }
 
+const historyColumns = ['业务日期', '站点 / 账号', '签到状态', '触发方式', '签到奖励', '详情'] as const
+
+function RunTable({ items, sites, open }: { items: Run[]; sites: SiteView[]; open: (id: number) => void }) {
+  const names = new Map(sites.map(site => [site.site_id, site.name]))
+  return <div className="table-scroll"><Table className="history-table" aria-label="签到记录">
+    <TableHeader><TableRow>{historyColumns.map(title => <TableHead key={title}>{title}</TableHead>)}</TableRow></TableHeader>
+    <TableBody>{items.map(run => {
+      const cells: Record<typeof historyColumns[number], ReactNode> = {
+        '业务日期': <span className="numeric">{run.target_day}</span>,
+        '站点 / 账号': <><strong>{run.account_name}</strong><small>{names.get(run.site_id)}</small></>,
+        '签到状态': <><StateTag value={run.state} />{run.challenge && <small>{challengeKinds[run.challenge]}</small>}</>,
+        '触发方式': run.first_trigger === 'manual' ? '手动' : '定时',
+        '签到奖励': <span className="numeric">{reward(run)}</span>,
+        '详情': <Button variant="ghost" size="inline" onClick={() => open(run.run_id)}>详情<ChevronRight size={14} /></Button>,
+      }
+      return <TableRow key={run.run_id}>{historyColumns.map(title =>
+        <TableCell key={title} data-label={title}>{cells[title]}</TableCell>)}</TableRow>
+    })}</TableBody>
+  </Table></div>
+}
+
 export function History() {
   const sites = useSites()
   const revision = useWorkspaceStore(state => state.revision)
   const refresh = useWorkspaceStore(state => state.refresh)
   const open = useUIStore(state => state.open)
-  const [site, setSite] = useState('')
-  const [account, setAccount] = useState('')
-  const [day, setDay] = useState('')
+  const [filters, setFilters] = useState(emptyFilters)
   const [result, setResult] = useState<{ query: string; data: Page } | null>(null)
-  const [error, setError] = useState('')
-  const [cleanupRevision, setCleanupRevision] = useState(0)
-  const selected = sites.find((s) => s.site_id === site)
+  const [failure, setFailure] = useState<{ query: string; text: string } | null>(null)
+  const [reload, setReload] = useState(0)
   const paging = usePagination(result?.data.total)
+  const { site, account, day, state } = filters
   const query = new URLSearchParams({
-    site_id: site, account_id: account, day, offset: String(paging.offset), limit: String(paging.pageSize),
+    site_id: site, account_id: account, day, state, offset: String(paging.offset), limit: String(paging.pageSize),
   }).toString()
-  const page = result?.query === query ? result.data : null
+  const page = result?.data
+  const stale = !!result && result.query !== query
+  const error = failure?.query === query ? failure.text : ''
+  const filtered = Object.values(filters).some(Boolean)
   usePolling(async signal => {
     const data = await api<Page>('/runs?' + query, 'GET', undefined, signal)
-    if (!signal.aborted) { setResult({ query, data }); setError('') }
+    if (!signal.aborted) { setResult({ query, data }); setFailure(null) }
     return data.items.some(run => running(run.state)) ? 5000 : 60000
-  }, [query, revision, cleanupRevision], { onError: err => setError(message(err)) })
-  function filter(change: () => void) {
-    setError('')
-    setResult(null)
-    paging.setPage(1)
-    change()
-  }
-  return (
-    <>
-      <PageHead title="执行记录" sub="按业务日期查询签到结果，查看每个任务的请求与回执">
-        <HistoryCleanup sites={sites} siteID={site} accountID={account} changed={() => {
-          paging.setPage(1)
-          setCleanupRevision(n => n + 1)
-          void refresh({ invalidate: false })
-        }} />
-      </PageHead>
-      <Card asChild><section className="panel">
-        <PanelHead title="签到记录" icon={ClipboardList} />
-        <div className="filters">
-          <ListFilter size={17} />
-          <label>
-            站点
-            <NativeSelect
-              aria-label="按站点筛选"
-              value={site}
-              onChange={(e) =>
-                filter(() => {
-                  setSite(e.target.value)
-                  setAccount('')
-                })
-              }
-            >
-              <option value="">全部站点</option>
-              {sites.map((s) => (
-                <option key={s.site_id} value={s.site_id}>
-                  {s.name}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-          <label>
-            账号
-            <NativeSelect
-              aria-label="按账号筛选"
-              disabled={!selected}
-              value={account}
-              onChange={(e) => filter(() => setAccount(e.target.value))}
-            >
-              <option value="">全部账号</option>
-              {selected?.accounts.map((a) => (
-                <option key={a.account_id} value={a.account_id}>
-                  {a.name}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-          <label>
-            业务日期
-            <Input type="date" value={day} onChange={(e) => filter(() => setDay(e.target.value))} />
-          </label>
-          {(site || day) && (
-            <Button
-              variant="ghost" size="inline"
-              onClick={() =>
-                filter(() => {
-                  setSite('')
-                  setAccount('')
-                  setDay('')
-                })
-              }
-            >
-              重置
-            </Button>
-          )}
-        </div>
-        {error ? (
-          <Problem text={error} />
-        ) : !page ? (
-          <p className="loading" role="status">
-            正在读取记录…
-          </p>
-        ) : page.items.length === 0 ? (
-          <Empty
-            icon={ClipboardList}
-            title={site || day ? '没有匹配的记录' : '还没有执行记录'}
-            detail={
-              site || day
-                ? '可调整站点、账号或日期筛选条件。'
-                : '定时或手动完成第一次签到后，结果将在这里显示。'
-            }
-          />
-        ) : (
-          <div className="table-scroll">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>业务日期</TableHead>
-                  <TableHead>站点 / 账号</TableHead>
-                  <TableHead>签到状态</TableHead>
-                  <TableHead>触发方式</TableHead>
-                  <TableHead>签到奖励</TableHead>
-                  <th aria-label="详情" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {page.items.map((run) => (
-                  <TableRow key={run.run_id}>
-                    <TableCell className="numeric">{run.target_day}</TableCell>
-                    <TableCell>
-                      <strong>{run.account_name}</strong>
-                      <small>{sites.find((s) => s.site_id === run.site_id)?.name}</small>
-                    </TableCell>
-                    <TableCell>
-                      <StateTag value={run.state} />
-                      {run.challenge && <small>{challengeKinds[run.challenge]}</small>}
-                    </TableCell>
-                    <TableCell>{run.first_trigger === 'manual' ? '手动' : '定时'}</TableCell>
-                    <TableCell className="numeric">
-                      {reward(run)}
-                    </TableCell>
-                    <TableCell>
-                      <Button variant="ghost" size="inline" onClick={() => open({ kind: 'run', id: run.run_id })}>
-                        详情
-                        <ChevronRight size={14} />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-        <Pagination {...paging} />
-      </section></Card>
-    </>
-  )
+  }, [query, revision, reload], { onError: err => setFailure({ query, text: message(err) }) })
+  return <>
+    <PageHead title="执行记录" sub="按业务日期查询签到结果，查看每个任务的请求与回执">
+      <HistoryCleanup sites={sites} siteID={site} accountID={account} changed={() => {
+        paging.setPage(1)
+        setReload(n => n + 1)
+        void refresh({ invalidate: false })
+      }} />
+    </PageHead>
+    <Card asChild><section className="panel">
+      <PanelHead title="签到记录" icon={ClipboardList}>
+        {stale && !error && <span className="history-loading" role="status"><LoaderCircle className="spin" size={16} />正在更新记录…</span>}
+      </PanelHead>
+      <HistoryFilters sites={sites} value={filters} change={next => { setFilters(next); paging.setPage(1); setFailure(null) }} />
+      {error && <div className="history-error"><Problem text={error + (stale ? '。当前显示上一次查询的结果。' : '')} />
+        <Button variant="outline" size="sm" onClick={() => { setFailure(null); setReload(n => n + 1) }}>重试</Button></div>}
+      <div className="history-results" data-stale={stale} inert={stale} aria-busy={stale && !error}>
+        {page ? page.items.length > 0 ? <RunTable items={page.items} sites={sites} open={id => open({ kind: 'run', id })} />
+          : <Empty icon={ClipboardList} title={filtered ? '没有匹配的记录' : '还没有执行记录'}
+              detail={filtered ? '可调整筛选条件。' : '定时或手动完成第一次签到后，结果将在这里显示。'} />
+          : !error && <Skeleton shape="table" rows={paging.pageSize} label="正在读取记录…" />}
+      </div>
+      <Pagination {...paging} />
+    </section></Card>
+  </>
 }
 
 function attemptName(run: Run, attempt: Attempt) {
@@ -351,7 +262,7 @@ export function RunDetail({
             )}
           </>
         ) : (
-          !error && <p role="status">正在读取任务…</p>
+          !error && <Skeleton label="正在读取任务…" shape="detail" rows={5} />
         )}
       </div>
       <footer className="modal-footer">

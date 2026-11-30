@@ -1,4 +1,5 @@
 import { Card } from '@/components/ui/card'
+import { Skeleton } from '@/components/loading'
 import { useEffect, useRef, useState } from 'react'
 import { Clock3, Eraser, History, LoaderCircle } from 'lucide-react'
 import { api, clock, message } from './api'
@@ -94,7 +95,7 @@ export function HistoryCleanupSettings({ active = true }: { active?: boolean }) 
   }
   return <Card asChild><section className="panel settings-card cleanup-settings">
     <PanelHead title="签到记录清理" sub="定期清理历史记录，保留近期签到详情" icon={Eraser} />
-    <form className="settings-form" onSubmit={async event => {
+    {!settings && !error ? <Skeleton label="正在读取清理设置…" rows={4} /> : <form className="settings-form" onSubmit={async event => {
       event.preventDefault()
       if (!draft || !dirty || saving) return
       setSaving(true); setError('')
@@ -123,9 +124,8 @@ export function HistoryCleanupSettings({ active = true }: { active?: boolean }) 
       </SettingsDetails>
       <div className="settings-field-hint"><small>需要按站点或指定日期清理？</small><Button variant="link" size="inline" asChild><a href="#/runs">前往执行记录批量清理</a></Button></div>
       {error && <Problem text={error} />}
-      {!settings && !error && <p className="hint" role="status">正在读取清理设置…</p>}
       <SettingsActions dirty={dirty} busy={saving} reset={() => { setDraft(null); setError('') }} label="保存清理设置" />
-    </form>
+    </form>}
   </section></Card>
 }
 

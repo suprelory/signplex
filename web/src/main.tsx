@@ -3,14 +3,12 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Activity,
   CalendarDays,
   ChevronRight,
   CircleAlert,
   ClipboardList,
   Globe2,
   LayoutDashboard,
-  LoaderCircle,
   LockKeyhole,
   LogOut,
   PanelsTopLeft,
@@ -31,6 +29,7 @@ import { useUIStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { usePolling } from '@/hooks/use-polling'
 import { lazyView } from '@/components/lazy-view'
+import { PageSkeleton, Skeleton } from '@/components/loading'
 
 const Dashboard = lazyView(() => import('./dashboard').then(module => ({ default: module.Dashboard })))
 const Sites = lazyView(() => import('./sites').then(module => ({ default: module.Sites })))
@@ -51,6 +50,12 @@ function subscribe(change: () => void) {
   return () => window.removeEventListener('hashchange', change)
 }
 const getRoute = () => location.hash.slice(1) || '/'
+function routePage(route: string) {
+  if (route.startsWith('/sites/')) return SiteDetail
+  if (route === '/schedule') return Accounts
+  return nav.find(item => item.path === '/' + (route.split('/')[1] || ''))
+}
+routePage(getRoute())?.preload()
 
 function Login() {
   const login = useSessionStore(state => state.login)
@@ -123,6 +128,8 @@ function Workspace() {
   const siteId = route.startsWith('/sites/') ? route.slice(7) : ''
   const site = siteId ? data?.sites.find((s) => s.site_id === siteId) : undefined
   const title = site?.name ?? current?.label ?? '页面不存在'
+  const skeleton = (label?: string) => <PageSkeleton title={title} label={label}
+    shape={route === '/' ? 'dashboard' : route.startsWith('/settings') ? 'form' : siteId ? 'detail' : 'table'} />
   useEffect(() => {
     document.title = title + ' · SignPlex'
   }, [title])
@@ -220,30 +227,25 @@ function Workspace() {
         <main className="content" id="main">
           {error && <Problem text={error} />}
           {!data ? (
-            <Card asChild><div className="panel">
-              <Empty
-                icon={loading ? LoaderCircle : CircleAlert}
-                title={loading ? '正在读取工作区…' : '无法读取工作区'}
-              >
-                {!loading && (
+            !error || loading ? skeleton('正在读取工作区…') : <Card asChild><div className="panel">
+              <Empty icon={CircleAlert} title="无法读取工作区">
                   <Button variant="outline" onClick={() => void refresh()}>
                     重试
                   </Button>
-                )}
               </Empty>
             </div></Card>
           ) : route === '/' ? (
-            <Dashboard />
+            <Dashboard fallback={skeleton()} />
           ) : route === '/sites' ? (
-            <Sites />
+            <Sites fallback={skeleton()} />
           ) : route === '/accounts' ? (
-            <Accounts />
+            <Accounts fallback={skeleton()} />
           ) : site ? (
-            <SiteDetail key={site.site_id} site={site} />
+            <SiteDetail key={site.site_id} site={site} fallback={skeleton()} />
           ) : route === '/runs' ? (
-            <History />
+            <History fallback={skeleton()} />
           ) : /^\/settings(?:\/(?:network|cleanup|verification|notifications))?$/.test(route) ? (
-            <GlobalSettings section={route.split('/')[2]} />
+            <GlobalSettings section={route.split('/')[2]} fallback={skeleton()} />
           ) : (
             <Card asChild><section className="panel">
               <Empty title={siteId ? '站点不存在' : '页面不存在'}>
@@ -291,9 +293,7 @@ function App() {
               </Button>
             </>
           ) : (
-            <p role="status">
-              <Activity size={18} /> 正在连接工作区…
-            </p>
+            <Skeleton label="正在连接工作区…" shape="detail" rows={2} />
           )}
         </div>
       </main>
