@@ -3,24 +3,15 @@ package newapi
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 
 	"signplex/internal/outbound"
 )
-
-type challengeTransport func(*http.Request) (*http.Response, error)
-
-func (f challengeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func challengeResponse(req *http.Request, body string) *http.Response {
-	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}
-}
 
 func TestPublicStatusACWChallenge(t *testing.T) {
 	raw, err := os.ReadFile("../acw/testdata/anyrouter_status.html")
@@ -113,15 +104,29 @@ func TestStatusChallengeKeepsSelectedProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	var requests atomic.Int32
-	rt := challengeTransport(func(req *http.Request) (*http.Response, error) {
-		requests.Add(1)
-		if requests.Load() == 1 {
-			return challengeResponse(req, string(raw)), nil
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "router.invalid" || r.URL.Path != "/api/status" {
+			t.Error("proxy request lost its destination")
 		}
-		return challengeResponse(req, `{"success":true,"data":{"checkin_enabled":true,"turnstile_check":false}}`), nil
-	})
-	c := New(nil, func(context.Context) (string, error) { return "test-UA", nil }).Via(outbound.Route{Transport: rt, Key: "selected-proxy"})
-	if _, f := c.Capabilities(t.Context(), "https://router.invalid"); f != nil || requests.Load() != 2 {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusForbidden)
+			w.Write(raw)
+			return
+		}
+		fmt.Fprint(w, `{"success":true,"data":{"checkin_enabled":true,"turnstile_check":false}}`)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, err := outbound.NewRoute("selected-proxy", proxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer route.Close()
+	c := New(nil, func(context.Context) (string, error) { return "test-UA", nil }).Via(route)
+	if _, f := c.Capabilities(t.Context(), "http://router.invalid"); f != nil || requests.Load() != 2 {
 		t.Fatal(f)
 	}
 }
