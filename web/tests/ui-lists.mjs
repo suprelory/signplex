@@ -12,18 +12,22 @@ export async function checkLists(browser, baseURL) {
     const site = { site_id: 's', name: 'AgentRouter 实验室'.repeat(5), base_url: 'https://very-long-subdomain.example/sites/long-path',
       timezone: 'UTC', kind: 'new-api', proxy_id: '', default_cron: '0 8 * * *', random_delay_minutes: 0, enabled: true,
       accounts: [account, { ...account, account_id: 'b', name: '已签账号' }], today: { a: 'failed', b: 'signed' }, today_run_ids: { a: 11, b: 2 } }
-    const overview = { as_of: now, sites: [site], balances: { a: { balance_usd: '12.50', balance_at: now, rate_source: 'site' } }, proxies: [], activity: Array.from({ length: 7 }, () => ({ total: 2, completed: 1 })) }
+    const activity = [...Array.from({ length: 6 }, () => ({ total: 2, completed: 1 })), { total: 5, completed: 2, failed: 1, attention: 1 }]
+    const overview = { as_of: now, sites: [site], balances: { a: { balance_usd: '12.50', balance_at: now, rate_source: 'site' } }, proxies: [], activity }
     const runs = Array.from({ length: 21 }, (_, i) => ({ run_id: i + 1, account_id: 'a', account_name: '历史账号 ' + (i + 1), site_id: 's', site_kind: 'new-api',
       target_day: '2026-11-30', timezone: 'UTC', first_trigger: 'manual', state: i === 10 ? 'failed' : 'signed', reward_value: null, next_try_at: null }))
-    let hold, fail = false, checks = 0
-    await page.route('**/api/v1/**', async route => {
+    // The manual run returns at once; the second progress read reports the finished batch.
+    const manualBatch = (state, running) => ({ batch_id: 'manual-1', running, total: 1, completed: 0, newly_signed: 0, new_quota: 0, new_reward_usd: null, accounts: [{ ...runs[10], state }] })
+    let hold, fail = false, checks = 0, progressReads = 0
+    const serve = async route => {
       const { pathname, searchParams } = new URL(route.request().url())
       const path = pathname.slice('/api/v1'.length)
       if (path === '/session') return route.fulfill({ json: { authenticated: true, protected: true } })
       if (path === '/overview') return route.fulfill({ json: overview })
       if (path.endsWith('/icon')) return route.fulfill({ status: 204 })
       if (path === '/settings/history-cleanup') return route.fulfill({ json: { enabled: false, retention_days: 30, active_job: null, last_job: null } })
-      if (path === '/sites/s/accounts/a/runs') { checks++; return route.fulfill({ json: { completed: 0, total: 1, accounts: [runs[10]] } }) }
+      if (path === '/sites/s/accounts/a/runs') { checks++; return route.fulfill({ status: 202, json: manualBatch('checking', true) }) }
+      if (path === '/runs/batches/manual-1') return route.fulfill({ json: ++progressReads > 1 ? manualBatch('failed', false) : manualBatch('submitting', true) })
       if (path.startsWith('/runs/')) return route.fulfill({ json: runs[Number(path.split('/').pop()) - 1] })
       assert.equal(path, '/runs')
       if (hold) await hold.promise
@@ -31,7 +35,8 @@ export async function checkLists(browser, baseURL) {
       const filtered = runs.filter(run => !searchParams.get('state') || run.state === searchParams.get('state'))
       const offset = Number(searchParams.get('offset')), limit = Number(searchParams.get('limit'))
       return route.fulfill({ json: { items: filtered.slice(offset, offset + limit), total: filtered.length, has_more: offset + limit < filtered.length } })
-    })
+    }
+    await page.route('**/api/v1/**', serve)
 
     await page.goto('/#/accounts')
     const table = page.getByRole('table', { name: '全部账号' })
@@ -88,10 +93,53 @@ export async function checkLists(browser, baseURL) {
     await attention.getByRole('button', { name: '更换凭据' }).click()
     await page.getByRole('dialog').getByRole('button', { name: '更新凭据' }).waitFor()
     await page.keyboard.press('Escape')
-    await attention.getByRole('button', { name: '重新签到' }).click()
-    await page.getByRole('dialog').getByRole('heading', { name: '签到结果' }).waitFor()
+    // The open dialog hides the page from the accessibility tree.
+    const rerun = attention.getByRole('button', { name: '重新签到', includeHidden: true })
+    await rerun.click()
+    const progress = page.getByRole('dialog')
+    await progress.getByRole('heading', { name: '正在签到' }).waitFor()
+    await progress.getByRole('status').filter({ hasText: '已处理 0 / 1 个账号' }).waitFor()
+    assert.ok(await rerun.isDisabled())
+    await progress.getByRole('heading', { name: '签到结果' }).waitFor()
+    assert.ok(await progress.getByRole('button', { name: /历史账号 11/ }).getByText('失败', { exact: true }).isVisible())
     assert.equal(checks, 1)
+    assert.equal(progressReads, 2)
     await page.keyboard.press('Escape')
+    await rerun.and(page.locator(':enabled')).waitFor()
+
+    // Each day's counts are reachable by keyboard and touch, and the bars use the theme tokens.
+    const today = page.locator('.plot-column').last()
+    assert.equal(await today.getAttribute('aria-label'), '今天：共 5 次，已完成 2，进行中 1，需处理 1，失败 1')
+    assert.equal(await today.evaluate(element => element.tabIndex), 0)
+    const tip = today.locator('.plot-tip')
+    assert.equal(await tip.isVisible(), false)
+    await today.focus()
+    await tip.waitFor()
+    const bars = await today.evaluate(column => {
+      const probe = document.body.appendChild(document.createElement('i'))
+      const parts = [...column.querySelectorAll('.bars > div')].map(bar => {
+        const part = bar.className.replace('bar-', '')
+        probe.style.color = 'var(--chart-' + part + ')'
+        return { part, color: getComputedStyle(bar).backgroundColor, token: getComputedStyle(probe).color }
+      })
+      probe.remove()
+      return parts
+    })
+    assert.deepEqual(bars.map(bar => bar.part), ['completed', 'running', 'attention', 'failed'])
+    assert.ok(bars.every(bar => bar.color === bar.token) && new Set(bars.map(bar => bar.color)).size === 4, JSON.stringify(bars))
+    await page.keyboard.press('Shift+Tab')
+    await tip.waitFor({ state: 'hidden' })
+    const touch = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
+    try {
+      await touch.route('**/api/v1/**', serve)
+      const phone = await touch.newPage()
+      await phone.goto('/#/')
+      const first = phone.locator('.plot-column').first()
+      await first.tap()
+      await first.locator('.plot-tip').waitFor()
+      const box = await first.locator('.plot-tip').boundingBox()
+      assert.ok(box && box.x >= 0 && box.x + box.width <= 390, 'tip bounds: ' + JSON.stringify(box))
+    } finally { await touch.close() }
 
     await page.goto('/#/runs')
     await page.getByText('历史账号 1', { exact: true }).waitFor()

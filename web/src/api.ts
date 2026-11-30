@@ -106,6 +106,8 @@ export interface SiteView extends Site {
 export interface DayActivity {
   total: number
   completed: number
+  failed?: number
+  attention?: number
 }
 export interface Overview {
   balances: Record<string, AccountBalance>
@@ -173,7 +175,12 @@ export interface Run {
   attempts?: Attempt[]
   verification_tasks?: { provider: string; started_at: number; finished_at?: number; result_code: string; http_status?: number }[]
 }
+// Manual check-ins run on the server after the request returns. Accounts that
+// the batch has not finished yet carry their current run state.
 export interface Batch {
+  batch_id: string
+  running: boolean
+  error?: string
   total: number
   completed: number
   newly_signed: number

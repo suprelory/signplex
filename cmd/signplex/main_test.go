@@ -192,9 +192,23 @@ func TestWebProcessesShareOneDailyRunAndRecoverKey(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("startup scheduler did not submit")
 	}
-	var concurrent checkin.Batch
-	call("POST", path+"/runs", nil, 200, &concurrent)
-	if concurrent.Total != 1 || concurrent.Completed != 0 {
+	// A manual batch returns at once and reports the scheduler's in-flight submission.
+	finish := func(target string) checkin.BatchStatus {
+		t.Helper()
+		var batch checkin.BatchStatus
+		call("POST", target+"/runs", nil, 202, &batch)
+		for deadline := time.Now().Add(10 * time.Second); batch.Running; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("unfinished batch %+v", batch)
+			}
+			var next checkin.BatchStatus
+			call("GET", "/runs/batches/"+batch.ID, nil, 200, &next)
+			batch = next
+		}
+		return batch
+	}
+	concurrent := finish(path)
+	if concurrent.Total != 1 || concurrent.Completed != 0 || concurrent.Accounts[0].State != "submitting" {
 		t.Fatalf("unexpected concurrent batch %+v", concurrent)
 	}
 	unblock()
@@ -211,8 +225,7 @@ func TestWebProcessesShareOneDailyRunAndRecoverKey(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	var again checkin.Batch
-	call("POST", "/sites/"+site.ID+"/runs", nil, 200, &again)
+	again := finish("/sites/" + site.ID)
 	if len(run.Attempts) != 2 || run.Reward == nil || *run.Reward != 7 || posts.Load() != 1 || again.Completed != 1 || again.NewQuota != 0 || again.Accounts[0].ID != id {
 		t.Fatalf("unexpected run %+v, batch %+v, posts %d", run, again, posts.Load())
 	}

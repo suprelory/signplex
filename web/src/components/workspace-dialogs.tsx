@@ -23,7 +23,7 @@ export function WorkspaceDialogs() {
   const onSaved = useUIStore(state => state.saved)
   const refresh = useWorkspaceStore(state => state.refresh)
   return <>
-    {dialog && <EditorDialog key={dialog.kind + (dialog.kind === 'run' ? dialog.id : '')} dialog={dialog}
+    {dialog && <EditorDialog key={dialog.kind + (dialog.kind === 'run' || dialog.kind === 'batch' ? dialog.id : '')} dialog={dialog}
       close={() => closeDialog(dialog)} saved={(text, newSite) => { void onSaved(dialog, text, newSite) }} />}
     {confirmation && <ConfirmDialog request={confirmation} close={() => closeConfirmation(confirmation)} refreshed={refresh} />}
   </>
@@ -43,6 +43,6 @@ function EditorDialog({ dialog, close, saved }: { dialog: DialogState; close: ()
     {dialog.kind === 'plan' && <AccountPlanEditor {...loading} site={dialog.site} account={dialog.account} close={close} saved={saved} />}
     {(dialog.kind === 'account' || dialog.kind === 'token') && <AccountEditor {...loading} site={dialog.site} account={dialog.account} rotate={dialog.kind === 'token'} close={close} saved={saved} />}
     {dialog.kind === 'run' && <RunDetail {...loading} id={dialog.id} sites={sites} close={close} changed={() => void refresh()} />}
-    {dialog.kind === 'batch' && <BatchResult {...loading} batch={dialog.batch} close={close} />}
+    {dialog.kind === 'batch' && <BatchResult {...loading} id={dialog.id} close={close} />}
   </DialogTriggerContext.Provider>
 }

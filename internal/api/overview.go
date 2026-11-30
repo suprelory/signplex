@@ -16,9 +16,14 @@ type siteView struct {
 	Today       map[string]string `json:"today"`
 	TodayRunIDs map[string]int64  `json:"today_run_ids,omitempty"`
 }
+
+// activity counts a day's runs by the tone of their status tag. The remainder
+// of Total is still in progress.
 type activity struct {
 	Total     int `json:"total"`
 	Completed int `json:"completed"`
+	Failed    int `json:"failed"`
+	Attention int `json:"attention"`
 }
 type overview struct {
 	Balances map[string]service.AccountBalance `json:"balances"`
@@ -81,9 +86,15 @@ func (s server) snapshot(ctx context.Context) (overview, error) {
 				return result, err
 			}
 			i := days[run.Day]
-			result.Activity[i].Total++
-			if run.Complete() {
-				result.Activity[i].Completed++
+			day := &result.Activity[i]
+			day.Total++
+			switch {
+			case run.Complete():
+				day.Completed++
+			case run.State == "failed":
+				day.Failed++
+			case run.State == "needs_action" || run.State == "unknown" || run.State == "expired":
+				day.Attention++
 			}
 			if i == 6 {
 				view.Today[run.AccountID] = run.State

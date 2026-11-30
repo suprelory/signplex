@@ -39,6 +39,7 @@
   --color-destructive-hover: var(--destructive-hover);
   --color-destructive-muted: var(--destructive-muted);
   --color-scrim: var(--scrim);
+  --color-control-thumb: var(--control-thumb);
   --color-native-option: Canvas;
   --color-native-option-foreground: CanvasText;
   --color-border: var(--border);
@@ -66,6 +67,8 @@
 
 @layer base {
   :root {
+    /* Native controls, scrollbars and the canvas follow the system scheme. */
+    color-scheme: light dark;
     --background: #f6f6fa;
     --foreground: #272635;
     --foreground-strong: #292838;
@@ -90,6 +93,7 @@
     --border: #e7e6ed;
     --input: #d8d6e1;
     --ring: #a898fb;
+    --control-thumb: #fff;
     --success: #e5f4ec;
     --success-foreground: #287350;
     --warning: #fff0d9;
@@ -103,6 +107,7 @@
     --sidebar-accent: #403752;
     --sidebar-accent-foreground: #f4ecff;
     --sidebar-border: #39364a;
+    --sidebar-strong: #fff;
     --sidebar-muted: #b2adc2;
     --sidebar-hover: #302d43;
     --sidebar-indicator: #c3a9ff;
@@ -118,8 +123,11 @@
     --chart-muted: #d5c9e1;
     --chart-grid: #ffffff38;
     --chart-label-surface: #ffffff13;
+    /* Bars use the status tones, lightened for the dark chart surface. */
     --chart-completed: #90dfbf;
-    --chart-pending: #b4a0d5;
+    --chart-running: #b4a0d5;
+    --chart-attention: #f2c27a;
+    --chart-failed: #f4909c;
     --success-fill: #39936b;
     --warning-fill: #d28a37;
     --destructive-fill: #ce4959;
@@ -135,5 +143,65 @@
     --control-radius: calc(var(--radius) * .65);
     --dialog-radius: calc(var(--radius) * 1.15);
     --round-radius: 9999px;
+  }
+
+  /* Dark values follow the system setting, so no script runs before the first frame.
+     Primary and destructive turn light with dark text, keeping 4.5:1 as text and as fills.
+     The activity chart keeps its dark surface and colors in both schemes. */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #121119;
+      --foreground: #e3e1ec;
+      --foreground-strong: #f3f1f9;
+      --card: #1b1a24;
+      --popover: #22212c;
+      --primary: #a393ff;
+      --primary-foreground: #17122e;
+      --primary-hover: #b4a8ff;
+      --primary-border: #8f7ef0;
+      --secondary: #22212c;
+      --secondary-foreground: #d9d6e6;
+      --muted: #262532;
+      --muted-foreground: #a3a1b4;
+      --accent: #26223a;
+      --accent-foreground: #cabdff;
+      --destructive: #f3858f;
+      --destructive-foreground: #2a0a10;
+      --destructive-hover: #f7a3ab;
+      --destructive-muted: #3a1a21;
+      --border: #2e2c3a;
+      --input: #47445a;
+      --ring: #8a78ee;
+      --control-thumb: #ecebf3;
+      --success: #173527;
+      --success-foreground: #7fd8ab;
+      --warning: #3a2a12;
+      --warning-foreground: #f0bd6f;
+      --info: #2b2347;
+      --info-foreground: #bba8f5;
+      --neutral-foreground: #b3b0c2;
+      --sidebar: #17161f;
+      --sidebar-foreground: #d6d3e4;
+      --sidebar-accent: #2f2944;
+      --sidebar-border: #2a2836;
+      --sidebar-muted: #a7a3b8;
+      --sidebar-hover: #24222f;
+      --sidebar-online-surface: #1d2e2a;
+      --sidebar-online-border: #2c4540;
+      --table-heading: #1f1e29;
+      --tint-blue: #1b2436;
+      --tint-blue-foreground: #93b4f2;
+      --success-fill: #4fbf8a;
+      --warning-fill: #e09a45;
+      --destructive-fill: #e5606f;
+      --info-fill: #a58ae6;
+      --neutral-fill: #8f8b9e;
+      --scrim: #000000a6;
+      --panel-shadow: 0 2px 5px #00000033;
+      --dialog-shadow: 0 24px 90px #000000a6;
+      --auth-shadow: 0 12px 55px #00000066;
+      /* Many site icons are dark glyphs on a transparent background. */
+      --site-icon-plate: #ebe9f2;
+    }
   }
 }

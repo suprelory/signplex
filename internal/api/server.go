@@ -30,6 +30,10 @@ import (
 type server struct{ runner checkin.Runner }
 
 func New(runner checkin.Runner, adminToken string) http.Handler {
+	if runner.Batches == nil {
+		// Callers without a lifetime, such as tests, keep batches until they finish.
+		runner.Batches = checkin.NewBatches(context.Background())
+	}
 	s := server{runner}
 	a := &access{token: adminToken, sessions: make(map[string]time.Time)}
 	r := chi.NewRouter()
@@ -98,6 +102,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 			r.Post("/runs/cleanup/preview", s.previewHistoryCleanup)
 			r.Post("/runs/cleanup", s.startHistoryCleanup)
 			r.Get("/runs/cleanup/{job}", s.historyCleanupJob)
+			r.Get("/runs/batches/{batch}", s.batch)
 			r.Get("/runs/{run}", s.detail)
 			r.Post("/runs/{run}/verify", s.verify)
 		})
@@ -511,13 +516,20 @@ func (s server) test(w http.ResponseWriter, r *http.Request) {
 	s.result(w, r, 200, v, e)
 }
 
+// run starts a manual batch and returns before the accounts are processed.
+// Closing the page or a proxy timeout no longer stops the remaining accounts.
 func (s server) run(w http.ResponseWriter, r *http.Request) {
 	site, account := siteID(r), accountID(r)
 	if account != "" {
 		site = ""
 	}
-	v, e := s.requestRunner(w).Execute(r.Context(), site, account, false)
-	s.result(w, r, 200, v, e)
+	v, e := s.requestRunner(w).Start(r.Context(), site, account)
+	s.result(w, r, http.StatusAccepted, v, e)
+}
+
+func (s server) batch(w http.ResponseWriter, r *http.Request) {
+	v, e := s.runner.BatchStatus(r.Context(), chi.URLParam(r, "batch"))
+	s.result(w, r, http.StatusOK, v, e)
 }
 
 func (s server) history(w http.ResponseWriter, r *http.Request) {

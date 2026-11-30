@@ -91,14 +91,13 @@ func TestAgentRouterWebCredentialLifecycleAndBalances(t *testing.T) {
 	if b := read(); b.USD != nil || b.Reason != "" || preview.Status != "session_missing" || posts.Load() != 0 {
 		t.Fatal(b, preview)
 	}
-	var batch checkin.Batch
-	call("POST", acct+"/runs", "", 200, &batch)
+	batch := finishRun(t, call, acct)
 	if batch.Accounts[0].State != "needs_action" || batch.Accounts[0].Reason != "password_rejected" {
 		t.Fatal(batch)
 	}
 	detail := fmt.Sprintf("/runs/%d", batch.Accounts[0].ID)
 	call("POST", detail+"/verify", "", 200, nil)
-	call("POST", acct+"/runs", "", 200, nil)
+	finishRun(t, call, acct)
 	call("PUT", acct+"/credential", `{"password":"  "}`, 400, nil)
 	call("PUT", acct+"/credential", `{"username":"test-secret-Other","password":"new"}`, 409, nil)
 	call("PUT", acct+"/credential", `{"password":" test-secret-新密码 "}`, 200, nil)
@@ -106,7 +105,7 @@ func TestAgentRouterWebCredentialLifecycleAndBalances(t *testing.T) {
 	if posts.Load() != 1 {
 		t.Fatal("read or save caused a login")
 	}
-	call("POST", acct+"/runs", "", 200, &batch)
+	batch = finishRun(t, call, acct)
 	if batch.Completed != 1 || batch.NewQuota != 0 || batch.NewlySigned != 0 || batch.Accounts[0].RewardValue != nil {
 		t.Fatal(batch)
 	}

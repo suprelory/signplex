@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { api, clock } from '../src/api'
+import type { Batch, Run, SiteView } from '../src/api'
+import { execute } from '../src/lib/site-actions'
 import { useSessionStore } from '../src/stores/session'
 import { useUIStore } from '../src/stores/ui'
 import { useWorkspaceStore } from '../src/stores/workspace'
@@ -327,6 +329,72 @@ describe('shared UI actions', () => {
     confirm(second)
     closeConfirmation(first)
     expect(useUIStore.getState().confirmation).toBe(second)
+  })
+
+  describe('manual batches', () => {
+    const account = { account_id: 'a', name: '工作账号', enabled: true, proxy_id: '' }
+    const site = { site_id: 's', name: '主站', kind: 'new-api', enabled: true, proxy_id: '', accounts: [account] } as unknown as SiteView
+    const run = (state: string) => ({ run_id: 7, account_id: 'a', account_name: account.name, site_id: 's', site_kind: 'new-api', state }) as Run
+    const batch = (state: string, running = true): Batch => ({
+      batch_id: 'b/1', running, total: 1, completed: state === 'signed' ? 1 : 0, newly_signed: 0, new_quota: 0, new_reward_usd: null, accounts: [run(state)],
+    })
+    const lock = '/sites/s/accounts/a'
+    const settle = () => vi.advanceTimersByTimeAsync(0)
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('shows progress, keeps the lock until the server finishes and reports the end outside the dialog', async () => {
+      useWorkspaceStore.getState().reset(true)
+      fetchMock.mockResolvedValueOnce(Response.json(batch('pending'), { status: 202 }))
+        .mockResolvedValueOnce(Response.json(batch('submitting')))
+        .mockResolvedValueOnce(Response.json(batch('signed', false)))
+        .mockResolvedValueOnce(Response.json(overview()))
+      execute(useUIStore.getState(), site, site.accounts[0])
+      await settle()
+      const dialog = useUIStore.getState().dialog
+      expect(dialog).toEqual({ kind: 'batch', id: 'b/1' })
+      expect(useUIStore.getState().busy.get(lock)?.kind).toBe('run')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/runs/batches/b%2F1')
+      expect(useUIStore.getState().batches.get('b/1')?.accounts[0].state).toBe('submitting')
+      useUIStore.getState().closeDialog(dialog!)
+      await vi.advanceTimersByTimeAsync(2000)
+      await settle()
+      expect(useUIStore.getState().batches.get('b/1')).toMatchObject({ running: false, completed: 1 })
+      expect(fetchMock.mock.calls[3][0]).toBe('/api/v1/overview')
+      expect(useUIStore.getState().busy.size).toBe(0)
+      expect(toast.success).toHaveBeenCalledWith('工作账号 签到已结束，可在执行记录中查看结果')
+    })
+
+    it('retries progress reads with backoff and stops when the server no longer knows the batch', async () => {
+      useWorkspaceStore.getState().reset(true)
+      fetchMock.mockResolvedValueOnce(Response.json(batch('pending'), { status: 202 }))
+        .mockRejectedValueOnce(new TypeError('网络中断'))
+        .mockResolvedValueOnce(Response.json({ error: '找不到指定的资源' }, { status: 404 }))
+        .mockResolvedValueOnce(Response.json(overview()))
+      execute(useUIStore.getState(), site, site.accounts[0])
+      await settle()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(3999)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      await settle()
+      expect(useUIStore.getState().batches.get('b/1')).toMatchObject({ running: false, error: expect.stringContaining('服务可能已重启') })
+      expect(toast.error).not.toHaveBeenCalled()
+      expect(useUIStore.getState().busy.size).toBe(0)
+    })
+
+    it('stops following when the session ends', async () => {
+      fetchMock.mockResolvedValueOnce(Response.json(batch('pending'), { status: 202 }))
+      execute(useUIStore.getState(), site, site.accounts[0])
+      await settle()
+      useSessionStore.getState().expire()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(useUIStore.getState()).toMatchObject({ dialog: null, batches: new Map(), busy: new Map() })
+      expect(toast.success).not.toHaveBeenCalled()
+    })
   })
 
   it('does not override navigation while waiting for the post-save refresh', async () => {

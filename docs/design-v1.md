@@ -170,7 +170,8 @@ HTTP 200 也可能携带 `success=false`。先检查 HTTP 状态和 JSON 类型�
 | 轮换 PAT、测试账号连接 | 在账号资源下使用 `PUT .../credential`、`POST .../test` |
 | 查询账号余额 | `GET /api/v1/sites/{siteID}/accounts/{accountID}/balance` 返回当前凭据的本地快照。New API 签到成功后用具备 `profile:read` 的账号 PAT 从 `GET /api/user/self` 读取 `quota`，按站点公布的 `quota_per_unit` 换算美元。原始额度 `quota` 和美元金额 `balance_usd` 均为十进制字符串。首次读取前两者均为 null |
 | 总览余额快照 | `GET /api/v1/overview` 的 `balances` 按账号 ID 返回同一批本地快照。`balance_at` 是最近一次成功读取美元余额的 Unix 秒。手动、批量、定时任务首次落库为 `signed` 或提交后核实为 `confirmed` 时更新。签前发现已签、重复执行、签到失败和待核实均保留原余额。签后余额读取失败时返回 `reason`，有上次可信金额时返回原金额、时间和 `stale: true` |
-| 触发站点或账号签到 | `POST /api/v1/sites/{siteID}/runs`、`POST /api/v1/sites/{siteID}/accounts/{accountID}/runs` |
+| 触发站点或账号签到 | `POST /api/v1/sites/{siteID}/runs`、`POST /api/v1/sites/{siteID}/accounts/{accountID}/runs` 登记当天任务后返回 202，正文是批次进度：`batch_id`、`running`，以及与批量结果相同的计数和 `accounts`。任务在服务端运行，不受请求断开影响。站点或账号已暂停时直接返回 409 |
+| 查询手动批次进度 | `GET /api/v1/runs/batches/{batchID}`。本批尚未处理完的账号显示执行中的状态，排队的账号显示 `pending`，即使它当天有过失败结果。结束后 `running` 为 `false`，部分账号出错时带 `error`。进度只保存在内存中，结束后保留 30 分钟；服务重启或过期后返回 404，结果仍可在执行记录中查看 |
 | 历史、单次尝试、结果核对 | `GET /api/v1/runs?site_id=...&account_id=...&day=...`、`GET /api/v1/runs/{runID}`、`POST /api/v1/runs/{runID}/verify` |
 | 自动清理配置和任务状态 | `GET/PUT /api/v1/settings/history-cleanup`。保存传 `enabled`、`retention_days`、`revision`，返回当前策略、下次执行时间、正在执行和最近完成的任务。默认关闭，清理天数为 30 |
 | 手动批量清理 | `POST /api/v1/runs/cleanup/preview` 传可选 `site_id`、`account_id`，以及二选一的 `older_than_days` 或 `before_date`。预览返回固定范围、数量、跳过原因及 `id`；15 分钟内用 `POST /api/v1/runs/cleanup` 传 `preview_id` 确认，返回 202。`GET /api/v1/runs/cleanup/{jobID}` 查询进度 |

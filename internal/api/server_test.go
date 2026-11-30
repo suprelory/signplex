@@ -256,7 +256,12 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	}
 	east, a := seed("east", "Asia/Shanghai")
 	west, b := seed("west", "America/New_York")
+	c, err := w.AddAccount(ctx, east.ID, "secondary", "synthetic-east-2", "", 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	insert(a, "2026-10-04", "signed", east.Timezone)
+	insert(c, "2026-10-04", "needs_action", east.Timezone)
 	insert(b, "2026-10-03", "failed", west.Timezone)
 	for d := 1; d <= 35; d++ {
 		insert(b, now.AddDate(0, 0, -d).Format(time.DateOnly), "confirmed", west.Timezone)
@@ -273,7 +278,8 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Activity[6] != (activity{2, 1}) || snapshot.Activity[0] != (activity{1, 1}) || snapshot.Sites[0].Today[a.ID] != "signed" || snapshot.Sites[1].Today[b.ID] != "failed" {
+	if snapshot.Activity[6] != (activity{Total: 3, Completed: 1, Failed: 1, Attention: 1}) || snapshot.Activity[0] != (activity{Total: 1, Completed: 1}) ||
+		snapshot.Sites[0].Today[a.ID] != "signed" || snapshot.Sites[0].Today[c.ID] != "needs_action" || snapshot.Sites[1].Today[b.ID] != "failed" {
 		t.Fatalf("unexpected overview %+v", snapshot.Activity)
 	}
 	lastRunAt := snapshot.Sites[1].Accounts[0].LastRunAt

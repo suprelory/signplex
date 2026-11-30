@@ -22,6 +22,7 @@ type Runner struct {
 	service.Config
 	Client       *newapi.Client
 	Verification *verification.TaskClient
+	Batches      *Batches // Manual batches, which outlive their HTTP requests.
 }
 type Run struct {
 	SiteKind          string             `json:"site_kind"`
@@ -480,11 +481,23 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 	if err != nil {
 		return Batch{}, err
 	}
+	out, err := w.processItems(ctx, items, mode, nil)
+	err = errors.Join(err, w.markFirstPass(ctx, items))
+	if !scheduled {
+		w.priceHistoricalRewards(ctx, out)
+	}
+	return summarize(out), err
+}
+
+// processItems runs each site's accounts in order, up to four sites at a time.
+// done, when set, receives every run as soon as it finishes.
+func (w Runner) processItems(ctx context.Context, items []item, mode string, done func(Run)) ([]Run, error) {
 	groups := map[string][]item{}
 	for _, i := range items {
 		groups[i.site] = append(groups[i.site], i)
 	}
 	out := make([]Run, 0, len(items))
+	var err error
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
@@ -502,6 +515,9 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 					out = append(out, r)
 				}
 				mu.Unlock()
+				if x == nil && done != nil {
+					done(r)
+				}
 				if ctx.Err() != nil {
 					break
 				}
@@ -509,6 +525,14 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 		})
 	}
 	wg.Wait()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, err
+}
+
+// markFirstPass records that the notification batch created with these runs
+// has had one complete execution pass.
+func (w Runner) markFirstPass(ctx context.Context, items []item) error {
+	var err error
 	for _, i := range items {
 		if i.batch == "" {
 			continue
@@ -518,11 +542,7 @@ func (w Runner) Execute(ctx context.Context, siteID, accountID string, scheduled
 		cancel()
 		err = errors.Join(err, x)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	if !scheduled {
-		w.priceHistoricalRewards(ctx, out)
-	}
-	return summarize(out), err
+	return err
 }
 func (w Runner) Verify(ctx context.Context, id int64) (Run, error) {
 	r, err := w.process(ctx, id, "verify", &probeCache{}, nil)

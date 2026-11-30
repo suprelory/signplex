@@ -14,13 +14,14 @@ export function runOperation(site: SiteView, account?: Account) {
   return { kind: 'run' as const, uses: [...uses] }
 }
 
+// The server returns as soon as the batch is registered. The lock stays held
+// until the batch finishes, so related actions wait as before.
 export function execute(ui: Controls, site: SiteView, account?: Account) {
   const base = account ? accountPath(site, account) : sitePath(site)
   const route = window.location.hash
   void ui.act(base, async () => {
     const batch = await api<Batch>(base + '/runs', 'POST')
-    if (window.location.hash === route) ui.open({ kind: 'batch', batch })
-    else ui.notify((account?.name ?? site.name) + ' 签到已结束，可在执行记录中查看结果')
+    await ui.follow(batch, { title: account?.name ?? site.name, show: window.location.hash === route })
   }, runOperation(site, account))
 }
 

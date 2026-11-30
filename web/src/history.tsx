@@ -11,7 +11,7 @@ import {
   RotateCw,
 } from 'lucide-react'
 import { api, challengeKinds, clock, completed, formatUSD, message, resultLabel, running } from './api'
-import type { Attempt, Batch, Page, Run, SiteView } from './api'
+import type { Attempt, Page, Run, SiteView } from './api'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import { useUIStore } from '@/stores/ui'
@@ -281,19 +281,25 @@ export function RunDetail({
   )
 }
 
-export function BatchResult({ batch, close }: { batch: Batch; close: () => void }) {
+export function BatchResult({ id, close }: { id: string; close: () => void }) {
   const open = useUIStore(state => state.open)
-  const summary = [`完成 ${batch.completed} / ${batch.total} 个账号`]
-  if (batch.accounts.some((r) => r.site_kind === 'new-api' || r.reward_source === 'custom_usd')) {
+  const batch = useUIStore(state => state.batches.get(id))
+  if (!batch) return null
+  const processed = batch.accounts.filter(r => !running(r.state)).length
+  const summary = batch.running ? [`已处理 ${processed} / ${batch.total} 个账号`] : [`完成 ${batch.completed} / ${batch.total} 个账号`]
+  if (!batch.running && batch.accounts.some((r) => r.site_kind === 'new-api' || r.reward_source === 'custom_usd')) {
     summary.push(batch.new_reward_usd == null ? '本次新领奖励暂无法换算为 USD' : '本次新领 ' + formatUSD(batch.new_reward_usd))
   }
   return (
     <Modal
-      title="签到结果"
+      title={batch.running ? '正在签到' : '签到结果'}
       sub={summary.join(' · ')}
       close={close}
     >
-      <div className="form-body batch-list">
+      <div className="form-body batch-list" aria-busy={batch.running}>
+        <span className="sr-only" role="status">{batch.running ? summary[0] : '签到已结束，' + summary[0]}</span>
+        {batch.error && <Problem text={batch.error} />}
+        {batch.running && <p className="hint batch-progress"><LoaderCircle className="spin" size={15} />关闭此窗口后签到仍在后台继续，结束时会提示结果。</p>}
         {batch.accounts.map((r) => (
           <Button variant="outline" className="h-auto w-full justify-start whitespace-normal text-left" key={r.run_id} onClick={() => open({ kind: 'run', id: r.run_id })}>
             <span>
@@ -307,8 +313,8 @@ export function BatchResult({ batch, close }: { batch: Batch; close: () => void 
         ))}
       </div>
       <footer className="modal-footer">
-        <Button variant="default" onClick={close}>
-          完成
+        <Button variant={batch.running ? 'outline' : 'default'} onClick={close}>
+          {batch.running ? '在后台继续' : '完成'}
         </Button>
       </footer>
     </Modal>

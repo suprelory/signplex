@@ -53,6 +53,20 @@ function Metric({
   )
 }
 
+// Segments stack from the bottom in this order and use the status tag tones.
+const activityParts = [
+  { key: 'completed', label: '已完成' },
+  { key: 'running', label: '进行中' },
+  { key: 'attention', label: '需处理' },
+  { key: 'failed', label: '失败' },
+] as const
+
+function activityCounts(day: DayActivity) {
+  const failed = day.failed ?? 0
+  const attention = day.attention ?? 0
+  return { completed: day.completed, running: Math.max(0, day.total - day.completed - failed - attention), attention, failed }
+}
+
 function ActivityChart({ days }: { days: DayActivity[] }) {
   const max = Math.max(2, Math.ceil(Math.max(...days.map((d) => d.total)) / 2) * 2)
   const total = days.reduce((n, d) => n + d.total, 0)
@@ -78,32 +92,35 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
         <div className="plot">
           {days.map((day, i) => {
             const dayLabel = i === 6 ? '今天' : i === 5 ? '昨天' : 6 - i + ' 天前'
-            const tip = `${dayLabel} · 已完成 ${day.completed} / 共 ${day.total}`
+            const counts = activityCounts(day)
+            const parts = activityParts.filter(part => counts[part.key] > 0)
+            const tip = `${dayLabel}：共 ${day.total} 次` + parts.map(part => `，${part.label} ${counts[part.key]}`).join('')
+            // Columns take focus on click too, so a tap shows the same tip as hover or the keyboard.
             return (
-              <div className="plot-column" key={i} role="img" aria-label={tip} title={tip}>
+              <div className={'plot-column' + (i < 2 ? ' tip-start' : i > 4 ? ' tip-end' : '')} key={i} role="img"
+                tabIndex={0} aria-label={tip} onClick={event => event.currentTarget.focus()}>
                 <div className="bars" style={{ height: (day.total * 100) / max + '%' }}>
-                  {day.total > 0 && (
-                    <div
-                      className="bar-done"
-                      style={{ height: (day.completed * 100) / day.total + '%' }}
-                    />
-                  )}
+                  {parts.map(part => (
+                    <div key={part.key} className={'bar-' + part.key} style={{ height: (counts[part.key] * 100) / day.total + '%' }} />
+                  ))}
                 </div>
                 <span className={'x-tick ' + (i === 6 ? 'current' : '')}>{dayLabel}</span>
+                <span className="plot-tip">
+                  <strong>{dayLabel} · 共 {day.total} 次</strong>
+                  {parts.map(part => <span key={part.key}><i className={'swatch-' + part.key} />{part.label} {counts[part.key]}</span>)}
+                </span>
               </div>
             )
           })}
         </div>
       </div>
       <div className="legend">
-        <span>
-          <i />
-          已完成
-        </span>
-        <span>
-          <i />
-          未完成
-        </span>
+        {activityParts.map(part => (
+          <span key={part.key}>
+            <i className={'swatch-' + part.key} />
+            {part.label}
+          </span>
+        ))}
       </div>
     </section>
   )

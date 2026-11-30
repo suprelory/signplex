@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
-import { message } from '../api'
+import { api, APIError, message } from '../api'
 import type { Account, Batch, ProxyConfig, SiteView } from '../api'
 import { useWorkspaceStore } from './workspace'
 
@@ -11,7 +11,13 @@ export type DialogState =
   | { kind: 'account' | 'token'; site: SiteView; account?: Account }
   | { kind: 'plan'; site: SiteView; account: Account }
   | { kind: 'run'; id: number }
-  | { kind: 'batch'; batch: Batch }
+  | { kind: 'batch'; id: string }
+
+const hidden = () => typeof document !== 'undefined' && document.hidden
+// Poll an open batch every 2 seconds, less often while hidden, and back off after failures.
+const batchDelay = (failures: number) => Math.min(30000, (hidden() ? 10000 : 2000) * 2 ** failures)
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+const keptBatches = 20
 
 export interface Confirmation {
   resource: string
@@ -47,12 +53,15 @@ export interface Controls {
   notify: (text: string, error?: boolean) => void
   confirm: (request: Confirmation) => void
   navigate: (path: string) => void
+  // Shows a started batch and resolves once the server has finished it.
+  follow: (batch: Batch, options: { title: string; show: boolean }) => Promise<void>
 }
 
 interface UIState extends Controls {
   withLock: WithLock
   dialog: DialogState | null
   confirmation: Confirmation | null
+  batches: ReadonlyMap<string, Batch>
   closeDialog: (expected: DialogState) => void
   closeConfirmation: (expected: Confirmation) => void
   closeOverlays: () => void
@@ -83,19 +92,56 @@ export const useUIStore = create<UIState>()((set, get) => {
         }
       }
     }
+    const showing = (id: string) => {
+      const dialog = get().dialog
+      return dialog?.kind === 'batch' && dialog.id === id
+    }
+    const store = (batch: Batch) => {
+      if (!current()) return
+      const batches = new Map(get().batches)
+      batches.delete(batch.batch_id)
+      batches.set(batch.batch_id, batch)
+      // Keep running batches and the one on screen; drop the oldest finished ones.
+      for (const [id, kept] of batches) {
+        if (batches.size <= keptBatches) break
+        if (!kept.running && !showing(id)) batches.delete(id)
+      }
+      set({ batches })
+    }
+    const follow: Controls['follow'] = async (initial, { title, show }) => {
+      if (!current()) return
+      store(initial)
+      if (show && !get().dialog && !get().confirmation) set({ dialog: { kind: 'batch', id: initial.batch_id } })
+      let batch = initial
+      for (let failures = 0; batch.running;) {
+        await sleep(batchDelay(failures))
+        if (!current()) return
+        try {
+          batch = await api<Batch>('/runs/batches/' + encodeURIComponent(batch.batch_id))
+          failures = 0
+        } catch (error) {
+          if (!current()) return
+          if (!(error instanceof APIError && error.status === 404)) {
+            failures++
+            continue
+          }
+          // Progress lives in server memory. After a restart only the run history knows the result.
+          batch = { ...batch, running: false, error: '无法继续读取签到进度，服务可能已重启。请在执行记录中查看结果。' }
+        }
+        store(batch)
+      }
+      if (!showing(batch.batch_id)) {
+        notify(batch.error ? title + '：' + batch.error : title + ' 签到已结束，可在执行记录中查看结果', !!batch.error)
+      }
+    }
     return {
       dialog: null,
       confirmation: null,
       busy: new Map(),
+      batches: new Map(),
       withLock,
-      open: dialog => {
-        if (!current()) return
-        if (dialog.kind === 'batch' && (get().dialog || get().confirmation)) {
-          notify('签到已结束，可在执行记录中查看结果')
-          return
-        }
-        set({ dialog })
-      },
+      follow,
+      open: dialog => { if (current()) set({ dialog }) },
       confirm: confirmation => { if (current()) set({ confirmation }) },
       notify,
       navigate: path => { if (current()) window.location.hash = path },
@@ -136,5 +182,5 @@ export const useUIStore = create<UIState>()((set, get) => {
 })
 
 export function useControls(): Controls {
-  return useUIStore(useShallow(({ open, busy, act, notify, confirm, navigate }) => ({ open, busy, act, notify, confirm, navigate })))
+  return useUIStore(useShallow(({ open, busy, act, notify, confirm, navigate, follow }) => ({ open, busy, act, notify, confirm, navigate, follow })))
 }

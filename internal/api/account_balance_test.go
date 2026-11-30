@@ -251,7 +251,7 @@ func TestBalanceOnlyRefreshesAfterSuccessfulCheckin(t *testing.T) {
 	}
 	call = credentialRequest(t, New(f.Runner, ""))
 	f.clock.Add(3600)
-	call("POST", path+"/runs", "", 200, nil)
+	finishRun(t, call, path)
 	call("POST", fmt.Sprintf("/runs/%d/verify", run.ID), "", 200, nil)
 	call("GET", "/overview", "", 200, nil)
 	if b := balance(); b.At == nil || *b.At != *first.At || f.reads.Load() != 1 || f.posts.Load() != 1 {
@@ -270,8 +270,7 @@ func TestBalanceOnlyRefreshesAfterSuccessfulCheckin(t *testing.T) {
 	f.denied.Store(false)
 	f.already.Store(false)
 	offline.Store(true)
-	var batch checkin.Batch
-	call("POST", path+"/runs", "", 200, &batch)
+	batch := finishRun(t, call, path)
 	b := balance()
 	if batch.NewlySigned != 1 || !b.Stale || b.Reason != "remote_unavailable" || b.USD == nil || *b.USD != *first.USD || b.At == nil || *b.At != *first.At {
 		t.Fatal("failed balance read changed the check-in or lost the last reading", batch, b)
@@ -279,7 +278,7 @@ func TestBalanceOnlyRefreshesAfterSuccessfulCheckin(t *testing.T) {
 	offline.Store(false)
 	f.clock.Add(600)
 	call("GET", "/overview", "", 200, nil)
-	call("POST", path+"/runs", "", 200, nil)
+	finishRun(t, call, path)
 	if b := balance(); !b.Stale || f.reads.Load() != 2 || f.posts.Load() != 2 {
 		t.Fatal("retried without a new success", b, f.reads.Load())
 	}

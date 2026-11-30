@@ -16,6 +16,16 @@ export default defineConfig({
         if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('use client')) return
         warn(warning)
       },
+      output: {
+        codeSplitting: {
+          // Keep startup dependencies out of the entry so app-only releases reuse their cached files.
+          // `$initial` leaves dependencies used only by lazy pages in those pages' chunks.
+          groups: [
+            { name: 'vendor-react', test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/, tags: ['$initial'], priority: 2 },
+            { name: 'vendor', test: /node_modules[\\/]/, tags: ['$initial'], priority: 1 },
+          ],
+        },
+      },
     },
   },
   server: {

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node scripts/check-style-tokens.mjs && vitest run",
+    "test": "node scripts/check-style-tokens.mjs && node scripts/check-vendor-chunks.mjs && vitest run",
     "test:ui": "pnpm run build && node tests/ui-smoke.mjs"
   },
   "dependencies": {

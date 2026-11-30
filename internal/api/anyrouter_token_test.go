@@ -94,8 +94,7 @@ func TestAnyRouterAccessTokenCheckinAndProtection(t *testing.T) {
 	if test.Status != "ready" || !test.SessionValid || test.HasStatusQuery == nil || !*test.HasStatusQuery || posts.Load() != 0 {
 		t.Fatal(test)
 	}
-	var batch checkin.Batch
-	call("POST", one+"/runs", "", 200, &batch)
+	batch := finishRun(t, call, one)
 	if batch.Completed != 1 || batch.NewlySigned != 1 || batch.NewQuota != 42 || batch.NewRewardUSD == nil || *batch.NewRewardUSD != "0.000042" || posts.Load() != 1 || batch.Accounts[0].ReceiptOnly || batch.Accounts[0].RewardSource != "quota_usd" || batch.Accounts[0].RewardValue == nil || *batch.Accounts[0].RewardValue != "0.000042" {
 		t.Fatal(batch, posts.Load())
 	}
@@ -109,7 +108,7 @@ func TestAnyRouterAccessTokenCheckinAndProtection(t *testing.T) {
 		t.Fatal("response cookies overwrote access token or identity", err)
 	}
 	call("GET", "/overview", "", 200, nil)
-	call("POST", one+"/runs", "", 200, nil)
+	finishRun(t, call, one)
 	if posts.Load() != 1 || shields.Load() != 3 {
 		t.Fatal("unexpected replay or challenge count", posts.Load(), shields.Load())
 	}
