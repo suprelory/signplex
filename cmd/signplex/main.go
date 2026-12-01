@@ -101,7 +101,12 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 		return err
 	}
 	defer db.DB.Close()
-	config := service.Config{Store: db, Logger: slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level}))}
+	config := service.Config{
+		Store:            db,
+		Logger:           slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level})),
+		CleanupWake:      make(service.Wakeup, 1),
+		NotificationWake: make(service.Wakeup, 1),
+	}
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
 	runner := checkin.Runner{

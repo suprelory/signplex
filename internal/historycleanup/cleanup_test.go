@@ -7,11 +7,67 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"signplex/internal/service"
 	"signplex/internal/store"
 )
+
+func TestCleanupWakeAndPolling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := setup(t)
+		f.CleanupWake = make(service.Wakeup, 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go f.Manager.Run(ctx)
+		synctest.Wait()
+
+		f.run(t, f.account, "2026-10-01", "UTC", "signed")
+		manual := f.preview(t, Scope{OlderThanDays: 30})
+		f.start(t, manual)
+		synctest.Wait()
+		if j := f.job(t, manual.ID); j.State != "succeeded" || j.Deleted != 1 {
+			t.Fatal("manual cleanup did not wake the worker", j)
+		}
+
+		f.run(t, f.account, "2026-10-02", "UTC", "signed")
+		settings, err := f.Settings(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.SaveSettings(t.Context(), SettingsInput{Enabled: new(true), RetentionDays: 30, Revision: settings.Revision}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		f.count(t, 0, "SELECT COUNT(*) FROM runs")
+
+		peer, err := store.Open(t.Context(), f.dir, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer peer.DB.Close()
+		peer.Now = f.Now
+		other := Manager{Config: service.Config{Store: peer}}
+		f.run(t, f.account, "2026-10-03", "UTC", "signed")
+		queued := f.preview(t, Scope{OlderThanDays: 30})
+		if _, err := other.Start(t.Context(), queued.ID); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(29 * time.Second)
+		synctest.Wait()
+		if j := f.job(t, queued.ID); j.State != "queued" {
+			t.Fatal("cleanup polled before the fallback interval", j)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if j := f.job(t, queued.ID); j.State != "succeeded" || j.Deleted != 1 {
+			t.Fatal("polling missed work from another process", j)
+		}
+		cancel()
+		synctest.Wait()
+	})
+}
 
 type fixture struct {
 	Manager

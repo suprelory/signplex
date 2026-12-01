@@ -217,42 +217,98 @@ func encodeMessage(msg Message) ([]byte, error) {
 }
 
 func countText(c Counts) string {
-	return fmt.Sprintf("%d 个账号 · 新签 %d · 此前已签 %d · 已核实 %d\n失败 %d · 需处理 %d · 待确认 %d · 过期 %d · 已暂停 %d · 待执行/核对 %d", c.Total, c.Signed, c.AlreadySigned, c.Confirmed, c.Failed, c.NeedsAction, c.Unknown, c.Expired, c.Paused, c.Pending)
+	var parts []string
+	for _, item := range []struct {
+		label string
+		count int
+	}{
+		{"新签", c.Signed}, {"已签", c.AlreadySigned}, {"已核实", c.Confirmed},
+		{"失败", c.Failed}, {"需处理", c.NeedsAction}, {"待确认", c.Unknown},
+		{"过期", c.Expired}, {"已暂停", c.Paused}, {"处理中", c.Pending},
+	} {
+		if item.count > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", item.label, item.count))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func amountText(value string) string {
+	if strings.Contains(value, ".") {
+		value = strings.TrimRight(strings.TrimRight(value, "0"), ".")
+	}
+	if value == "-0" {
+		return "0"
+	}
+	return value
 }
 func money(value *string) string {
 	if value == nil {
 		return "金额未知"
 	}
-	return "$" + *value
+	return "$" + amountText(*value)
 }
 func renderMessage(msg Message, kind, keyword string) string {
 	budget := 3500
 	if kind == "wecom" {
 		budget = 1800
 	}
-	title := map[string]string{"batch.summary": "签到汇总", "run.alert": "签到需处理", "run.recovered": "签到已恢复", "channel.test": "通知测试"}[msg.Type]
-	prefix := "SignPlex · " + title
+	title := map[string]string{
+		"batch.summary": "📋 SignPlex · 签到汇总",
+		"run.alert":     "⚠️ SignPlex · 签到需处理",
+		"run.recovered": "✅ SignPlex · 签到已恢复",
+		"channel.test":  "🔔 SignPlex · 通知测试",
+	}[msg.Type]
+	prefix := title
 	if keyword != "" {
 		prefix = safeText(keyword, 50) + "\n" + prefix
 	}
+	trigger := map[string]string{"manual": "手动签到", "scheduled": "定时签到"}[msg.Trigger]
 	var lines []string
 	if msg.Counts != nil {
-		prefix += "\n" + countText(*msg.Counts) + "\n本批新领奖励 " + money(msg.NewRewardUSD)
+		prefix += "\n"
+		if trigger != "" {
+			prefix += trigger + " · "
+		}
+		prefix += fmt.Sprintf("%d 个账号", msg.Counts.Total)
+		if counts := countText(*msg.Counts); counts != "" {
+			prefix += "\n" + counts
+		}
+		prefix += "\n本批新领奖励 " + money(msg.NewRewardUSD)
 		for _, g := range msg.Sites {
-			for _, r := range g.Runs {
-				lines = append(lines, fmt.Sprintf("%s / %s · #%d · %s（%s）· %s%s", g.Name, r.Account, r.ID, g.Day, g.Timezone, stateText(r), rewardText(r)))
+			for i, r := range g.Runs {
+				line := stateText(r) + " · " + r.Account + rewardText(r)
+				if detail := runDetail(r); detail != "" {
+					line += "\n  " + detail
+					if r.Account != fmt.Sprintf("#%d", r.ID) {
+						line += fmt.Sprintf(" · #%d", r.ID)
+					}
+				}
+				if i == 0 {
+					line = fmt.Sprintf("\n%s\n%s · %s\n%s", g.Name, g.Day, g.Timezone, line)
+				}
+				lines = append(lines, line)
 			}
 		}
 	} else if msg.Run != nil {
 		r := msg.Run
-		prefix += fmt.Sprintf("\n%s / %s\n任务 #%d · 目标 %s（%s）\n%s", r.Site, r.Account, r.ID, r.Day, r.Timezone, stateText(*r))
+		if trigger != "" {
+			prefix += "\n" + trigger
+		}
+		prefix += fmt.Sprintf("\n\n%s\n%s · %s\n%s · %s%s", r.Site, r.Day, r.Timezone, stateText(*r), r.Account, rewardText(*r))
+		if detail := runDetail(*r); detail != "" {
+			prefix += "\n\n" + detail
+		}
 		if r.RemoteDay != "" && r.RemoteDay != r.Day {
-			prefix += "\n原站回执计入 " + r.RemoteDay + "，目标日仍待核对。请核对原站换日时间，目标日记录出现后可在执行记录中点「只读核对」。"
+			prefix += "\n目标日记录出现后，可在「执行记录」中点「只读核对」。"
 		} else if msg.Type == "run.alert" {
-			prefix += "\n" + reasonText(r.Reason)
+			prefix += "\n请在「执行记录」中查看详情并核对原站结果。"
+		}
+		if r.Account != fmt.Sprintf("#%d", r.ID) {
+			prefix += fmt.Sprintf("\n\n任务 #%d", r.ID)
 		}
 	} else {
-		prefix += "\n这是一条测试消息，接收端配置已生效。"
+		prefix += "\n\n通知渠道已连接。\n签到结果将按订阅设置发送到这里。"
 	}
 	text := prefix
 	shown := 0
@@ -265,31 +321,46 @@ func renderMessage(msg Message, kind, keyword string) string {
 	}
 	omitted := msg.OmittedCount + len(lines) - shown
 	if omitted > 0 {
-		text += fmt.Sprintf("\n另有 %d 个账号，详见执行记录。", omitted)
+		text += fmt.Sprintf("\n\n另有 %d 个账号，详见执行记录。", omitted)
 	}
 	return text
 }
+
+func runDetail(r RunView) string {
+	if r.RemoteDay != "" && r.RemoteDay != r.Day {
+		return "原站回执计入 " + r.RemoteDay + "，目标日仍待核对"
+	}
+	if r.Reason == "" || r.Reason == "paused" || runresult.Complete(r.State) {
+		return ""
+	}
+	if r.Kind == "custom-http" && r.Reason == "no_record" {
+		return "状态查询仍显示未签到"
+	}
+	return reasonText(r.Reason)
+}
+
 func rewardText(r RunView) string {
 	if r.RewardValue == nil {
 		return ""
 	}
+	value := amountText(*r.RewardValue)
 	switch r.RewardSource {
 	case "quota_usd", "custom_usd":
-		return " · $" + *r.RewardValue
+		return " · $" + value
 	case "current_rate_usd":
-		return " · 估算 $" + *r.RewardValue
+		return " · 估算 $" + value
 	case "quota":
-		return " · " + *r.RewardValue + " quota"
+		return " · " + value + " quota"
 	default:
-		return " · 原值 " + *r.RewardValue
+		return " · 原值 " + value
 	}
 }
 func stateText(r RunView) string {
 	if r.Reason == "paused" && (r.State == "unknown" || r.State == "needs_action") {
-		return "已暂停"
+		return "⏸ 已暂停"
 	}
-	if s := map[string]string{"signed": "新签", "already_signed": "此前已签", "confirmed": "已核实", "failed": "失败", "needs_action": "需处理", "unknown": "待确认", "expired": "过期"}[r.State]; s != "" {
+	if s := map[string]string{"signed": "✅ 新签", "already_signed": "☑️ 已签", "confirmed": "✅ 已核实", "failed": "❌ 失败", "needs_action": "⚠️ 需处理", "unknown": "⏳ 待确认", "expired": "⌛ 过期"}[r.State]; s != "" {
 		return s
 	}
-	return "待执行/核对"
+	return "⏳ 处理中"
 }

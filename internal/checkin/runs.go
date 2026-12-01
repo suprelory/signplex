@@ -540,6 +540,9 @@ func (w Runner) markFirstPass(ctx context.Context, items []item) error {
 		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		_, x := w.DB.ExecContext(commitCtx, "UPDATE notification_batches SET first_pass_at=COALESCE(first_pass_at,?) WHERE id=?", w.Now().Unix(), i.batch)
 		cancel()
+		if x == nil {
+			w.NotificationWake.Notify()
+		}
 		err = errors.Join(err, x)
 	}
 	return err

@@ -185,5 +185,8 @@ func (m Manager) Start(ctx context.Context, id string) (j Job, err error) {
 		j.State = "queued"
 		return e
 	})
+	if err == nil && j.State == "queued" {
+		m.CleanupWake.Notify()
+	}
 	return
 }

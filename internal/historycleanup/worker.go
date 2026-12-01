@@ -15,7 +15,7 @@ import (
 // Run polls independently of sign-in scheduling. Committed job progress and a
 // database lease allow a second process or a restart to pick up unfinished work.
 func (m Manager) Run(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		if err := m.Process(ctx); err != nil && ctx.Err() == nil && m.Logger != nil {
@@ -24,6 +24,7 @@ func (m Manager) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-m.CleanupWake:
 		case <-ticker.C:
 		}
 	}

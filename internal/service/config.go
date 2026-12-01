@@ -66,7 +66,20 @@ type Account struct {
 }
 type Config struct {
 	*store.Store
-	Logger *slog.Logger
+	Logger           *slog.Logger
+	CleanupWake      Wakeup
+	NotificationWake Wakeup
+}
+
+// Wakeup coalesces local work notifications. A nil channel relies on polling.
+// Notify must be called after the corresponding database transaction commits.
+type Wakeup chan struct{}
+
+func (w Wakeup) Notify() {
+	select {
+	case w <- struct{}{}:
+	default:
+	}
 }
 
 // InvalidInput is a configuration error suitable for display in a form.

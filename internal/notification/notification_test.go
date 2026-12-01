@@ -373,6 +373,9 @@ func TestConcurrentClaimsLeaseRecoveryAndRetryBudget(t *testing.T) {
 		t.Fatalf("claimed %d times", count)
 	}
 	f.clock.Add(31)
+	if err := workers[1].Materialize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if d, e := workers[1].claim(t.Context()); e != nil || d.id != "" {
 		t.Fatal("expired lease skipped recovery delay", d, e)
 	}
@@ -477,7 +480,9 @@ func TestScopeDeadlineRollbackAndRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.clock.Add(31 * 24 * 3600)
-	f.materialize(t)
+	if err := f.prune(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	detail, err = f.Delivery(t.Context(), d.id)
 	if err != nil || detail.Payload != nil || len(detail.History) != 0 || detail.Retryable {
 		t.Fatal(detail, err)

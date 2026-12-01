@@ -133,6 +133,9 @@ func (m Manager) TestChannel(ctx context.Context, id string) (delivery string, e
 		delivery, e = enqueue(ctx, tx, target{id: c.ID, epoch: c.epoch}, "test/"+secret.ID(), msg, nil, nil, &c.Revision, now)
 		return e
 	})
+	if err == nil {
+		m.NotificationWake.Notify()
+	}
 	return
 }
 
@@ -146,6 +149,17 @@ type change struct {
 func (m Manager) Materialize(ctx context.Context) error {
 	return m.Write(ctx, func(tx *sql.Tx) error {
 		now := m.Now().Unix()
+		// Recover expired sends once per scan, before generating or claiming work.
+		// Reuse the event ID because the receiver may already have accepted it.
+		if _, err := tx.ExecContext(ctx, `UPDATE notification_delivery_attempts SET finished_at=?,error_code='response_unknown' WHERE finished_at IS NULL AND delivery_id IN (SELECT id FROM notification_deliveries WHERE state='sending' AND lease_until<=?)`, now, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET state=CASE WHEN cycle_attempts>=6 THEN 'failed' ELSE 'retry_wait' END,finished_at=CASE WHEN cycle_attempts>=6 THEN ? END,last_error_code='response_unknown',next_attempt_at=?+CASE cycle_attempts WHEN 1 THEN 30 WHEN 2 THEN 120 WHEN 3 THEN 600 WHEN 4 THEN 3600 ELSE 21600 END,lease_owner=NULL,lease_until=NULL WHERE state='sending' AND lease_until<=?`, now, now, now); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET state='canceled',finished_at=?,last_error_code='dependency_failed' WHERE state IN ('pending','retry_wait') AND depends_on IN (SELECT id FROM notification_deliveries WHERE state IN ('failed','canceled'))`, now); err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT id,run_id,state,reason,remote_day,occurred_at FROM notification_run_changes WHERE processed_at IS NULL ORDER BY id LIMIT 1000`)
 		if err != nil {
 			return err
@@ -218,15 +232,21 @@ func (m Manager) Materialize(ctx context.Context) error {
 				return e
 			}
 		}
-		// Keep deduplication keys and episode state for old runs, but expire message bodies.
-		cutoff := now - 30*24*3600
-		if _, err = tx.ExecContext(ctx, `DELETE FROM notification_delivery_attempts WHERE delivery_id IN (SELECT id FROM notification_deliveries WHERE state IN ('sent','failed','canceled') AND finished_at<?)`, cutoff); err != nil {
+		return nil
+	})
+}
+
+// prune expires message bodies and attempts while retaining deduplication state.
+func (m Manager) prune(ctx context.Context) error {
+	return m.Write(ctx, func(tx *sql.Tx) error {
+		cutoff := m.Now().Unix() - 30*24*3600
+		if _, err := tx.ExecContext(ctx, `DELETE FROM notification_delivery_attempts WHERE delivery_id IN (SELECT id FROM notification_deliveries WHERE state IN ('sent','failed','canceled') AND finished_at<?)`, cutoff); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE notification_deliveries SET payload=NULL WHERE payload IS NOT NULL AND state IN ('sent','failed','canceled') AND finished_at<?`, cutoff); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET payload=NULL WHERE payload IS NOT NULL AND state IN ('sent','failed','canceled') AND finished_at<?`, cutoff); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM notification_run_changes WHERE processed_at IS NOT NULL AND processed_at<?`, cutoff)
+		_, err := tx.ExecContext(ctx, `DELETE FROM notification_run_changes WHERE processed_at IS NOT NULL AND processed_at<?`, cutoff)
 		return err
 	})
 }

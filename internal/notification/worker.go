@@ -40,17 +40,6 @@ func (w Worker) claim(ctx context.Context) (d deliveryClaim, err error) {
 	err = w.Write(ctx, func(tx *sql.Tx) error {
 		now := w.Now()
 		stamp := now.Unix()
-		// A process can die after the receiver accepted a request. Keep that uncertainty
-		// in the attempt history and reuse the immutable event ID on retry.
-		if _, e := tx.ExecContext(ctx, `UPDATE notification_delivery_attempts SET finished_at=?,error_code='response_unknown' WHERE finished_at IS NULL AND delivery_id IN (SELECT id FROM notification_deliveries WHERE state='sending' AND lease_until<=?)`, stamp, stamp); e != nil {
-			return e
-		}
-		if _, e := tx.ExecContext(ctx, `UPDATE notification_deliveries SET state=CASE WHEN cycle_attempts>=6 THEN 'failed' ELSE 'retry_wait' END,finished_at=CASE WHEN cycle_attempts>=6 THEN ? END,last_error_code='response_unknown',next_attempt_at=?+CASE cycle_attempts WHEN 1 THEN 30 WHEN 2 THEN 120 WHEN 3 THEN 600 WHEN 4 THEN 3600 ELSE 21600 END,lease_owner=NULL,lease_until=NULL WHERE state='sending' AND lease_until<=?`, stamp, stamp, stamp); e != nil {
-			return e
-		}
-		if _, e := tx.ExecContext(ctx, `UPDATE notification_deliveries SET state='canceled',finished_at=?,last_error_code='dependency_failed' WHERE state IN ('pending','retry_wait') AND depends_on IN (SELECT id FROM notification_deliveries WHERE state IN ('failed','canceled'))`, stamp); e != nil {
-			return e
-		}
 		var id string
 		e := tx.QueryRowContext(ctx, `SELECT d.id FROM notification_deliveries d JOIN notification_channels c ON c.id=d.channel_id JOIN notification_rate_limits l ON l.rate_key=c.rate_key
    WHERE d.state IN ('pending','retry_wait') AND d.next_attempt_at<=? AND d.payload IS NOT NULL
@@ -172,44 +161,59 @@ func (w Worker) deliver(ctx context.Context, d deliveryClaim) error {
 	return err
 }
 
-// Run performs four independent sends at most. Each claim has a database lease,
-// so another process can safely run the same loop against the same database.
+// Run coordinates queue scans and performs up to four independent sends.
+// Local commits wake the dispatcher. Polling also discovers work from other
+// processes and due retries, with database leases coordinating every claim.
 func (w Worker) Run(ctx context.Context) {
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			ticker := time.NewTicker(5 * time.Second)
-			defer ticker.Stop()
-			for ctx.Err() == nil {
-				d, err := w.claim(ctx)
-				if err == nil && d.id != "" {
-					err = w.deliver(ctx, d)
-				}
-				if err != nil {
-					w.logError(ctx, err)
-				}
-				if err == nil && d.id != "" {
-					continue
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-				}
-			}
-		})
-	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
+	maintenance := time.NewTicker(time.Hour)
+	defer maintenance.Stop()
+	var wg sync.WaitGroup
 	defer wg.Wait()
+	// Buffer completions so shutdown can wait for all sends without draining them.
+	completed := make(chan error, 4)
+	active := 0
+	if err := w.prune(ctx); err != nil {
+		w.logError(ctx, err)
+	}
+	scan := true
 	for ctx.Err() == nil {
-		if err := w.Materialize(ctx); err != nil {
-			w.logError(ctx, err)
+		if scan {
+			if err := w.Materialize(ctx); err != nil {
+				w.logError(ctx, err)
+			}
+		}
+		for active < cap(completed) && ctx.Err() == nil {
+			d, err := w.claim(ctx)
+			if err != nil {
+				w.logError(ctx, err)
+				break
+			}
+			if d.id == "" {
+				break
+			}
+			active++
+			wg.Go(func() { completed <- w.deliver(ctx, d) })
 		}
 		select {
 		case <-ctx.Done():
 			return
+		case err := <-completed:
+			active--
+			if err != nil {
+				w.logError(ctx, err)
+			}
+			scan = false
+		case <-w.NotificationWake:
+			scan = true
 		case <-ticker.C:
+			scan = true
+		case <-maintenance.C:
+			if err := w.prune(ctx); err != nil {
+				w.logError(ctx, err)
+			}
+			scan = true
 		}
 	}
 }

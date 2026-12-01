@@ -159,5 +159,8 @@ func (m Manager) SaveSettings(ctx context.Context, input SettingsInput) (s Setti
 		s, e = settings(ctx, tx)
 		return e
 	})
+	if err == nil {
+		m.CleanupWake.Notify()
+	}
 	return
 }

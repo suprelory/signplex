@@ -202,6 +202,7 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 	})
 	if err == nil && j.lease == "" && (j.State != j.priorState || j.Reason != j.priorReason) {
 		w.logStep(ctx, j, "recovery", result{state: j.State, reason: j.Reason, tries: j.retries})
+		w.NotificationWake.Notify()
 	}
 	return
 }
@@ -284,6 +285,7 @@ endpoint=COALESCE(NULLIF(?,''),endpoint),response_detail=NULLIF(?,'') WHERE id=?
 		r.version != nil && *r.version == j.account.Version
 	if err == nil {
 		w.logStep(ctx, j, j.operation(), o)
+		w.NotificationWake.Notify()
 	}
 	return r, x
 }

@@ -32,10 +32,16 @@ func TestNotificationBatchesFromManualAndScheduledExecution(t *testing.T) {
 		}
 	})
 	a, b := f.account(t, "one", "one"), f.account(t, "two", "two")
+	f.NotificationWake = make(service.Wakeup, 1)
 	m := notificationManager(t, f)
 	batch, err := f.Execute(t.Context(), f.site.ID, "", false)
 	if err != nil || len(batch.Accounts) != 2 {
 		t.Fatal(batch, err)
+	}
+	select {
+	case <-f.NotificationWake:
+	default:
+		t.Fatal("completed check-in batch did not wake notifications")
 	}
 	if err = m.Materialize(t.Context()); err != nil {
 		t.Fatal(err)

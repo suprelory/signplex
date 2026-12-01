@@ -121,7 +121,7 @@ func (m Manager) Delivery(ctx context.Context, id string) (d Delivery, err error
 }
 
 func (m Manager) Retry(ctx context.Context, id string) error {
-	return m.Write(ctx, func(tx *sql.Tx) error {
+	err := m.Write(ctx, func(tx *sql.Tx) error {
 		d, err := scanDelivery(tx.QueryRowContext(ctx, deliverySelect+" WHERE d.id=?", m.Now().Unix()-30*24*3600, id))
 		if err != nil {
 			return err
@@ -132,4 +132,8 @@ func (m Manager) Retry(ctx context.Context, id string) error {
 		_, err = tx.ExecContext(ctx, `UPDATE notification_deliveries SET state='pending',cycle_attempts=0,next_attempt_at=?,finished_at=NULL WHERE id=? AND state='failed'`, m.Now().Unix(), id)
 		return err
 	})
+	if err == nil {
+		m.NotificationWake.Notify()
+	}
+	return err
 }
