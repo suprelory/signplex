@@ -34,6 +34,11 @@ func (c *Client) Send(req *http.Request, submit bool) (checkinrule.Response, *ou
 		t.DisableKeepAlives = true
 		t.Protocols = new(http.Protocols)
 		t.Protocols.SetHTTP1(true)
+		// Clone retains ALPN protocols added by HTTP/2 initialization. Keep TLS
+		// negotiation consistent with the HTTP/1-only submission transport.
+		if t.TLSClientConfig != nil {
+			t.TLSClientConfig.NextProtos = []string{"http/1.1"}
+		}
 		transport = t
 		defer t.CloseIdleConnections()
 		req.GetBody = nil
