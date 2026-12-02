@@ -12,9 +12,10 @@ import (
 
 type siteView struct {
 	service.Site
-	Accounts    []service.Account `json:"accounts"`
-	Today       map[string]string `json:"today"`
-	TodayRunIDs map[string]int64  `json:"today_run_ids,omitempty"`
+	Accounts     []service.Account `json:"accounts"`
+	Today        map[string]string `json:"today"`
+	TodayRunIDs  map[string]int64  `json:"today_run_ids,omitempty"`
+	TodayRetries map[string]int64  `json:"today_retries,omitempty"`
 }
 
 // activity counts a day's runs by the tone of their status tag. The remainder
@@ -72,26 +73,27 @@ func (s server) snapshot(ctx context.Context) (overview, error) {
 		for i := range 7 {
 			days[today.AddDate(0, 0, i-6).Format(time.DateOnly)] = i
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT r.id,r.account_id,r.target_day,r.state FROM accounts a
+		rows, err := tx.QueryContext(ctx, `SELECT r.id,r.account_id,r.target_day,r.state,r.next_try_at FROM accounts a
 			JOIN runs r ON r.account_id=a.id WHERE a.site_id=? AND r.target_day BETWEEN ? AND ?`,
 			site.ID, today.AddDate(0, 0, -6).Format(time.DateOnly), today.Format(time.DateOnly))
 		if err != nil {
 			return result, err
 		}
-		view := siteView{Site: site, Accounts: accounts, Today: map[string]string{}, TodayRunIDs: map[string]int64{}}
+		view := siteView{Site: site, Accounts: accounts, Today: map[string]string{}, TodayRunIDs: map[string]int64{}, TodayRetries: map[string]int64{}}
 		for rows.Next() {
 			var run checkin.Run
-			if err = rows.Scan(&run.ID, &run.AccountID, &run.Day, &run.State); err != nil {
+			if err = rows.Scan(&run.ID, &run.AccountID, &run.Day, &run.State, &run.NextTry); err != nil {
 				rows.Close()
 				return result, err
 			}
 			i := days[run.Day]
 			day := &result.Activity[i]
 			day.Total++
+			retrying := site.Kind == "custom-http" && run.State == "failed" && run.NextTry != nil
 			switch {
 			case run.Complete():
 				day.Completed++
-			case run.State == "failed":
+			case run.State == "failed" && !retrying:
 				day.Failed++
 			case run.State == "needs_action" || run.State == "unknown" || run.State == "expired":
 				day.Attention++
@@ -99,6 +101,9 @@ func (s server) snapshot(ctx context.Context) (overview, error) {
 			if i == 6 {
 				view.Today[run.AccountID] = run.State
 				view.TodayRunIDs[run.AccountID] = run.ID
+				if retrying {
+					view.TodayRetries[run.AccountID] = *run.NextTry
+				}
 			}
 		}
 		err = rows.Err()

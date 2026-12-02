@@ -105,6 +105,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 			r.Get("/runs/batches/{batch}", s.batch)
 			r.Get("/runs/{run}", s.detail)
 			r.Post("/runs/{run}/verify", s.verify)
+			r.Post("/runs/{run}/retry", s.retry)
 		})
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") })
 	})
@@ -584,5 +585,14 @@ func (s server) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, e := s.requestRunner(w).Verify(r.Context(), id)
+	s.result(w, r, 200, v, e)
+}
+
+func (s server) retry(w http.ResponseWriter, r *http.Request) {
+	id, ok := runID(w, r)
+	if !ok {
+		return
+	}
+	v, e := s.requestRunner(w).Retry(r.Context(), id)
 	s.result(w, r, 200, v, e)
 }

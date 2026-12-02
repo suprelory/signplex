@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+
+export async function checkCustomHTTP(browser, baseURL, adminToken) {
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
+  let reads = 0, submissions = 0
+  const upstream = createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json')
+    if (req.url === '/status') {
+      reads++
+      res.end(JSON.stringify({ success: true, can_spin: true }))
+    } else if (req.url === '/spin' && req.method === 'POST') {
+      submissions++
+      if (submissions === 1) {
+        res.statusCode = 503
+        res.end('{}')
+      } else res.end(JSON.stringify({ success: true, quota: 150000 }))
+    } else {
+      res.statusCode = 404
+      res.end('{}')
+    }
+  })
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
+  let siteID
+  try {
+    await context.request.post('/api/v1/session', { data: { token: adminToken } })
+    const created = await context.request.post('/api/v1/sites', { data: {
+      name: 'HTTP 失败重试回归', kind: 'custom-http', base_url: `http://127.0.0.1:${upstream.address().port}`,
+      timezone: 'Asia/Shanghai', default_cron: '0 0 1 1 *', allow_http: true,
+      custom_http: { credential_fields: [], status: { request: { path: '/status' }, success: { field: 'success', value: true }, rule: { field: 'can_spin', signed_value: false, unsigned_value: true } }, submit: { request: { path: '/spin' }, success: { field: 'success', value: true }, reward_field: 'quota' }, reward: { unit: 'raw' } },
+    } })
+    assert.ok(created.ok(), await created.text())
+    siteID = (await created.json()).site_id
+    const accounts = `/api/v1/sites/${siteID}/accounts`
+    const added = await context.request.post(accounts, { data: { name: '重试账号', custom_credentials: {} } })
+    assert.ok(added.ok())
+    const account = await added.json()
+    const started = await context.request.post(`${accounts}/${account.account_id}/runs`)
+    assert.ok(started.ok())
+    let batch = await started.json()
+    for (let i = 0; batch.running && i < 100; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      batch = await (await context.request.get(`/api/v1/runs/batches/${batch.batch_id}`)).json()
+    }
+    assert.equal(batch.running, false)
+    const run = batch.accounts[0]
+    assert.equal(run.state, 'failed')
+    assert.ok(run.next_try_at)
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', error => errors.push(String(error)))
+    await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
+    await page.goto(`/#/runs?account=${account.account_id}`)
+    await page.getByRole('button', { name: '详情', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('等待重试', { exact: true }).waitFor()
+    const before = { reads, submissions }
+    await dialog.getByRole('button', { name: '只读核对', exact: true }).click()
+    await dialog.getByText('状态查询显示未签到', { exact: true }).waitFor()
+    assert.equal(submissions, before.submissions)
+    assert.equal(reads, before.reads + 1)
+    await dialog.getByRole('button', { name: '重新签到', exact: true }).click()
+    await dialog.getByText('签到成功', { exact: true }).first().waitFor()
+    assert.equal(submissions, 2)
+    assert.equal(reads, before.reads + 2, 'success receipt should not trigger a follow-up status query')
+    assert.equal(await dialog.getByRole('button', { name: '重新签到', exact: true }).count(), 0)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    const final = await (await context.request.get(`/api/v1/runs/${run.run_id}`)).json()
+    assert.equal(final.execution_count, 2)
+    assert.equal(final.reward_value, '150000')
+    assert.equal(final.attempts.filter(a => a.step === 'submit').length, 2)
+    assert.deepEqual(errors, [])
+    console.log('Custom HTTP UI checks passed: failed retry schedule, read-only inspection, resubmission, receipt success and mobile layout.')
+  } finally {
+    if (siteID) await context.request.delete(`/api/v1/sites/${siteID}`)
+    await context.close()
+    await new Promise(resolve => upstream.close(resolve))
+  }
+}

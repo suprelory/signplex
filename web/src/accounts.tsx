@@ -23,6 +23,7 @@ const statuses = { all: '全部', pending: '待签到', done: '已签到', atten
 type Status = keyof typeof statuses
 function rowStatus({ site, account, state }: AccountRow): Status | undefined {
   if (completed(state)) return 'done'
+  if (site.today_retries?.[account.account_id]) return 'pending'
   if (needsAttention(state)) return 'attention'
   if (site.enabled && account.enabled) return 'pending'
 }
@@ -68,6 +69,7 @@ function AccountListRow({ row, reading, now }: { row: AccountRow; reading?: Acco
       </TableCell>
       <TableCell data-label="今日状态">
         <StateTag value={state} emptyLabel={paused || '待签到'} />
+        {site.today_retries?.[account.account_id] && <small>等待重试：{clock(site.today_retries[account.account_id], site.timezone, true)}</small>}
         {state && paused && <small>{paused}</small>}
       </TableCell>
       <TableCell data-label="余额（USD）">

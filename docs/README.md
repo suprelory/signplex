@@ -7,7 +7,7 @@
 | [账号、计划与执行记录](usage.md) | 使用指南，v0.3.0 增加删除和历史清理 | New API 凭据、签到时间、回执日期、余额和奖励、删除站点与账号、自动及手动清理记录 |
 | [Web 前端开发](web-development.md) | v0.3.1 接入 Tailwind CSS 4、shadcn/ui 和 Zustand | 主题变量、组件、共享状态、分类设置、轮询与按需加载 |
 | [Web 页面预览](assets/web-preview/README.md) | v0.3.1 实际界面，使用虚构演示数据 | 桌面端、移动端与常用弹窗 |
-| [自定义 HTTP](custom-http.md) | 已实现，数据库 v19 引入 | 请求模板、静态凭据、响应匹配和管理 API 示例 |
+| [自定义 HTTP](custom-http.md) | 数据库 v19 引入，v24 增加完整流程重试 | 请求模板、静态凭据、响应匹配、失败重试和管理 API 示例 |
 | [Sub2API 二开](sub2api-design.md) | 已实现，数据库 v9 引入 | 站点自有签到接口、账号会话和令牌刷新 |
 | [AnyRouter](anyrouter-design.md) | v0.3.2 改用 Access Token，数据库 v23 清理旧配置 | 账号配置、月记录核验、ACW 防护与 USD 奖励 |
 | [AgentRouter](agentrouter-design.md) | 已实现，数据库 v11 引入 | 密码登录签到、会话、日志和余额 |

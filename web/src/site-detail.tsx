@@ -67,13 +67,14 @@ function AccountCard({ site, account }: { site: SiteView; account: Account }) {
         </>}
         {site.kind === 'custom-http' && <>
           <div><dt>账号凭据</dt><dd>{(site.custom_http?.credential_fields ?? []).map(field => (field.label || field.name) + (account.custom_credential_fields?.includes(field.name) ? ' · 已配置' : field.required ? ' · 待填写' : ' · 可选')).join('、') || '无需凭据'}</dd></div>
-          <div><dt>签到确认</dt><dd>{site.custom_http?.status ? '查询签到状态' : '提交回执'}</dd></div>
+          <div><dt>提交前检查</dt><dd>{site.custom_http?.status ? '本地记录和远端状态' : '本地记录'}</dd></div>
         </>}
         <div><dt>代理配置</dt><dd>{proxy?.name ?? '默认网络'}{!account.proxy_id && <small> · 继承</small>}</dd></div>
         <div>
           <dt>今日状态</dt>
           <dd>
             <StateTag value={site.today[account.account_id]} />
+            {site.today_retries?.[account.account_id] && <small>等待重试：{clock(site.today_retries[account.account_id], site.timezone, true)}</small>}
           </dd>
         </div>
         <div>

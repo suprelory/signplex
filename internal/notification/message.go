@@ -26,8 +26,13 @@ type RunView struct {
 	Reason       string  `json:"reason,omitempty"`
 	RewardValue  *string `json:"reward_value,omitempty"`
 	RewardSource string  `json:"reward_source,omitempty"`
+	NextTry      *int64  `json:"next_try_at,omitempty"`
 	quota        *int64
 	newly        bool
+}
+
+func (r RunView) retrying() bool {
+	return r.Kind == "custom-http" && r.State == "failed" && r.NextTry != nil
 }
 
 type Counts struct {
@@ -45,7 +50,11 @@ type Counts struct {
 
 func (c *Counts) add(r RunView) {
 	c.Total++
-	if r.Reason == "paused" && (r.State == "unknown" || r.State == "needs_action") {
+	if r.retrying() {
+		c.Pending++
+		return
+	}
+	if r.Reason == "paused" && (r.State == "unknown" || r.State == "needs_action" || r.State == "failed") {
 		c.Paused++
 		return
 	}
@@ -136,6 +145,8 @@ func safeRun(r RunView, hide bool) RunView {
 }
 
 var reasons = map[string]string{
+	"business_error": "签到回执未满足成功条件", "auth_invalid": "凭据无效", "status_mapping": "状态响应与配置不匹配", "past_day": "目标日期已过", "interrupted": "执行中断",
+	"rate_limit": "原站限流", "remote_unavailable": "原站服务异常", "custom_request_invalid": "请求配置或凭据不完整",
 	"date_mismatch": "原站回执日期与目标日期不一致", "no_record": "原站尚无目标日记录", "paused": "已暂停",
 	"network": "网络连接失败", "proxy_unavailable": "代理不可用", "proxy_auth": "代理认证失败", "timeout": "请求超时",
 	"unauthorized": "凭据无效", "forbidden": "访问被拒绝", "rate_limited": "请求受到限流", "server_error": "原站服务异常",
@@ -356,7 +367,10 @@ func rewardText(r RunView) string {
 	}
 }
 func stateText(r RunView) string {
-	if r.Reason == "paused" && (r.State == "unknown" || r.State == "needs_action") {
+	if r.retrying() {
+		return "⏳ 等待重试"
+	}
+	if r.Reason == "paused" && (r.State == "unknown" || r.State == "needs_action" || r.State == "failed") {
 		return "⏸ 已暂停"
 	}
 	if s := map[string]string{"signed": "✅ 新签", "already_signed": "☑️ 已签", "confirmed": "✅ 已核实", "failed": "❌ 失败", "needs_action": "⚠️ 需处理", "unknown": "⏳ 待确认", "expired": "⌛ 过期"}[r.State]; s != "" {

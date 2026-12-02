@@ -128,7 +128,7 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
 
 function AttentionAccounts({ sites }: { sites: SiteView[] }) {
   const ui = useControls()
-  const rows = sites.flatMap(site => site.accounts.filter(account => needsAttention(site.today[account.account_id])).map(account => ({ site, account })))
+  const rows = sites.flatMap(site => site.accounts.filter(account => needsAttention(site.today[account.account_id]) && !site.today_retries?.[account.account_id]).map(account => ({ site, account })))
   return <section className="panel attention-panel">
     <PanelHead title={`需处理 · ${rows.length}`} icon={CircleAlert} />
     {rows.length === 0 ? <p className="panel-note">今天没有需要处理的账号。</p> : <ul>

@@ -10,7 +10,7 @@ import {
   LoaderCircle,
   RotateCw,
 } from 'lucide-react'
-import { api, challengeKinds, clock, completed, formatUSD, message, resultLabel, running } from './api'
+import { api, canRetry, challengeKinds, clock, completed, formatUSD, message, networkCauses, resultLabel, retrying, running } from './api'
 import type { Attempt, Page, Run, SiteView } from './api'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
@@ -54,7 +54,7 @@ function RunTable({ items, sites, open }: { items: Run[]; sites: SiteView[]; ope
       const cells: Record<typeof historyColumns[number], ReactNode> = {
         '业务日期': <span className="numeric">{run.target_day}</span>,
         '站点 / 账号': <><strong>{run.account_name}</strong><small>{names.get(run.site_id)}</small></>,
-        '签到状态': <><StateTag value={run.state} />{run.challenge && <small>{challengeKinds[run.challenge]}</small>}</>,
+        '签到状态': <><StateTag value={run.state} />{retrying(run) && <small>等待重试：{clock(run.next_try_at!, run.timezone, true)}</small>}{run.challenge && <small>{challengeKinds[run.challenge]}</small>}</>,
         '触发方式': run.first_trigger === 'manual' ? '手动' : '定时',
         '签到奖励': <span className="numeric">{reward(run)}</span>,
         '详情': <Button variant="ghost" size="inline" onClick={() => open(run.run_id)}>详情<ChevronRight size={14} /></Button>,
@@ -85,7 +85,7 @@ export function History() {
   usePolling(async signal => {
     const data = await api<Page>('/runs?' + query, 'GET', undefined, signal)
     if (!signal.aborted) { setResult({ criteria, query, data }); setFailure(null) }
-    return data.items.some(run => running(run.state)) ? 5000 : 60000
+    return data.items.some(run => running(run.state) || retrying(run)) ? 5000 : 60000
   }, [query, revision, reload], { onError: err => setFailure({ query, text: message(err) }) })
   return <>
     <PageHead title="执行记录" sub="按业务日期查询签到结果，查看每个任务的请求与回执">
@@ -164,6 +164,20 @@ export function RunDetail({
       setBusy(false)
     }
   }
+  async function retry() {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api<Run>(path + '/retry', 'POST')
+      setRun(result)
+      setReload(n => n + 1)
+      changed()
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <Modal
       title={'任务 #' + id}
@@ -180,6 +194,7 @@ export function RunDetail({
                 <dt>结果</dt>
                 <dd>
                   <StateTag value={run.state} />
+                  {retrying(run) && <span> 等待重试</span>}
                 </dd>
               </div>
               <div>
@@ -202,6 +217,7 @@ export function RunDetail({
                   <dd>{clock(run.next_try_at, run.timezone, true)}</dd>
                 </div>
               )}
+              {run.retry_not_before && <div><dt>原站要求等待至</dt><dd>{clock(run.retry_not_before, run.timezone, true)}</dd></div>}
               {run.remote_day && (
                 <div>
                   <dt>回执日期</dt>
@@ -209,6 +225,9 @@ export function RunDetail({
                 </div>
               )}
             </dl>
+            {run.site_kind === 'custom-http' && <p className="hint">
+              已执行 {run.execution_count ?? 0} 次。{retrying(run) ? `本轮失败 ${run.retry_count ?? 0} 次，到期后重新执行签到流程。` : run.state === 'failed' ? '自动重试已停止，可检查原因后重新签到。' : ''}
+            </p>}
             {challenge && lastAction && <p className="hint">
               {run.site_kind === 'anyrouter' && <>
                 {challenge === 'Turnstile' ? 'Turnstile 验证尚未完成。' : `${lastAction.endpoint === '/api/user/self' ? '读取账号资料' : attemptName(run, lastAction)}时遇到原站浏览器验证（${challenge}）。`}
@@ -216,7 +235,7 @@ export function RunDetail({
               </>}
               请使用「{run.account_name}」打开原站，核实 {run.target_day} 的签到记录。如仍待签到，请在原站完成验证与签到。
               {run.receipt_only ? '该站点仅提供签到回执。' : '在原站处理后可返回这里点击「只读核对」。'}</p>}
-            {!challenge && run.receipt_only && !completed(run.state) && <p className="hint">该站点仅提供签到回执，请在原站查看当天的签到记录。</p>}
+            {!challenge && run.receipt_only && !completed(run.state) && <p className="hint">该站点未配置状态查询，重试时会再次发送签到请求。</p>}
             {dateMessage && <p className="hint">请核对站点时区与原站的换日时间。原站出现目标日签到记录后，点击「只读核对」即可更新此任务。</p>}
             {!!run.verification_tasks?.length && <>
               <h3 className="attempt-heading">Turnstile 验证任务</h3>
@@ -246,13 +265,16 @@ export function RunDetail({
                     <div>
                       <strong>
                         {attemptName(run, a)}
+                        {a.execution_no ? ` · 第 ${a.execution_no} 次执行` : ''}
                       </strong>
                       <small>
                         {a.endpoint && <>{a.method || (a.step === 'submit' ? 'POST' : 'GET')} {a.endpoint} · </>}
+                        {a.trigger_mode && <>{({ auto: '自动', manual: '手动', verify: '只读核对' } as Record<string, string>)[a.trigger_mode] ?? a.trigger_mode} · </>}
                         {clock(a.started_at, run.timezone, true)} · 凭据 v{a.credential_version}
                         {a.http_status ? ' · HTTP ' + a.http_status : ''}
                       </small>
                       {a.detail && <small>{a.detail}</small>}
+                      {a.network_cause && <small>{networkCauses[a.network_cause] ?? '网络传输失败'}</small>}
                     </div>
                     <span>{a.finished_at ? resultLabel(a.result_code, a.challenge, run.site_kind) : '进行中'}</span>
                   </li>
@@ -276,6 +298,9 @@ export function RunDetail({
             {busy ? <LoaderCircle className="spin" /> : <RotateCw />}只读核对
           </Button>
         )}
+        {run && canRetry(run) && <Button variant="default" disabled={busy} onClick={retry}>
+          {busy ? <LoaderCircle className="spin" /> : <RotateCw />}重新签到
+        </Button>}
       </footer>
     </Modal>
   )
@@ -308,6 +333,7 @@ export function BatchResult({ id, close }: { id: string; close: () => void }) {
               {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · {reward(r)}</small>}
             </span>
             <StateTag value={r.state} />
+            {retrying(r) && <small>等待重试</small>}
             <ChevronRight size={15} />
           </Button>
         ))}

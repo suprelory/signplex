@@ -63,7 +63,7 @@ func TestAnyRouterV9MigrationPreservesBothSiteTypes(t *testing.T) {
 	if kind != "sub2api" || other != "new-api" || !bytes.Equal(box, got) || due != 1234 || rules != `{"status_path":"/status"}` || cfgRev != 3 || sessionRev != 7 || reward != "0" {
 		t.Fatal("v9 records changed")
 	}
-	if err = s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 23 {
+	if err = s.DB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 24 {
 		t.Fatal(version, err)
 	}
 	if err = s.DB.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&version); err != nil || version != 0 {
@@ -101,7 +101,7 @@ func TestAnyRouterV22CleanupPreservesOtherAccounts(t *testing.T) {
 	}
 	defer upgraded.DB.Close()
 	var n int
-	if err := upgraded.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 23 {
+	if err := upgraded.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 24 {
 		t.Fatal(n, err)
 	}
 	if err := upgraded.DB.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='anyrouter_checkin_configs'").Scan(&n); err != nil || n != 0 {

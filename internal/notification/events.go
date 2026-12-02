@@ -142,6 +142,7 @@ func (m Manager) TestChannel(ctx context.Context, id string) (delivery string, e
 type change struct {
 	id, run, at           int64
 	state, reason, remote string
+	next                  *int64
 }
 
 // Materialize consumes changes and closes summaries atomically. No network I/O is
@@ -160,14 +161,14 @@ func (m Manager) Materialize(ctx context.Context) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET state='canceled',finished_at=?,last_error_code='dependency_failed' WHERE state IN ('pending','retry_wait') AND depends_on IN (SELECT id FROM notification_deliveries WHERE state IN ('failed','canceled'))`, now); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,run_id,state,reason,remote_day,occurred_at FROM notification_run_changes WHERE processed_at IS NULL ORDER BY id LIMIT 1000`)
+		rows, err := tx.QueryContext(ctx, `SELECT id,run_id,state,reason,remote_day,occurred_at,next_try_at FROM notification_run_changes WHERE processed_at IS NULL ORDER BY id LIMIT 1000`)
 		if err != nil {
 			return err
 		}
 		var changes []change
 		for rows.Next() {
 			var c change
-			if err = rows.Scan(&c.id, &c.run, &c.state, &c.reason, &c.remote, &c.at); err != nil {
+			if err = rows.Scan(&c.id, &c.run, &c.state, &c.reason, &c.remote, &c.at, &c.next); err != nil {
 				rows.Close()
 				return err
 			}
@@ -183,7 +184,7 @@ func (m Manager) Materialize(ctx context.Context) error {
 				return err
 			}
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT id,trigger FROM notification_batches b WHERE closed_at IS NULL AND (first_pass_at IS NOT NULL OR deadline_at<=?) AND NOT EXISTS(SELECT 1 FROM notification_run_changes c JOIN notification_batch_members m ON m.run_id=c.run_id WHERE m.batch_id=b.id AND c.processed_at IS NULL) AND (deadline_at<=? OR NOT EXISTS(SELECT 1 FROM notification_batch_members m JOIN runs r ON r.id=m.run_id WHERE m.batch_id=b.id AND (r.lease_id IS NOT NULL OR r.state IN ('pending','checking','submitting','verifying')))) ORDER BY created_at LIMIT 100`, now, now)
+		rows, err = tx.QueryContext(ctx, `SELECT id,trigger FROM notification_batches b WHERE closed_at IS NULL AND (first_pass_at IS NOT NULL OR deadline_at<=?) AND NOT EXISTS(SELECT 1 FROM notification_run_changes c JOIN notification_batch_members m ON m.run_id=c.run_id WHERE m.batch_id=b.id AND c.processed_at IS NULL) AND (deadline_at<=? OR NOT EXISTS(SELECT 1 FROM notification_batch_members m JOIN runs r ON r.id=m.run_id WHERE m.batch_id=b.id AND (r.lease_id IS NOT NULL OR r.state IN ('pending','checking','submitting','verifying') OR (r.state='failed' AND r.next_try_at IS NOT NULL)))) ORDER BY created_at LIMIT 100`, now, now)
 		if err != nil {
 			return err
 		}
@@ -264,9 +265,10 @@ func consumeChange(ctx context.Context, tx *sql.Tx, c change, now int64) error {
 		return err
 	}
 	r.State, r.Reason, r.RemoteDay = c.state, c.reason, c.remote
+	r.NextTry = c.next
 	complete := runresult.Complete(r.State)
-	paused := (r.State == "unknown" || r.State == "needs_action") && r.Reason == "paused"
-	abnormal := !complete && !paused && (r.State == "unknown" || r.State == "needs_action" || r.State == "failed" || r.State == "expired" || (r.Kind == "new-api" && r.RemoteDay != "" && r.RemoteDay != r.Day))
+	paused := (r.State == "unknown" || r.State == "needs_action" || r.State == "failed") && r.Reason == "paused"
+	abnormal := !complete && !paused && !r.retrying() && (r.State == "unknown" || r.State == "needs_action" || r.State == "failed" || r.State == "expired" || (r.Kind == "new-api" && r.RemoteDay != "" && r.RemoteDay != r.Day))
 	event := ""
 	if abnormal && !open {
 		open = true
@@ -318,7 +320,7 @@ func consumeChange(ctx context.Context, tx *sql.Tx, c change, now int64) error {
 }
 
 func batchRuns(ctx context.Context, tx *sql.Tx, batch string) ([]RunView, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT m.display_snapshot,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.reward_value,COALESCE(r.reward_source,''),m.signed_in_batch FROM notification_batch_members m JOIN runs r ON r.id=m.run_id WHERE m.batch_id=? ORDER BY r.id`, batch)
+	rows, err := tx.QueryContext(ctx, `SELECT m.display_snapshot,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.reward_value,COALESCE(r.reward_source,''),m.signed_in_batch,r.next_try_at FROM notification_batch_members m JOIN runs r ON r.id=m.run_id WHERE m.batch_id=? ORDER BY r.id`, batch)
 	if err != nil {
 		return nil, err
 	}
@@ -330,13 +332,15 @@ func batchRuns(ctx context.Context, tx *sql.Tx, batch string) ([]RunView, error)
 		var quota *int64
 		var value *string
 		var newly bool
-		if err = rows.Scan(&raw, &state, &reason, &remote, &quota, &value, &source, &newly); err != nil {
+		var next *int64
+		if err = rows.Scan(&raw, &state, &reason, &remote, &quota, &value, &source, &newly, &next); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal([]byte(raw), &r); err != nil {
 			return nil, err
 		}
 		r.State, r.Reason, r.RemoteDay, r.RewardValue, r.RewardSource, r.quota, r.newly = state, reason, remote, value, source, quota, newly
+		r.NextTry = next
 		if r.Kind == "new-api" && runresult.Complete(r.State) && r.quota != nil && r.RewardValue == nil {
 			r.RewardValue = new(strconv.FormatInt(*r.quota, 10))
 			r.RewardSource = "quota"

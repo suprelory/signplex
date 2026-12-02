@@ -102,6 +102,7 @@ export interface SiteView extends Site {
   accounts: Account[]
   today: Record<string, string>
   today_run_ids?: Record<string, number>
+  today_retries?: Record<string, number>
 }
 export interface DayActivity {
   total: number
@@ -142,6 +143,10 @@ export interface ProxyTestResult {
   duration_ms: number
 }
 export interface Attempt {
+  execution_no?: number
+  trigger_mode?: string
+  config_revision?: number
+  network_cause?: string
   method: string
   detail?: string
   challenge?: string
@@ -157,6 +162,9 @@ export interface Run {
   reward_source?: 'receipt' | 'status' | 'quota_usd' | 'current_rate_usd' | 'quota' | 'custom_raw' | 'custom_usd'
   receipt_only?: boolean
   submit_attempted?: boolean
+  execution_count?: number
+  retry_count?: number
+  retry_not_before?: number
   site_kind: Site['kind']
   reward_value: string | null
   run_id: number
@@ -242,6 +250,13 @@ export const needsAttention = (state?: string) =>
   state === 'failed' || state === 'needs_action' || state === 'unknown' || state === 'expired'
 export const running = (state?: string) =>
   state === 'pending' || state === 'checking' || state === 'submitting' || state === 'verifying'
+export const retrying = (run: Run) => run.site_kind === 'custom-http' && run.state === 'failed' && run.next_try_at != null
+export const canRetry = (run: Run, now = Date.now()) => run.site_kind === 'custom-http' && !completed(run.state) && !running(run.state) &&
+  new Intl.DateTimeFormat('en-CA', { timeZone: run.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now)) === run.target_day
+export const networkCauses: Record<string, string> = {
+  timeout: '请求超时', dns_error: 'DNS 解析失败', tls_error: 'TLS 握手或证书校验失败',
+  connect_error: '无法建立连接', connection_closed: '连接提前关闭', canceled: '请求已取消', proxy_auth: '代理认证失败', network: '网络传输失败',
+}
 export function eligible(site: SiteView) {
   return site.accounts.filter((a) => site.enabled && a.enabled)
 }
@@ -344,7 +359,8 @@ export const challengeKinds: Record<string, string> = {
   cloudflare: 'Cloudflare', turnstile: 'Turnstile', acw_sc__v2: 'acw_sc__v2', captcha: 'CAPTCHA',
 }
 export function resultLabel(code?: string, challenge?: string, siteKind?: Site['kind']) {
-  if (code === 'no_record' && siteKind === 'custom-http') return '状态字段匹配了当时配置的未签值'
+  if (code === 'no_record' && siteKind === 'custom-http') return '状态查询显示未签到'
+  if (code === 'business_error' && siteKind === 'custom-http') return '签到回执未满足成功条件'
   if (code === 'interaction_required' && challenge === 'turnstile') return '需要交互验证（Turnstile）'
   return code === 'interaction_required' && challenge && challengeKinds[challenge]
     ? label(code) + '（' + challengeKinds[challenge] + ' 验证特征）'

@@ -83,6 +83,9 @@ var historyCleanupMigration string
 //go:embed migrations/023_anyrouter_access_token.sql
 var anyrouterAccessTokenMigration string
 
+//go:embed migrations/024_custom_http_retries.sql
+var customHTTPRetriesMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Vault *secret.Vault
@@ -272,7 +275,12 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, anyrouterAccessTokenMigration); err != nil {
 			return nil, err
 		}
+		fallthrough
 	case 23:
+		if _, err = tx.ExecContext(ctx, customHTTPRetriesMigration); err != nil {
+			return nil, err
+		}
+	case 24:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

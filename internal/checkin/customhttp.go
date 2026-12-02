@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
-	"reflect"
 	"time"
 
 	"signplex/internal/checkinrule"
@@ -23,21 +21,6 @@ func customPrepare(ctx context.Context, j claim, values map[string]string, r cus
 	return req, nil
 }
 
-func customStatusRule(snapshot, current *customhttp.Config) checkinrule.StatusRule {
-	saved := snapshot.Status
-	if current == nil || current.Status == nil || !maps.Equal(snapshot.Headers, current.Headers) {
-		return saved.Rule
-	}
-	// Accept corrected match values only for the same field in the same
-	// authenticated status query, with the same success and business-date checks.
-	live := current.Status
-	if live.Rule.Field == saved.Rule.Field && live.DateField == saved.DateField &&
-		reflect.DeepEqual(live.Request, saved.Request) && reflect.DeepEqual(live.Success, saved.Success) {
-		return live.Rule
-	}
-	return saved.Rule
-}
-
 func (w Runner) customStatus(ctx context.Context, j claim, c *customhttp.Client, values map[string]string, loc *time.Location) (checkinrule.Status, *outbound.Failure) {
 	cfg := j.site.CustomHTTP.Status
 	req, f := customPrepare(ctx, j, values, cfg.Request)
@@ -49,8 +32,7 @@ func (w Runner) customStatus(ctx context.Context, j claim, c *customhttp.Client,
 	if f != nil {
 		return checkinrule.Status{HTTP: r.HTTP}, f
 	}
-	rule := customStatusRule(j.site.CustomHTTP, j.liveCustomHTTP)
-	state, f := rule.Read(r, cfg.Success, cfg.DateField, cfg.RewardField, j.Day, start, w.Now().In(loc).Format(time.DateOnly))
+	state, f := cfg.Rule.Read(r, cfg.Success, cfg.DateField, cfg.RewardField, j.Day, start, w.Now().In(loc).Format(time.DateOnly))
 	state.Reward = customhttp.SafeValue(state.Reward, values)
 	return state, f
 }
@@ -78,8 +60,7 @@ func (w Runner) finishCustomHTTP(ctx context.Context, j claim, o result, c *cust
 	if e != nil || current.ConfigRevision != j.site.ConfigRevision {
 		return run, err
 	}
-	// Verification can use an older request snapshot. Do not use its balance
-	// template after the site configuration has changed.
+	// Do not use this execution's balance template after a configuration edit.
 	currentRules, _ := json.Marshal(current.CustomHTTP)
 	snapshotRules, _ := json.Marshal(j.site.CustomHTTP)
 	if string(currentRules) != string(snapshotRules) {
@@ -110,9 +91,6 @@ func (w Runner) finishCustomHTTP(ctx context.Context, j claim, o result, c *cust
 
 func (w Runner) processCustomHTTP(ctx context.Context, j claim) (Run, error) {
 	cfg := j.site.CustomHTTP
-	if j.version != nil && *j.version != j.account.Version {
-		return w.finish(ctx, j, result{state: "unknown", reason: "credential_changed"})
-	}
 	values, err := w.CustomCredentials(j.account)
 	if err != nil {
 		return w.finish(ctx, j, w.readFailure(j, &outbound.Failure{Code: "credential_unreadable"}))
@@ -134,21 +112,14 @@ func (w Runner) processCustomHTTP(ctx context.Context, j claim) (Run, error) {
 		}
 		statusHTTP = state.HTTP
 		if state.Signed {
-			status := "already_signed"
-			if j.version != nil && !j.duplicate {
-				status = "confirmed"
-				if j.accepted {
-					status = "signed"
-				}
-			}
 			reward, source := customReward(cfg.Reward, state.Reward)
-			return w.finishCustomHTTP(ctx, j, result{state: status, day: state.Day, http: state.HTTP, rewardValue: reward, rewardSource: source}, c, values)
+			return w.finish(ctx, j, result{state: "already_signed", day: state.Day, http: state.HTTP, rewardValue: reward, rewardSource: source})
 		}
 		if j.verify {
 			return w.finish(ctx, j, w.readFailure(j, &outbound.Failure{Code: "no_record", HTTP: state.HTTP}))
 		}
 	} else if j.verify {
-		return w.finish(ctx, j, result{state: "unknown", reason: "receipt_only"})
+		return w.finish(ctx, j, w.customFailure(j, &outbound.Failure{Code: "receipt_only"}))
 	}
 
 	// Render before crossing the durable submit boundary. This also validates
@@ -194,74 +165,38 @@ func (w Runner) processCustomHTTP(ctx context.Context, j claim) (Run, error) {
 		return Run{}, err
 	}
 	if blocked.state != "" {
-		return w.finish(ctx, j, blocked)
+		return w.finish(ctx, j, w.customFailure(j, &outbound.Failure{Code: blocked.reason}))
 	}
 	if w.Now().In(loc).Format(time.DateOnly) != j.Day {
-		return w.finish(ctx, j, result{state: "expired", reason: "past_day", clearSubmit: true})
+		return w.finish(ctx, j, w.customFailure(j, &outbound.Failure{Code: "past_day"}))
 	}
 	r, f := c.Send(req, true)
-	if f != nil && f.HTTP == 0 && f.Code == "settings_unavailable" {
-		o := w.readFailure(j, f)
-		o.clearSubmit = true
-		return w.finish(context.WithoutCancel(ctx), j, o)
-	}
-	o := result{state: "verifying", http: r.HTTP}
 	duplicate := (f == nil || r.HTTP == 409 && f.Code == "http_error") && checkinrule.Matches(r.Data, cfg.Submit.Duplicate)
 	accepted := f == nil && checkinrule.Matches(r.Data, &cfg.Submit.Success)
 	if accepted && duplicate {
-		accepted, duplicate = false, false
-		f = &outbound.Failure{Code: "custom_response_conflict", HTTP: r.HTTP}
-	}
-	if f == nil || duplicate {
-		value := outbound.TurnstileSafeValue(req.Context(), customhttp.SafeValue(checkinrule.Reward(r.Data, cfg.Submit.RewardField), values))
-		o.rewardValue, o.rewardSource = customReward(cfg.Reward, value)
-		dateOK := w.Now().In(loc).Format(time.DateOnly) == j.Day
-		if cfg.Submit.DateField != "" {
-			day, _ := checkinrule.Field(r.Data, cfg.Submit.DateField)
-			dateOK = day == j.Day
-		}
-		if !dateOK {
-			accepted, duplicate = false, false
-			o.rewardValue = nil
-			o.reason = "date_mismatch"
-		} else if duplicate {
-			o.reason = "duplicate"
-		} else if accepted {
-			o.accepted = true
-			o.reason = "accepted"
-		} else {
-			o.reason = "submit_unconfirmed"
-		}
+		return w.finish(context.WithoutCancel(ctx), j, w.customFailure(j, &outbound.Failure{Code: "custom_response_conflict", HTTP: r.HTTP}))
 	}
 	if f != nil && !duplicate {
-		o.reason, o.challenge, o.network = f.Code, f.Challenge, f.Network
-		if f.NeedsAction() || f.Code == "forbidden" || f.Code == "custom_response_conflict" {
-			o.state = "unknown"
-		}
-		if f.RetryAfter > 0 {
-			o.next = new(w.Now().Add(f.RetryAfter).Unix())
-		}
+		return w.finish(context.WithoutCancel(ctx), j, w.customFailure(j, f))
 	}
-	// Only persist a reward that accompanied a trusted acceptance/duplicate.
 	if !accepted && !duplicate {
-		o.rewardValue = nil
+		return w.finish(context.WithoutCancel(ctx), j, w.customFailure(j, &outbound.Failure{Code: "business_error", HTTP: r.HTTP}))
 	}
-	if cfg.Status == nil {
-		switch {
-		case accepted:
-			o.state, o.reason, o.day = "signed", "", j.Day
-		case duplicate:
-			o.state, o.day = "already_signed", j.Day
-		default:
-			o.state, o.next = "unknown", nil
-		}
-		return w.finishCustomHTTP(context.WithoutCancel(ctx), j, o, c, values)
+	dateOK := w.Now().In(loc).Format(time.DateOnly) == j.Day
+	if cfg.Submit.DateField != "" {
+		day, _ := checkinrule.Field(r.Data, cfg.Submit.DateField)
+		dateOK = day == j.Day
 	}
-	run, err := w.finish(context.WithoutCancel(ctx), j, o)
-	if err != nil || run.State != "verifying" || o.next != nil || ctx.Err() != nil {
-		return run, err
+	if !dateOK {
+		return w.finish(context.WithoutCancel(ctx), j, w.customFailure(j, &outbound.Failure{Code: "date_mismatch", HTTP: r.HTTP}))
 	}
-	return w.process(ctx, j.ID, "auto", nil, &j)
+	value := outbound.TurnstileSafeValue(req.Context(), customhttp.SafeValue(checkinrule.Reward(r.Data, cfg.Submit.RewardField), values))
+	reward, source := customReward(cfg.Reward, value)
+	o := result{state: "signed", accepted: accepted, day: j.Day, http: r.HTTP, rewardValue: reward, rewardSource: source}
+	if duplicate {
+		o.state, o.reason = "already_signed", "duplicate"
+	}
+	return w.finishCustomHTTP(context.WithoutCancel(ctx), j, o, c, values)
 }
 
 func (w Runner) testCustomHTTP(ctx context.Context, s service.Site, a service.Account, route outbound.Route) (AccountTest, error) {

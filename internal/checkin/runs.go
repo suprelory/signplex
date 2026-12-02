@@ -47,7 +47,10 @@ type Run struct {
 	NewlySigned       bool               `json:"newly_signed,omitempty"`
 
 	// A submission registered before a crash may already have reached the site.
-	SubmitAttempted bool `json:"submit_attempted,omitempty"`
+	SubmitAttempted bool   `json:"submit_attempted,omitempty"`
+	ExecutionCount  int    `json:"execution_count,omitempty"`
+	RetryCount      int    `json:"retry_count,omitempty"`
+	RetryNotBefore  *int64 `json:"retry_not_before,omitempty"`
 
 	retries        int
 	version        *int
@@ -60,31 +63,38 @@ type Run struct {
 	justSucceeded  bool // This invocation committed signed/confirmed for the current credentials.
 }
 type Attempt struct {
-	Method    string `json:"method"`
-	Detail    string `json:"detail,omitempty"`
-	Challenge string `json:"challenge,omitempty"`
-	Endpoint  string `json:"endpoint,omitempty"`
-	Step      string `json:"step"`
-	Version   int    `json:"credential_version"`
-	Start     int64  `json:"started_at"`
-	End       *int64 `json:"finished_at"`
-	HTTP      *int   `json:"http_status"`
-	Code      string `json:"result_code,omitempty"`
+	ExecutionNo    int    `json:"execution_no,omitempty"`
+	TriggerMode    string `json:"trigger_mode,omitempty"`
+	ConfigRevision *int   `json:"config_revision,omitempty"`
+	NetworkCause   string `json:"network_cause,omitempty"`
+	Method         string `json:"method"`
+	Detail         string `json:"detail,omitempty"`
+	Challenge      string `json:"challenge,omitempty"`
+	Endpoint       string `json:"endpoint,omitempty"`
+	Step           string `json:"step"`
+	Version        int    `json:"credential_version"`
+	Start          int64  `json:"started_at"`
+	End            *int64 `json:"finished_at"`
+	HTTP           *int   `json:"http_status"`
+	Code           string `json:"result_code,omitempty"`
 }
 
 const selectRun = `SELECT r.id,a.site_id,a.id,a.name,r.target_day,r.timezone,r.first_trigger,r.state,COALESCE(r.reason,''),COALESCE(r.remote_day,''),r.reward_quota,r.next_try_at,r.retry_count,r.submit_version,r.duplicate_reply,r.lease_until,
 s.kind, CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN r.reward_value END,r.submit_ack,r.receipt_quota,
 CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN COALESCE(r.reward_source,'') ELSE '' END,
-(s.kind='custom-http' AND json_extract(CASE WHEN r.submit_version IS NULL THEN h.config ELSE r.verify_config END,'$.status') IS NULL),
+(s.kind='custom-http' AND json_extract(h.config,'$.status') IS NULL),
 s.base_url,COALESCE(a.proxy_id,s.proxy_id,''),
 COALESCE(CASE WHEN r.state NOT IN ('signed','confirmed','already_signed') THEN
- (SELECT challenge FROM attempts WHERE run_id=r.id AND result_code=r.reason ORDER BY id DESC LIMIT 1) END,'')
+ (SELECT challenge FROM attempts WHERE run_id=r.id AND result_code=r.reason ORDER BY id DESC LIMIT 1) END,''),
+r.execution_count,r.retry_not_before,(r.submit_version IS NOT NULL OR (s.kind='custom-http' AND EXISTS(SELECT 1 FROM attempts WHERE run_id=r.id AND step='submit')))
 FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
 LEFT JOIN custom_http_checkin_configs h ON h.site_id=s.id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
-	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.receiptQuota, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID, &r.Challenge)
-	r.SubmitAttempted = r.version != nil
+	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.receiptQuota, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID, &r.Challenge, &r.ExecutionCount, &r.RetryNotBefore, &r.SubmitAttempted)
+	if r.SiteKind == "custom-http" {
+		r.RetryCount = r.retries
+	}
 	if err == nil && r.SiteKind == "new-api" && r.Complete() && r.Reward != nil && r.RewardValue == nil {
 		r.RewardValue, r.RewardSource = new(strconv.FormatInt(*r.Reward, 10)), "quota"
 		if *r.Reward == 0 {
@@ -206,14 +216,14 @@ func (w Runner) History(ctx context.Context, site, account, day string, id int64
 		if len(out) == 0 {
 			return nil, sql.ErrNoRows
 		}
-		rows, err := w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,''),COALESCE(response_detail,''),COALESCE(method,CASE WHEN step='submit' THEN 'POST' ELSE 'GET' END) FROM attempts WHERE run_id=? ORDER BY id", id)
+		rows, err := w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,''),COALESCE(response_detail,''),COALESCE(method,CASE WHEN step='submit' THEN 'POST' ELSE 'GET' END),execution_no,trigger_mode,config_revision,COALESCE(network_cause,'') FROM attempts WHERE run_id=? ORDER BY id", id)
 		if err != nil {
 			return nil, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var a Attempt
-			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code, &a.Endpoint, &a.Challenge, &a.Detail, &a.Method); err != nil {
+			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code, &a.Endpoint, &a.Challenge, &a.Detail, &a.Method, &a.ExecutionNo, &a.TriggerMode, &a.ConfigRevision, &a.NetworkCause); err != nil {
 				return nil, err
 			}
 			out[0].Attempts = append(out[0].Attempts, a)
@@ -420,7 +430,7 @@ func (w Runner) due(ctx context.Context) (items []item, err error) {
 			}
 		}
 		rows, x = tx.QueryContext(ctx, `SELECT r.id,a.site_id FROM runs r JOIN accounts a ON r.account_id=a.id JOIN sites s ON a.site_id=s.id
-WHERE a.enabled AND s.enabled AND r.state IN ('pending','checking','submitting','verifying') AND COALESCE(r.lease_until,0)<=? AND COALESCE(r.next_try_at,0)<=? ORDER BY r.id`, now.Unix(), now.Unix())
+WHERE a.enabled AND s.enabled AND (r.state IN ('pending','checking','submitting','verifying') OR (s.kind='custom-http' AND r.state='failed' AND r.next_try_at IS NOT NULL)) AND COALESCE(r.lease_until,0)<=? AND COALESCE(r.next_try_at,0)<=? ORDER BY r.id`, now.Unix(), now.Unix())
 		if x != nil {
 			return x
 		}

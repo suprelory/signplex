@@ -156,7 +156,7 @@ export function CustomHTTPFields({ config }: { config?: CustomHTTPConfig }) {
         <div className="rule-pair"><label className="field">已签值<Input name="custom_signed" required defaultValue={JSON.stringify(config?.status?.rule.signed_value ?? true)} /></label><label className="field">未签值<Input name="custom_unsigned" required defaultValue={JSON.stringify(config?.status?.rule.unsigned_value ?? false)} /></label></div>
         <label className="field">日期字段（可选）<Input name="custom_status_date" defaultValue={config?.status?.date_field} placeholder="data.date" /><small>字段值为 YYYY-MM-DD；留空只支持当天状态。</small></label>
         <label className="field">查询奖励字段（可选）<Input name="custom_status_reward" defaultValue={config?.status?.reward_field} placeholder="data.reward_today" /></label>
-      </> : <p className="hint">按提交回执确认。结果不明时需在原站核实；测试连接只检查本地配置。</p>}
+      </> : <p className="hint">按提交回执确认。失败重试时再次发送签到请求；测试连接只检查本地配置。</p>}
     </fieldset>
     <fieldset><legend>执行签到</legend>
       <RequestFields name="custom_submit" submit value={config?.submit.request} />

@@ -62,7 +62,8 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => {
     async poll(signal, manualRun = false) {
       await load(true, signal)
       const activeRun = get().data?.sites.some(site => Object.values(site.today).some(running))
-      return manualRun || activeRun ? 4000 : 60000
+      const waitingRetry = get().data?.sites.some(site => Object.keys(site.today_retries ?? {}).length > 0)
+      return manualRun || activeRun ? 4000 : waitingRetry ? 15000 : 60000
     },
     cancelRefresh,
     reset(authenticated = false) {

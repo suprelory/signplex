@@ -105,3 +105,56 @@ func TestCustomHTTPWebConfigurationAndEncryptedCredentials(t *testing.T) {
 		t.Fatal("retained old optional secret", err)
 	}
 }
+
+func TestCustomHTTPRetryAPIWithoutStatusQuery(t *testing.T) {
+	var submissions atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			t.Error("unexpected read without configured status query")
+		}
+		if submissions.Add(1) == 1 {
+			w.WriteHeader(503)
+			io.WriteString(w, `{}`)
+			return
+		}
+		io.WriteString(w, `{"success":true,"reward":150000}`)
+	}))
+	defer upstream.Close()
+	runner := testRunner(t)
+	call := credentialRequest(t, New(runner, ""))
+	var site service.Site
+	call("POST", "/sites", fmt.Sprintf(`{"name":"retry","base_url":%q,"kind":"custom-http","timezone":"UTC","default_cron":"0 0 1 1 *","allow_http":true,"custom_http":{"credential_fields":[],"submit":{"request":{"path":"/sign"},"success":{"field":"success","value":true},"reward_field":"reward"},"reward":{"unit":"raw"}}}`, upstream.URL), 201, &site)
+	var a service.Account
+	path := "/sites/" + site.ID + "/accounts"
+	call("POST", path, `{"name":"A","custom_credentials":{}}`, 201, &a)
+	batch := finishRun(t, call, path+"/"+a.ID)
+	if len(batch.Accounts) != 1 || batch.Accounts[0].State != "failed" || batch.Accounts[0].NextTry == nil {
+		t.Fatal(batch)
+	}
+	runPath := fmt.Sprintf("/runs/%d", batch.Accounts[0].ID)
+	var run checkin.Run
+	call("POST", runPath+"/verify", "", 200, &run)
+	if run.State != "failed" || run.NextTry == nil || submissions.Load() != 1 {
+		t.Fatal("inspection changed retry plan", run)
+	}
+	var snapshot overview
+	call("GET", "/overview", "", 200, &snapshot)
+	if snapshot.Sites[0].TodayRetries[a.ID] != *run.NextTry || snapshot.Activity[6].Failed != 0 {
+		t.Fatal("retry reported as final failure", snapshot)
+	}
+	call("POST", runPath+"/retry", "", 200, &run)
+	if run.State != "signed" || run.ExecutionCount != 2 || run.NextTry != nil || submissions.Load() != 2 {
+		t.Fatal(run)
+	}
+	call("GET", runPath, "", 200, &run)
+	if len(run.Attempts) != 5 || run.Attempts[4].ExecutionNo != 2 || run.Attempts[4].TriggerMode != "manual" {
+		t.Fatal("retry history incomplete", run)
+	}
+	run = checkin.Run{}
+	call("POST", runPath+"/retry", "", 200, &run)
+	if submissions.Load() != 2 || run.NewlySigned {
+		t.Fatal("success was resubmitted", run)
+	}
+	call("POST", "/runs/0/retry", "", 400, nil)
+	call("POST", "/runs/99999/retry", "", 404, nil)
+}

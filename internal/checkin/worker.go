@@ -50,11 +50,11 @@ type claim struct {
 	verify           bool
 	started          time.Time
 	anyRouterSession *service.AnyRouterSession
-	liveCustomHTTP   *customhttp.Config // Current rules alongside the submission snapshot.
 	agent            *service.AgentSession
 	loginSnapshot    service.LoginSnapshot
 	loginStarted     int64
 	readEndpoint     string
+	triggerMode      string
 }
 
 func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err error) {
@@ -69,8 +69,11 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		if j.Complete() || j.leaseUntil != nil && *j.leaseUntil > now.Unix() {
 			return nil
 		}
+		if j.SiteKind == customhttp.Kind {
+			return w.claimCustomHTTP(ctx, tx, &j, mode)
+		}
 		// A submitted run can recheck an unsigned status during the local retry delay.
-		manualRecheck := mode != "auto" && (j.SiteKind == customhttp.Kind || j.SiteKind == "new-api" || j.SiteKind == anyrouter.Kind) && j.SubmitAttempted && j.Reason == "no_record"
+		manualRecheck := mode != "auto" && (j.SiteKind == "new-api" || j.SiteKind == anyrouter.Kind) && j.SubmitAttempted && j.Reason == "no_record"
 		if !manualRecheck && j.NextTry != nil && *j.NextTry > now.Unix() {
 			return nil
 		}
@@ -94,16 +97,12 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		}
 		past := now.In(loc).Format(time.DateOnly) != j.Day
 		j.verify = mode == "verify" || j.State == "submitting" || j.State == "verifying" || j.State == "unknown" || j.State == "expired" || j.version != nil
-		if (j.site.Kind == sub2api.Kind || j.site.Kind == customhttp.Kind) && j.version != nil {
+		if j.site.Kind == sub2api.Kind && j.version != nil {
 			var snapshot []byte
 			if x = tx.QueryRowContext(ctx, "SELECT verify_config FROM runs WHERE id=?", id).Scan(&snapshot); x != nil {
 				return x
 			}
 			var config any = &j.site.Sub2API
-			if j.site.Kind == customhttp.Kind {
-				j.liveCustomHTTP = j.site.CustomHTTP
-				config = &j.site.CustomHTTP
-			}
 			// Decode into a fresh object so fields omitted by the snapshot stay absent.
 			j.site.Sub2API = nil
 			j.site.CustomHTTP = nil
@@ -222,6 +221,8 @@ type result struct {
 	next          *int64
 	tries         int
 	clearSubmit   bool
+	attemptReason string
+	notBefore     *int64
 	transaction   func(*sql.Tx) error
 }
 
@@ -247,6 +248,15 @@ func (w Runner) finish(ctx context.Context, j claim, o result) (Run, error) {
 	}
 	err := w.Write(ctx, func(tx *sql.Tx) error {
 		now := w.Now().Unix()
+		if j.SiteKind == customhttp.Kind && (o.state == "signed" || o.state == "already_signed") {
+			a, err := service.AccountByID(ctx, tx, j.AccountID)
+			if err != nil {
+				return err
+			}
+			if a.Version != j.account.Version {
+				o = w.customFailure(j, &outbound.Failure{Code: "credential_changed", HTTP: o.http})
+			}
+		}
 		var day any
 		var reward *int64
 		if o.record != nil {
@@ -264,6 +274,16 @@ reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>
 		if x != nil {
 			return x
 		}
+		if j.SiteKind == customhttp.Kind {
+			if _, x = tx.ExecContext(ctx, "UPDATE runs SET retry_not_before=? WHERE id=?", o.notBefore, j.ID); x != nil {
+				return x
+			}
+			if o.state == "signed" || o.state == "already_signed" {
+				if _, x = tx.ExecContext(ctx, "UPDATE runs SET reward_value=?,reward_source=? WHERE id=?", o.rewardValue, o.rewardSource, j.ID); x != nil {
+					return x
+				}
+			}
+		}
 		if o.transaction != nil {
 			if err := o.transaction(tx); err != nil {
 				return err
@@ -273,24 +293,34 @@ reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>
 		if code == "" {
 			code = o.state
 		}
+		if o.attemptReason != "" {
+			code = o.attemptReason
+		}
 		return requireChange(tx.ExecContext(ctx, `UPDATE attempts SET finished_at=?,http_status=NULLIF(?,0),result_code=?,challenge=NULLIF(?,''),
-endpoint=COALESCE(NULLIF(?,''),endpoint),response_detail=NULLIF(?,'') WHERE id=? AND finished_at IS NULL`, now, o.http, code, o.challenge, j.readEndpoint, o.detail, j.attempt))
+endpoint=COALESCE(NULLIF(?,''),endpoint),response_detail=NULLIF(?,''),network_cause=NULLIF(?,'') WHERE id=? AND finished_at IS NULL`, now, o.http, code, o.challenge, j.readEndpoint, o.detail, o.network.Cause, j.attempt))
 	})
 	if err != nil && !errors.Is(err, errLease) {
 		return Run{}, err
 	}
 	r, x := get(ctx, w.DB, j.ID)
 	r.NewlySigned = err == nil && o.state == "signed"
-	r.justSucceeded = success && err == nil && x == nil && r.State == o.state &&
+	r.justSucceeded = (o.state == "signed" || o.state == "confirmed") && err == nil && x == nil && r.State == o.state &&
 		r.version != nil && *r.version == j.account.Version
 	if err == nil {
-		w.logStep(ctx, j, j.operation(), o)
+		logged := o
+		if logged.attemptReason != "" {
+			logged.reason = logged.attemptReason
+		}
+		w.logStep(ctx, j, j.operation(), logged)
 		w.NotificationWake.Notify()
 	}
 	return r, x
 }
 
 func (w Runner) readFailure(j claim, f *newapi.Failure) result {
+	if j.SiteKind == customhttp.Kind {
+		return w.customFailure(j, f)
+	}
 	o := result{state: "failed", reason: f.Code, http: f.HTTP, challenge: f.Challenge, detail: f.Detail, network: f.Network, tries: j.retries + 1}
 	if j.verify {
 		o.state = "unknown"
@@ -325,7 +355,8 @@ func (w Runner) readFailure(j claim, f *newapi.Failure) result {
 	return o
 }
 
-// The commit of this transaction is the boundary after which recovery only reads the remote record.
+// Register each submission before network I/O. Most adapters then recover by
+// querying; custom HTTP can start a new execution after recording failure.
 func (w Runner) beginSubmit(ctx context.Context, j *claim, statusHTTP int) (blocked result, err error) {
 	return w.beginSubmitAt(ctx, j, statusHTTP, "")
 }
@@ -428,8 +459,12 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 		if s.Kind == agentrouter.Kind {
 			code = "login_ready"
 		}
-		x = requireChange(tx.ExecContext(ctx, `UPDATE runs SET state='submitting',submit_version=?,verify_config=?,retry_count=0,lease_until=?,updated_at=?
- WHERE id=? AND state=? AND submit_version IS NULL AND lease_id=? AND lease_until>?`, a.Version, verifyConfig, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, previousState, j.lease, now.Unix()))
+		tries := 0
+		if s.Kind == customhttp.Kind {
+			tries = j.retries
+		}
+		x = requireChange(tx.ExecContext(ctx, `UPDATE runs SET state='submitting',submit_version=?,verify_config=?,retry_count=?,lease_until=?,updated_at=?
+ WHERE id=? AND state=? AND submit_version IS NULL AND lease_id=? AND lease_until>?`, a.Version, verifyConfig, tries, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, previousState, j.lease, now.Unix()))
 		if x != nil {
 			return x
 		}
@@ -445,6 +480,9 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 			return x
 		}
 		j.attempt, x = res.LastInsertId()
+		if x == nil && s.Kind == customhttp.Kind {
+			_, x = tx.ExecContext(ctx, "UPDATE attempts SET execution_no=?,trigger_mode=?,config_revision=?,request_config=? WHERE id=?", j.ExecutionCount, j.triggerMode, s.ConfigRevision, verifyConfig, j.attempt)
+		}
 		started, previous = now, result{state: "submitting", reason: code, http: statusHTTP}
 		return x
 	})
@@ -461,6 +499,9 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		return j.Run, err
 	}
 	if j.verify && j.ReceiptOnly {
+		if j.SiteKind == customhttp.Kind {
+			return w.finish(ctx, j, w.customFailure(j, &outbound.Failure{Code: "receipt_only"}))
+		}
 		state := j.restore
 		if state == "" {
 			state = "unknown"

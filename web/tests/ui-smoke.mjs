@@ -11,6 +11,7 @@ import { checkChunkLoading } from './ui-chunk-loading.mjs'
 import { checkSettings } from './ui-settings.mjs'
 import { checkAnyRouter } from './ui-anyrouter.mjs'
 import { checkDarkMode } from './ui-dark-mode.mjs'
+import { checkCustomHTTP } from './ui-custom-http.mjs'
 
 // Run against the production assets embedded in a fresh, isolated Go instance.
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -240,6 +241,7 @@ try {
   await checkChunkLoading(browser, baseURL, adminToken)
   await checkSettings(browser, baseURL, adminToken)
   await checkAnyRouter(browser, baseURL, adminToken)
+  await checkCustomHTTP(browser, baseURL, adminToken)
   await checkDarkMode(browser, baseURL, adminToken)
 } finally {
   if (browser) await browser.close()
