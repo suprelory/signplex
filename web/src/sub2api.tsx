@@ -87,7 +87,7 @@ export function CheckinFields({ config, changed }: { config?: Partial<Sub2APICon
       </label>
       <label className="field">签到奖励字段（可选）
         <Input name="reward_field" defaultValue={config?.reward_field ?? ''} placeholder="data.reward" spellCheck={false} />
-        <small>从提交回执提取数字或文本，在签到结果和执行记录中显示。</small>
+        <small>从提交回执提取奖励；数值按 USD 展示，并计入本次新领奖励。</small>
       </label>
       <details className="checkin-rules">
         <summary>响应匹配与可选字段</summary>

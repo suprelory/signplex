@@ -49,6 +49,92 @@ func TestLogNeedsPositiveDatedEvidenceForThisAccount(t *testing.T) {
 	}
 }
 
+func TestLogRewardUSD(t *testing.T) {
+	for _, tc := range []struct {
+		content string
+		want    string
+	}{
+		{"每日签到成功，增加额度 ＄25.000000 额度。", "25.000000"},
+		{"每日签到成功，增加额度 $0.000001 额度。", "0.000001"},
+		{"每日签到成功，增加额度＄25额度。", "25"},
+		{"每日签到成功，增加额度\u3000＄\u00a025.000000\u3000额度。", "25.000000"},
+		{"每日签到成功，增加额度 $0.000000 额度。", "0.000000"},
+		{"每日签到成功，增加额度 $9007199254740993.000001 额度。", "9007199254740993.000001"},
+		{"每日签到成功，余额 $100，增加额度 ＄25.000000 额度。", "25.000000"},
+		{"每日签到成功，增加额度", ""},
+		{"每日签到成功，余额 $25.000000", ""},
+		{"每日签到成功，增加额度 25.000000 额度。", ""},
+		{"每日签到成功，增加额度 ￥25.000000 额度。", ""},
+		{"每日签到成功，增加额度 $-25.000000 额度。", ""},
+		{"每日签到成功，增加额度 $25.0.1 额度。", ""},
+		{"每日签到成功，增加额度 $25e3 额度。", ""},
+		{"每日签到成功，增加额度 $1,250.000000 额度。", ""},
+		{"每日签到成功，增加额度 $25 额度，增加额度 $50 额度。", ""},
+		{"每日签到成功，增加额度 $" + strings.Repeat("1", 129) + " 额度。", ""},
+	} {
+		t.Run(tc.content, func(t *testing.T) {
+			got := rewardUSD(tc.content)
+			if tc.want == "" {
+				if got != nil {
+					t.Fatalf("rewardUSD(%q) = %q, want nil", tc.content, *got)
+				}
+				return
+			}
+			if got == nil || *got != tc.want {
+				t.Fatalf("rewardUSD(%q) = %v, want %q", tc.content, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLogRewardBelongsToDatedAccountEvidence(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, content, want string
+		found               bool
+	}{
+		{"reward", "每日签到成功，增加额度 ＄25.000000 额度。", "25.000000", true},
+		{"missing reward", "每日签到成功", "", true},
+		{"invalid reward", "每日签到成功，增加额度 ＄25.0.1 额度。", "", true},
+		{"negative evidence", "未签到成功，增加额度 ＄25.000000 额度。", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := func(kind, owner, at int64, content string) map[string]any {
+				return map[string]any{"type": kind, "user_id": owner, "created_at": at, "content": content}
+			}
+			var items []any
+			if tc.found {
+				// A later matching row must not supply the reward for the earlier evidence.
+				items = append(items, row(4, 9, start.Unix()+2, "每日签到成功，增加额度 $99 额度。"))
+			}
+			items = append(items,
+				row(4, 9, start.Unix()+1, tc.content),
+				row(4, 10, start.Unix(), "每日签到成功，增加额度 $999 额度。"),
+				row(4, 9, start.Unix()-1, "每日签到成功，增加额度 $999 额度。"),
+				row(5, 9, start.Unix(), "每日签到成功，增加额度 $999 额度。"),
+				row(4, 9, start.Unix(), "未签到成功，增加额度 $999 额度。"),
+			)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				json.NewEncoder(w).Encode(map[string]any{"success": true, "items": items})
+			}))
+			defer srv.Close()
+			noop := func(context.Context) *outbound.Failure { return nil }
+			c := New(srv.URL, outbound.Route{}, func(context.Context) (string, error) { return "example", nil }, func() time.Time { return start.Add(time.Hour) }, noop, nil)
+			e, f := c.Logs(t.Context(), &Session{ID: 9, Bearer: "read-only"}, "2026-12-01", time.UTC)
+			if f != nil || e.Found != tc.found || e.Found && e.At != start.Unix()+1 {
+				t.Fatal(e, f)
+			}
+			if tc.want == "" {
+				if e.RewardUSD != nil {
+					t.Fatal("reward leaked from another record", *e.RewardUSD)
+				}
+			} else if e.RewardUSD == nil || *e.RewardUSD != tc.want {
+				t.Fatal("wrong reward for matching record", e)
+			}
+		})
+	}
+}
+
 func TestLogPaginationAndHistoricalDSTDay(t *testing.T) {
 	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {

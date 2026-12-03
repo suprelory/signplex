@@ -57,16 +57,52 @@ func TestRunMessagesRetainActionAndExactAmounts(t *testing.T) {
 	r.Account = "#812"
 	for _, tc := range []struct{ value, source, want string }{
 		{"9007199254740993.010000", "custom_usd", "$9007199254740993.01"},
+		{"25.000000", "log_usd", "$25"},
 		{"0.000000", "quota_usd", "$0"},
 		{"0.000000000001", "current_rate_usd", "估算 $0.000000000001"},
 		{"150000", "quota", "150000 quota"},
 		{"300", "custom_raw", "原值 300"},
 	} {
 		r.RewardValue, r.RewardSource = &tc.value, tc.source
+		r = safeRun(r, false)
 		text = renderMessage(Message{Type: "run.recovered", Run: &r}, "telegram", "")
 		if !strings.Contains(text, tc.want) || !strings.Contains(text, "已核实") || strings.Count(text, "#812") != 1 || strings.Contains(text, "只读核对") {
 			t.Fatal("recovery changed the amount or retained an old warning", text)
 		}
+	}
+}
+
+func TestSub2APIRewardMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, state, total, detail string
+		value                              *string
+		newly                              bool
+	}{
+		{name: "USD", source: "sub2api_usd", state: "signed", value: new("25.000000"), newly: true, total: "$25", detail: " · $25"},
+		{name: "legacy scientific notation", state: "signed", value: new("2.5e1"), newly: true, total: "$25", detail: " · $25"},
+		{name: "zero", source: "sub2api_usd", state: "signed", value: new("0"), newly: true, total: "$0", detail: " · $0"},
+		{name: "missing", state: "signed", newly: true, total: "金额未知"},
+		{name: "confirmed", source: "sub2api_usd", state: "confirmed", value: new("25"), total: "$0", detail: " · $25"},
+		{name: "unverified", source: "sub2api_usd", state: "verifying", value: new("25"), total: "$0"},
+		{name: "text", state: "signed", value: new("secret upstream text"), newly: true, total: "$0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := RunView{ID: 813, SiteID: "panel", Site: "Sub2API", Account: "主账号", Kind: "sub2api", Day: "2026-12-01", Timezone: "UTC", State: tc.state, RewardValue: tc.value, RewardSource: tc.source, newly: tc.newly}
+			msg := summaryMessage("batch", "manual", time.Now().Unix(), []RunView{r}, false)
+			text := renderMessage(msg, "telegram", "")
+			if !strings.Contains(text, "本批新领奖励 "+tc.total) {
+				t.Fatal("incorrect Sub2API total", text)
+			}
+			if tc.detail != "" && !strings.Contains(text, "主账号"+tc.detail) {
+				t.Fatal("missing Sub2API reward", text)
+			}
+			if tc.detail == "" && msg.Sites[0].Runs[0].RewardValue != nil {
+				t.Fatal("unsafe or unconfirmed reward", text)
+			}
+			if strings.Contains(text, "secret upstream text") || strings.Contains(text, "2.5e1") {
+				t.Fatal("unprocessed upstream reward", text)
+			}
+		})
 	}
 }
 

@@ -1,7 +1,23 @@
 // Package runresult contains the reward arithmetic shared by execution and notifications.
 package runresult
 
-import "math/big"
+import (
+	"math/big"
+
+	"signplex/internal/checkinrule"
+)
+
+// Sub2APIReward treats numeric rewards as balance credits denominated in USD.
+// It preserves exact decimals and keeps text rewards for local display.
+func Sub2APIReward(value *string) (*string, string) {
+	if value == nil {
+		return nil, "sub2api_usd"
+	}
+	if amount, ok := checkinrule.Decimal(*value); ok {
+		return &amount, "sub2api_usd"
+	}
+	return value, "sub2api_raw"
+}
 
 type RewardSummary struct {
 	Total        int     `json:"total"`
@@ -30,10 +46,26 @@ func (s *RewardSummary) Add(kind, state string, newly bool, quota *int64, value 
 	if quota != nil {
 		s.NewQuota += *quota
 	}
-	if (kind != "new-api" && kind != "anyrouter" && kind != "custom-http") || s.NewRewardUSD == nil || (kind == "custom-http" && source == "custom_raw") {
+	if s.NewRewardUSD == nil {
 		return
 	}
-	if (source != "quota_usd" && source != "custom_usd") || value == nil {
+	switch kind {
+	case "new-api", "anyrouter":
+	case "custom-http":
+		if source == "custom_raw" {
+			return
+		}
+	case "sub2api":
+		if source == "" {
+			value, source = Sub2APIReward(value)
+		}
+		if source == "sub2api_raw" {
+			return
+		}
+	default:
+		return
+	}
+	if (source != "quota_usd" && source != "custom_usd" && source != "sub2api_usd") || value == nil {
 		s.NewRewardUSD = nil
 		return
 	}

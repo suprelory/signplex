@@ -121,6 +121,50 @@ func TestAgentRouterRenameRequiresSameIdentityForReceipt(t *testing.T) {
 	}
 }
 
+func TestAgentRouterRewardAfterReceiptIdentityCheck(t *testing.T) {
+	var f *fixture
+	var renamed atomic.Bool
+	var posts atomic.Int32
+	var loginAt atomic.Int64
+	f = agentFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/prefix" + agentrouter.LoginPath:
+			posts.Add(1)
+			loginAt.Store(f.Now().Unix())
+			w.Header().Add("Set-Cookie", "session=member; Path=/prefix")
+			if renamed.Load() {
+				// Identity verification happens later than the dated reward log.
+				f.clock.Add(1)
+				fmt.Fprint(w, `{"success":true,"data":{"checked_in":true}}`)
+			} else {
+				fmt.Fprint(w, `{"success":true,"data":{"id":17,"checked_in":true}}`)
+			}
+		case "/prefix" + agentrouter.ProfilePath:
+			fmt.Fprint(w, `{"success":true,"data":{"id":17}}`)
+		case "/prefix" + agentrouter.LogPath:
+			fmt.Fprintf(w, `{"success":true,"items":[{"type":4,"user_id":17,"created_at":%d,"content":"每日签到成功，增加额度 ＄25.000000 额度。"}]}`, loginAt.Load())
+		default:
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+		}
+	})
+	a := f.agentAccount(t, "old")
+	runOne(t, f.Runner, a)
+	username, password := "renamed", "new"
+	if err := f.SetCredentials(t.Context(), a.ID, service.AccountTokens{Username: &username, Password: &password}); err != nil {
+		t.Fatal(err)
+	}
+	renamed.Store(true)
+	f.clock.Add(86400)
+	run := runOne(t, f.Runner, a)
+	if run.State != "confirmed" || run.Reason != "login_receipt" || !run.accepted || posts.Load() != 2 || run.NewlySigned || run.RewardValue == nil || *run.RewardValue != "25.000000" || run.RewardSource != "log_usd" {
+		t.Fatal("identity-confirmed receipt did not retain its log reward", run)
+	}
+	stored, err := get(t.Context(), f.DB, run.ID)
+	if err != nil || stored.RewardValue == nil || *stored.RewardValue != "25.000000" || stored.RewardSource != "log_usd" {
+		t.Fatal(stored, err)
+	}
+}
+
 func TestAgentRouterUndatedReceiptSurvivesUnavailableProfileUntilIdentityContradictsIt(t *testing.T) {
 	var stage, posts atomic.Int32
 	f := agentFixture(t, func(w http.ResponseWriter, r *http.Request) {

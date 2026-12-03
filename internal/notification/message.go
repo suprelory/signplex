@@ -128,11 +128,15 @@ func safeRun(r RunView, hide bool) RunView {
 	if _, err := time.Parse(time.DateOnly, r.RemoteDay); err != nil {
 		r.RemoteDay = ""
 	}
+	// Older Sub2API runs saved the reward without a source or unit.
+	if r.Kind == "sub2api" && r.RewardSource == "" {
+		r.RewardValue, r.RewardSource = runresult.Sub2APIReward(r.RewardValue)
+	}
 	if r.RewardValue != nil && (len(*r.RewardValue) > 128 || !decimal.MatchString(*r.RewardValue)) {
 		r.RewardValue = nil
 	}
 	switch r.RewardSource {
-	case "quota_usd", "custom_usd", "custom_raw", "quota", "current_rate_usd", "status", "receipt":
+	case "quota_usd", "custom_usd", "log_usd", "sub2api_usd", "sub2api_raw", "custom_raw", "quota", "current_rate_usd", "status", "receipt":
 	default:
 		r.RewardValue = nil
 		r.RewardSource = ""
@@ -356,7 +360,7 @@ func rewardText(r RunView) string {
 	}
 	value := amountText(*r.RewardValue)
 	switch r.RewardSource {
-	case "quota_usd", "custom_usd":
+	case "quota_usd", "custom_usd", "log_usd", "sub2api_usd":
 		return " · $" + value
 	case "current_rate_usd":
 		return " · 估算 $" + value

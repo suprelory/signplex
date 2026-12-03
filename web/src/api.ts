@@ -159,7 +159,7 @@ export interface Attempt {
   result_code?: string
 }
 export interface Run {
-  reward_source?: 'receipt' | 'status' | 'quota_usd' | 'current_rate_usd' | 'quota' | 'custom_raw' | 'custom_usd'
+  reward_source?: 'receipt' | 'status' | 'quota_usd' | 'current_rate_usd' | 'quota' | 'custom_raw' | 'custom_usd' | 'log_usd' | 'sub2api_raw' | 'sub2api_usd'
   receipt_only?: boolean
   submit_attempted?: boolean
   execution_count?: number

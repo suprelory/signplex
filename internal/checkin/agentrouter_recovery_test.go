@@ -95,7 +95,7 @@ func TestAgentRouterRateLimitAndLostReceiptWithPreviousSession(t *testing.T) {
 				return
 			}
 			if stage.Load() == 3 {
-				fmt.Fprintf(w, `{"success":true,"items":[{"type":4,"created_at":%d,"content":"签到成功"}]}`, at.Load())
+				fmt.Fprintf(w, `{"success":true,"items":[{"type":4,"created_at":%d,"content":"每日签到成功，增加额度 ＄25.000000 额度。"}]}`, at.Load())
 				return
 			}
 			fmt.Fprint(w, `{"success":true,"items":[]}`)
@@ -126,7 +126,7 @@ func TestAgentRouterRateLimitAndLostReceiptWithPreviousSession(t *testing.T) {
 	stage.Store(3)
 	f.clock.Add(300)
 	run = runOne(t, f.Runner, a)
-	if run.State != "confirmed" || run.Reason != "checkin_log" || posts.Load() != 2 || run.NewlySigned || run.Reward != nil {
+	if run.State != "confirmed" || run.Reason != "checkin_log" || posts.Load() != 2 || run.NewlySigned || run.Reward != nil || run.RewardValue == nil || *run.RewardValue != "25.000000" || run.RewardSource != "log_usd" {
 		t.Fatal(run)
 	}
 }

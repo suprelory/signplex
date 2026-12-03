@@ -189,7 +189,16 @@ func (w Runner) verifyAgent(ctx context.Context, j claim, loc *time.Location) (R
 		return w.agentFinish(ctx, j, w.readFailure(j, &outbound.Failure{Code: "identity_changed"}))
 	}
 	if j.version != nil && *j.version == j.account.Version && snap.PendingReceipt && s.FromLogin(snap.LoginAttempt) && snap.UserID == s.CurrentID() {
-		return w.finishAgentEvidence(ctx, j, result{state: "confirmed", reason: "login_receipt", accepted: true, day: j.Day, http: httpCode})
+		run, err := w.agentFinish(ctx, j, result{state: "confirmed", reason: "login_receipt", accepted: true, day: j.Day, http: httpCode})
+		if err != nil || !run.justSucceeded {
+			return run, err
+		}
+		s.Close(ctx)
+		// Classify optional log evidence against the submission, not this later identity read.
+		j.started = time.Unix(j.loginStarted, 0)
+		ctx, cancel := postCheckinContext(ctx)
+		defer cancel()
+		return w.supplementAgent(ctx, j, loc, run)
 	}
 	if f := s.ReadAccess(ctx, agentrouter.LogPath); f != nil {
 		return w.agentFinish(ctx, j, w.readFailure(j, f))
@@ -208,7 +217,11 @@ func (w Runner) verifyAgent(ctx context.Context, j claim, loc *time.Location) (R
 	if j.version != nil && (j.loginStarted == 0 || e.At >= j.loginStarted) {
 		state = "confirmed"
 	}
-	return w.finishAgentEvidence(ctx, j, result{state: state, reason: "checkin_log", http: e.HTTP, detail: e.Detail, day: j.Day})
+	o := result{state: state, reason: "checkin_log", http: e.HTTP, detail: e.Detail, day: j.Day}
+	if e.RewardUSD != nil {
+		o.rewardValue, o.rewardSource = e.RewardUSD, "log_usd"
+	}
+	return w.finishAgentEvidence(ctx, j, o)
 }
 
 func (w Runner) recordAgentLogin(ctx context.Context, j claim, r agentrouter.Receipt, f *outbound.Failure, loc *time.Location) (Run, error) {
@@ -327,6 +340,13 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, loc *time.Location
 			if err := s.Fence(persist, tx); err != nil {
 				return err
 			}
+			if o.rewardValue != nil {
+				if err := requireChange(tx.ExecContext(persist, `UPDATE runs SET reward_value=COALESCE(reward_value,?),
+ reward_source=CASE WHEN reward_value IS NULL THEN ? ELSE reward_source END
+ WHERE id=? AND state='confirmed' AND submit_version=? AND lease_id IS NULL`, o.rewardValue, o.rewardSource, j.ID, j.account.Version)); err != nil {
+					return err
+				}
+			}
 			if o.state == "already_signed" {
 				if err := requireChange(tx.ExecContext(persist, "UPDATE runs SET state='already_signed',reason='checkin_log' WHERE id=? AND state='confirmed' AND submit_version=?", j.ID, j.account.Version)); err != nil {
 					return err
@@ -335,6 +355,9 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, loc *time.Location
 			_, err := tx.ExecContext(persist, "INSERT INTO attempts(run_id,step,credential_version,started_at,finished_at,endpoint,http_status,result_code,challenge,response_detail) VALUES (?,'verify',?,?,?,?,NULLIF(?,0),?,NULLIF(?,''),NULLIF(?,''))", j.ID, j.account.Version, start, w.Now().Unix(), path, o.http, o.reason, o.challenge, o.detail)
 			return err
 		})
+		if err == nil && o.rewardValue != nil && run.RewardValue == nil {
+			run.RewardValue, run.RewardSource = o.rewardValue, o.rewardSource
+		}
 		if err == nil && o.state == "already_signed" {
 			run.State, run.Reason = "already_signed", "checkin_log"
 		}
@@ -359,6 +382,9 @@ func (w Runner) supplementAgent(ctx context.Context, j claim, loc *time.Location
 		o := result{http: e.HTTP, detail: e.Detail, reason: "no_record"}
 		if f == nil && e.Found {
 			o.reason = "checkin_log"
+			if e.RewardUSD != nil {
+				o.rewardValue, o.rewardSource = e.RewardUSD, "log_usd"
+			}
 			if e.At < j.started.Unix() {
 				o.state = "already_signed"
 			}

@@ -14,12 +14,14 @@ import (
 
 var successMessage = regexp.MustCompile(`签到成功|\bdaily check-?in success(?:ful(?:ly)?)?\b`)
 var negativeMessage = regexp.MustCompile(`未|没有|没能|没签到|失败|取消|撤销|无效|(?:非|无|不(?:是|算|曾|会|能|代表|表示)?)(?:每日|今日)?签到|\b(?:not|never|no|false|unsuccessful(?:ly)?|failed|failure|cancelled|reversed)\b`)
+var usdRewardMessage = regexp.MustCompile(`增加额度[\s\p{Zs}]*[$＄][\s\p{Zs}]*([0-9]+(?:\.[0-9]+)?)[\s\p{Zs}]*额度`)
 
 type LogEvidence struct {
-	At     int64
-	Found  bool
-	HTTP   int
-	Detail string
+	At        int64
+	Found     bool
+	HTTP      int
+	Detail    string
+	RewardUSD *string
 }
 
 // Return only local descriptions. Neither credentials nor redirect parameters belong in history.
@@ -98,6 +100,16 @@ func matchLog(item any, id, start, end int64) (int64, bool) {
 	return at, true
 }
 
+func rewardUSD(content string) *string {
+	// The amount must belong to the award phrase, not another dollar value in the log.
+	// Keep the decimal text intact; a missing or ambiguous amount does not invalidate a check-in.
+	matches := usdRewardMessage.FindAllStringSubmatch(content, 2)
+	if len(matches) != 1 || len(matches[0][1]) > 128 {
+		return nil
+	}
+	return new(matches[0][1])
+}
+
 func (c *Client) Logs(ctx context.Context, s *Session, day string, loc *time.Location) (e LogEvidence, f *outbound.Failure) {
 	if s.ID <= 0 {
 		return e, &outbound.Failure{Code: "identity_unverified"}
@@ -136,7 +148,9 @@ func (c *Client) Logs(ctx context.Context, s *Session, day string, loc *time.Loc
 		}
 		for _, item := range items {
 			if at, ok := matchLog(item, s.ID, start.Unix(), end); ok && (!e.Found || at < e.At) {
-				e.Found, e.At = true, at
+				row, _ := item.(map[string]any)
+				content, _ := row["content"].(string)
+				e.Found, e.At, e.RewardUSD = true, at, rewardUSD(content)
 			}
 		}
 		if e.Found || !more {

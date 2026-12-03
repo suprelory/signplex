@@ -278,6 +278,14 @@ func consumeChange(ctx context.Context, tx *sql.Tx, c change, now int64) error {
 		open = false
 		event = "run.recovered"
 	}
+	if event == "run.recovered" {
+		// The display snapshot predates execution. Load the committed reward only
+		// while the run still matches this recovery; later corrections invalidate it.
+		err = tx.QueryRowContext(ctx, `SELECT reward_value,COALESCE(reward_source,'') FROM runs WHERE id=? AND state=? AND COALESCE(remote_day,'')=?`, r.ID, r.State, r.RemoteDay).Scan(&r.RewardValue, &r.RewardSource)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+	}
 	if event != "" {
 		targets, e := loadTargets(ctx, tx, batch)
 		if e != nil {

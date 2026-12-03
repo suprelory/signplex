@@ -267,6 +267,71 @@ func TestAlertEpisodesRecoveryDependenciesAndRestart(t *testing.T) {
 	}
 }
 
+func TestRecoveryIncludesOnlyCurrentReward(t *testing.T) {
+	for _, tc := range []struct {
+		name, correction string
+		legacy           bool
+	}{
+		{name: "USD reward"},
+		{name: "legacy reward", legacy: true},
+		{name: "invalidated result", correction: "state"},
+		{name: "corrected date", correction: "date"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			f.channel(t, "https://receiver.invalid", "run.alert", "run.recovered")
+			id := f.run(t, f.site)
+			f.exec(t, `UPDATE sites SET kind='sub2api' WHERE id=?`, f.site.ID)
+			f.batch(t, id)
+			f.state(t, id, "unknown", "network", "")
+			var source *string
+			if !tc.legacy {
+				source = new("sub2api_usd")
+			}
+			f.exec(t, `UPDATE runs SET reward_value='25',reward_source=? WHERE id=?`, source, id)
+			f.state(t, id, "confirmed", "", "2026-11-29")
+			switch tc.correction {
+			case "state":
+				f.state(t, id, "unknown", "identity_changed", "")
+			case "date":
+				f.state(t, id, "confirmed", "", "2026-11-28")
+			}
+			f.materialize(t)
+			found := 0
+			for _, d := range f.deliveries(t) {
+				if d.Kind != "run.recovered" {
+					continue
+				}
+				found++
+				detail, err := f.Delivery(t.Context(), d.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var msg Message
+				if err = json.Unmarshal(detail.Payload, &msg); err != nil || msg.Run == nil {
+					t.Fatal(msg, err)
+				}
+				if tc.correction != "" {
+					if msg.Run.RewardValue != nil {
+						t.Fatal("recovery reused a corrected result's reward", msg.Run)
+					}
+				} else if msg.Run.RewardValue == nil || *msg.Run.RewardValue != "25" || msg.Run.RewardSource != "sub2api_usd" || !strings.Contains(renderMessage(msg, "telegram", ""), " · $25") {
+					t.Fatal("recovery lost the committed reward", msg.Run)
+				}
+				f.exec(t, `UPDATE runs SET reward_value='99' WHERE id=?`, id)
+				f.materialize(t)
+				again, err := f.Delivery(t.Context(), d.ID)
+				if err != nil || !bytes.Equal(detail.Payload, again.Payload) {
+					t.Fatal("reward update changed an existing notification", err)
+				}
+			}
+			if found != 1 {
+				t.Fatalf("got %d recovery messages, want 1", found)
+			}
+		})
+	}
+}
+
 func TestChannelEncryptionRevisionAndCancellation(t *testing.T) {
 	f := setup(t)
 	c := f.channel(t, "https://receiver.invalid/path?key=private-token")

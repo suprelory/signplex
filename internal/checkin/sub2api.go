@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"signplex/internal/outbound"
+	"signplex/internal/runresult"
 	"signplex/internal/service"
 )
 
@@ -33,7 +34,8 @@ func (w Runner) processSub2API(ctx context.Context, j claim) (Run, error) {
 				state = "confirmed"
 			}
 		}
-		run, err := w.finish(ctx, j, result{state: state, day: status.Day, http: status.HTTP, rewardValue: status.Reward})
+		reward, source := runresult.Sub2APIReward(status.Reward)
+		run, err := w.finish(ctx, j, result{state: state, day: status.Day, http: status.HTTP, rewardValue: reward, rewardSource: source})
 		if run.justSucceeded {
 			ctx, cancel := postCheckinContext(ctx)
 			defer cancel()
@@ -61,7 +63,8 @@ func (w Runner) processSub2API(ctx context.Context, j claim) (Run, error) {
 			return w.finish(context.WithoutCancel(ctx), j, w.readFailure(j, f))
 		}
 		if status.Signed {
-			return w.finish(ctx, j, result{state: "already_signed", day: status.Day, http: status.HTTP, rewardValue: status.Reward})
+			reward, source := runresult.Sub2APIReward(status.Reward)
+			return w.finish(ctx, j, result{state: "already_signed", day: status.Day, http: status.HTTP, rewardValue: reward, rewardSource: source})
 		}
 		if rules.Turnstile.TokenLocation == "query" {
 			token.QueryField = rules.Turnstile.TokenField
@@ -90,7 +93,8 @@ func (w Runner) processSub2API(ctx context.Context, j claim) (Run, error) {
 		o.clearSubmit = true
 		return w.finish(ctx, j, o)
 	}
-	o := result{state: "verifying", http: httpCode, rewardValue: receipt.Reward, accepted: receipt.Accepted}
+	reward, source := runresult.Sub2APIReward(receipt.Reward)
+	o := result{state: "verifying", http: httpCode, rewardValue: reward, rewardSource: source, accepted: receipt.Accepted}
 	switch {
 	case receipt.Duplicate:
 		o.reason = "duplicate"

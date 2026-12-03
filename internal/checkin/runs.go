@@ -101,6 +101,9 @@ func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
 			r.RewardSource = quotaUSD
 		}
 	}
+	if err == nil && r.SiteKind == "sub2api" && r.Complete() && r.RewardSource == "" {
+		r.RewardValue, r.RewardSource = runresult.Sub2APIReward(r.RewardValue)
+	}
 	return
 }
 func get(ctx context.Context, q store.Queryer, id int64) (Run, error) {

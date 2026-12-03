@@ -30,6 +30,8 @@ function reward(run: Run) {
   switch (run.reward_source) {
     case 'quota_usd': return formatUSD(value)
     case 'custom_usd': return formatUSD(value)
+    case 'log_usd': return formatUSD(value)
+    case 'sub2api_usd': return formatUSD(value)
     case 'current_rate_usd': return formatUSD(value) + '（按当前比例）'
     case 'quota': return BigInt(value).toLocaleString('en-US') + ' quota（美元换算比例不可用）'
     default: return value
@@ -312,7 +314,7 @@ export function BatchResult({ id, close }: { id: string; close: () => void }) {
   if (!batch) return null
   const processed = batch.accounts.filter(r => !running(r.state)).length
   const summary = batch.running ? [`已处理 ${processed} / ${batch.total} 个账号`] : [`完成 ${batch.completed} / ${batch.total} 个账号`]
-  if (!batch.running && batch.accounts.some((r) => r.site_kind === 'new-api' || r.reward_source === 'custom_usd')) {
+  if (!batch.running && batch.accounts.some((r) => r.site_kind === 'new-api' || r.site_kind === 'sub2api' || r.reward_source === 'custom_usd')) {
     summary.push(batch.new_reward_usd == null ? '本次新领奖励暂无法换算为 USD' : '本次新领 ' + formatUSD(batch.new_reward_usd))
   }
   return (

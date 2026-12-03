@@ -164,7 +164,7 @@ func TestAgentRouterMultiAccountSessionsAndDailyLogin(t *testing.T) {
 			if id == "9007199254740993" || dayTwo.Load() {
 				stamp--
 			}
-			fmt.Fprintf(w, `{"success":true,"data":[{"type":"4","content":"每日签到成功","created_at":%d,"user_id":%q}]}`, stamp, id)
+			fmt.Fprintf(w, `{"success":true,"data":[{"type":"4","content":"每日签到成功，增加额度 ＄25.000000 额度。","created_at":%d,"user_id":%q}]}`, stamp, id)
 		default:
 			t.Errorf("unexpected path %s", path)
 		}
@@ -183,9 +183,17 @@ func TestAgentRouterMultiAccountSessionsAndDailyLogin(t *testing.T) {
 		t.Fatal(batch, err)
 	}
 	for _, run := range batch.Accounts {
-		if run.Reward != nil || run.RewardValue != nil || (run.AccountID == a.ID && run.State != "already_signed") || (run.AccountID == b.ID && run.State != "confirmed") {
+		if run.Reward != nil || run.RewardValue == nil || *run.RewardValue != "25.000000" || run.RewardSource != "log_usd" || (run.AccountID == a.ID && run.State != "already_signed") || (run.AccountID == b.ID && run.State != "confirmed") {
 			t.Fatal(run)
 		}
+		history, err := f.History(t.Context(), "", "", "", run.ID)
+		if err != nil || len(history) != 1 || history[0].RewardValue == nil || *history[0].RewardValue != "25.000000" || history[0].RewardSource != "log_usd" {
+			t.Fatal("log reward was not persisted", history, err)
+		}
+	}
+	replay, err := f.Execute(t.Context(), f.site.ID, "", false)
+	if err != nil || posts.Load() != 2 || replay.NewlySigned != 0 || replay.NewRewardUSD == nil || *replay.NewRewardUSD != "0" {
+		t.Fatal("replayed or counted a confirmed log reward as newly earned", replay, err)
 	}
 	balances, err := service.BalanceSnapshots(t.Context(), f.DB)
 	bal := balances[b.ID]
@@ -199,7 +207,7 @@ func TestAgentRouterMultiAccountSessionsAndDailyLogin(t *testing.T) {
 		t.Fatal(batch, err)
 	}
 	for _, run := range batch.Accounts {
-		if run.State != "already_signed" {
+		if run.State != "already_signed" || run.RewardValue == nil || *run.RewardValue != "25.000000" || run.RewardSource != "log_usd" {
 			t.Fatal(run)
 		}
 	}
