@@ -21,6 +21,7 @@ interface SessionState {
 
 export const useSessionStore = create<SessionState>()((set, get) => {
   let request: AbortController | undefined
+  let checkPending = false
   let maintenance: { controller: AbortController; promise: Promise<void>; renew: boolean } | undefined
   let renewNotBefore = 0
   function cancelMaintenance() {
@@ -28,6 +29,7 @@ export const useSessionStore = create<SessionState>()((set, get) => {
     maintenance = undefined
   }
   function beginRequest() {
+    checkPending = false
     cancelMaintenance()
     request?.abort()
     const controller = new AbortController()
@@ -48,14 +50,30 @@ export const useSessionStore = create<SessionState>()((set, get) => {
     set({ session })
   }
   function cancelRequest() {
+    checkPending = false
     cancelMaintenance()
     request?.abort()
     request = undefined
     set({ loading: false, loggingOut: false })
   }
+  async function finishRequest(controller: AbortController) {
+    if (request !== controller) return
+    request = undefined
+    set({ loading: false, loggingOut: false })
+    if (checkPending) {
+      checkPending = false
+      await maintain(false, true)
+    }
+  }
   function maintain(renew: boolean, replace = false): Promise<void> {
+    // A notification or resume can arrive after the server handled an older
+    // request. Recheck once it finishes, including failed initial loads.
+    if (request) {
+      if (!renew) checkPending = true
+      return Promise.resolve()
+    }
     const current = get().session
-    if (!current?.protected || get().loggingOut || request || (renew && !current.authenticated)) return Promise.resolve()
+    if (current?.protected === false || get().loggingOut || (renew && !current?.authenticated)) return Promise.resolve()
     if (renew && performance.now() < renewNotBefore) return maintenance?.promise ?? Promise.resolve()
     // A real interaction takes priority over a read-only check, so a slow
     // visibility check cannot swallow the user's only activity after a long idle.
@@ -73,8 +91,8 @@ export const useSessionStore = create<SessionState>()((set, get) => {
         const session = await api<Session>(renew ? '/session/activity' : '/session', renew ? 'POST' : 'GET',
           renew ? {} : undefined, controller.signal)
         if (maintenance !== task) return
-        if (session.authenticated !== current.authenticated || session.protected !== current.protected ||
-            session.absolute_expires_at !== current.absolute_expires_at) {
+        if (session.authenticated !== current?.authenticated || session.protected !== current?.protected ||
+            session.absolute_expires_at !== current?.absolute_expires_at) {
           establish(session)
         } else {
           // Renewal and visibility checks preserve forms, locks, and snapshots.
@@ -106,7 +124,7 @@ export const useSessionStore = create<SessionState>()((set, get) => {
       } catch (error) {
         if (request === controller) set({ error: message(error) })
       } finally {
-        if (request === controller) { request = undefined; set({ loading: false }) }
+        await finishRequest(controller)
       }
     },
     async login(token) {
@@ -120,7 +138,7 @@ export const useSessionStore = create<SessionState>()((set, get) => {
       } catch (error) {
         if (request === controller) throw error
       } finally {
-        if (request === controller) request = undefined
+        await finishRequest(controller)
       }
     },
     async logout() {
@@ -137,7 +155,7 @@ export const useSessionStore = create<SessionState>()((set, get) => {
       } catch (error) {
         if (request === controller) notify(message(error), true)
       } finally {
-        if (request === controller) { request = undefined; set({ loggingOut: false }) }
+        await finishRequest(controller)
       }
     },
     expire() {

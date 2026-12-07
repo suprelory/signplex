@@ -175,6 +175,54 @@ describe('activity renewal', () => {
 })
 
 describe('tab synchronization', () => {
+  it.each([200, 503])('rechecks shared cookies after an initial request returns %d', async status => {
+    useSessionStore.setState({ session: null })
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(Response.json(session))
+    const loading = useSessionStore.getState().load()
+    const signal = fetchMock.mock.calls[0][1]?.signal
+    await useSessionStore.getState().check(true)
+    await useSessionStore.getState().check(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(signal?.aborted).toBe(false)
+    pending.resolve(Response.json(status === 200 ? loggedOut : { error: 'temporarily unavailable' }, { status }))
+    await loading
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[1]).toEqual(['/api/v1/session', expect.objectContaining({ method: 'GET' })])
+    expect(useSessionStore.getState()).toMatchObject({ session, loading: false, error: '' })
+  })
+
+  it.each(['login', 'logout'] as const)('rechecks notifications received during %s after the write finishes', async operation => {
+    if (operation === 'logout') await login()
+    const pending = deferred<Response>()
+    const latest = operation === 'login' ? loggedOut : session
+    fetchMock.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(Response.json(latest))
+    const writing = operation === 'login' ? useSessionStore.getState().login('admin') : useSessionStore.getState().logout()
+    const signal = fetchMock.mock.calls[0][1]?.signal
+    await useSessionStore.getState().check(true)
+    await useSessionStore.getState().check()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(signal?.aborted).toBe(false)
+    pending.resolve(operation === 'login' ? Response.json(session) : new Response(null, { status: 204 }))
+    await writing
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[1]).toEqual(['/api/v1/session', expect.objectContaining({ method: 'GET' })])
+    expect(useSessionStore.getState()).toMatchObject({ session: latest, loading: false, loggingOut: false })
+  })
+
+  it('discards queued checks when their session request is cancelled', async () => {
+    useSessionStore.setState({ session: null })
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise)
+    const loading = useSessionStore.getState().load()
+    await useSessionStore.getState().check(true)
+    useSessionStore.getState().expire()
+    pending.resolve(Response.json(session))
+    await loading
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(useSessionStore.getState().session).toEqual(loggedOut)
+  })
+
   it('broadcasts only invalidation signals and asks the server to verify received signals', () => {
     const postMessage = vi.fn(), close = vi.fn(), check = vi.fn()
     let receive: ((event: { data: unknown }) => void) | null = null

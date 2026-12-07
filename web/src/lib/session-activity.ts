@@ -19,24 +19,14 @@ export function isSessionActivity(event: Event) {
   return ['click', 'input', 'change'].includes(event.type) && !!event.target.closest(controls)
 }
 
-export function startSessionActivity({ renew, check }: {
-  renew: () => Promise<void>
-  check: () => Promise<void>
-}) {
+export function startSessionActivity(renew: () => Promise<void>) {
   const events = ['click', 'input', 'change', 'keydown', 'wheel', 'touchmove']
   const options = { capture: true, passive: true }
   function activity(event: Event) {
     if (pageActive() && document.hasFocus() && isSessionActivity(event)) void renew()
   }
-  function resume() {
-    if (pageActive()) void check()
-  }
   for (const event of events) document.addEventListener(event, activity, options)
-  document.addEventListener('visibilitychange', resume)
-  window.addEventListener('online', resume)
   return () => {
     for (const event of events) document.removeEventListener(event, activity, options)
-    document.removeEventListener('visibilitychange', resume)
-    window.removeEventListener('online', resume)
   }
 }

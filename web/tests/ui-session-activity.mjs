@@ -95,4 +95,104 @@ export async function checkSessionActivity(browser, baseURL, adminToken) {
   } finally {
     await context.close()
   }
+  await checkLoginDuringLoad(browser, baseURL, adminToken)
+  await checkLoginOnResume(browser, baseURL, adminToken)
+}
+
+async function checkLoginDuringLoad(browser, baseURL, adminToken) {
+  const context = await browser.newContext({ baseURL })
+  let releaseInitial, initialFetched
+  const responseGate = new Promise(resolve => { releaseInitial = resolve })
+  const initialReady = new Promise(resolve => { initialFetched = resolve })
+  let checks = 0, activities = 0
+  context.on('request', request => { if (request.url().endsWith('/session/activity')) activities++ })
+  try {
+    const slow = await context.newPage()
+    slow.setDefaultTimeout(10000)
+    await slow.addInitScript(() => {
+      window.sessionChanges = 0
+      window.sessionChannel = new BroadcastChannel('signplex:session')
+      window.sessionChannel.onmessage = () => window.sessionChanges++
+    })
+    await slow.route('**/api/v1/session', async route => {
+      checks++
+      const response = await route.fetch()
+      if (checks === 1) {
+        assert.equal((await response.json()).authenticated, false)
+        initialFetched()
+        await responseGate
+      }
+      await route.fulfill({ response })
+    })
+    await slow.goto('/#/sites')
+    await initialReady
+    const other = await context.newPage()
+    other.setDefaultTimeout(10000)
+    await other.goto('/#/sites')
+    await other.getByLabel('管理令牌', { exact: true }).fill(adminToken)
+    await other.getByRole('button', { name: '登录工作区', exact: true }).click()
+    await other.getByRole('button', { name: '添加站点', exact: true }).waitFor()
+    await slow.waitForFunction(() => window.sessionChanges > 0)
+    releaseInitial()
+    await slow.getByRole('button', { name: '添加站点', exact: true }).waitFor()
+    assert.equal(checks, 2, 'the login notification must recheck after the stale initial response')
+    assert.equal(activities, 0, 'shared login recovery must not renew the session')
+    console.log('Session synchronization check passed: login received during initial loading.')
+  } finally {
+    releaseInitial()
+    await context.close()
+  }
+}
+
+async function checkLoginOnResume(browser, baseURL, adminToken) {
+  for (const scenario of [
+    { broadcast: false, event: 'visibilitychange' },
+    { broadcast: false, event: 'online' },
+    { broadcast: true, event: 'online' },
+  ]) {
+    const context = await browser.newContext({ baseURL })
+    let checks = 0, activities = 0
+    context.on('request', request => { if (request.url().endsWith('/session/activity')) activities++ })
+    try {
+      if (!scenario.broadcast) await context.addInitScript(() => { window.BroadcastChannel = undefined })
+      const waiting = await context.newPage()
+      waiting.setDefaultTimeout(10000)
+      await waiting.route('**/api/v1/session', async route => {
+        checks++
+        if (scenario.broadcast && checks === 2) {
+          return route.fulfill({ status: 503, json: { error: 'temporarily unavailable' } })
+        }
+        await route.continue()
+      })
+      await waiting.goto('/#/sites')
+      await waiting.getByRole('heading', { name: '登录管理面板', exact: true }).waitFor()
+      await waiting.getByLabel('管理令牌', { exact: true }).fill('unsent-login-draft')
+      await waiting.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, value: true }))
+      const failedCheck = scenario.broadcast
+        ? waiting.waitForResponse(response => response.url().endsWith('/api/v1/session') && response.status() === 503)
+        : Promise.resolve()
+      const other = await context.newPage()
+      other.setDefaultTimeout(10000)
+      await other.goto('/#/sites')
+      await other.getByLabel('管理令牌', { exact: true }).fill(adminToken)
+      await other.getByRole('button', { name: '登录工作区', exact: true }).click()
+      await other.getByRole('button', { name: '添加站点', exact: true }).waitFor()
+      await failedCheck
+      // Let the failed check settle before simulating the later resume event.
+      await waiting.waitForTimeout(100)
+      assert.equal(checks, scenario.broadcast ? 2 : 1)
+      assert.equal(await waiting.getByLabel('管理令牌', { exact: true }).inputValue(), 'unsent-login-draft')
+      await waiting.evaluate(event => {
+        delete document.hidden
+        if (event === 'visibilitychange') document.dispatchEvent(new Event(event))
+        else window.dispatchEvent(new Event(event))
+      }, scenario.event)
+      await waiting.getByRole('button', { name: '添加站点', exact: true }).waitFor()
+      assert.equal(checks, scenario.broadcast ? 3 : 2, 'the login page must recheck the shared cookie on resume')
+      assert.equal(activities, 0, 'resume checks must not renew the session')
+    } finally {
+      await context.close()
+    }
+  }
+  console.log('Session recovery checks passed: visibility and network recovery without BroadcastChannel, and retry after a failed notification check.')
 }

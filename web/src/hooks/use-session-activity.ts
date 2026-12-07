@@ -10,10 +10,22 @@ export function useSessionActivity() {
   const check = useSessionStore(state => state.check)
   const renew = useSessionStore(state => state.renew)
   const enabled = !!session?.authenticated && session.protected && !loggingOut
-  useEffect(() => startSessionSync(() => { void check(true) }), [check])
   useEffect(() => {
-    if (enabled) return startSessionActivity({ renew, check })
-  }, [enabled, renew, check])
+    const stopSync = startSessionSync(() => { void check(true) })
+    function resume() {
+      if (pageActive()) void check()
+    }
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
+    return () => {
+      stopSync()
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
+    }
+  }, [check])
+  useEffect(() => {
+    if (enabled) return startSessionActivity(renew)
+  }, [enabled, renew])
   useEffect(() => {
     if (!enabled || session?.server_time === undefined || session.expires_at === undefined) return
     // Check with the server before expiring: another tab may have renewed this
