@@ -35,7 +35,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 		runner.Batches = checkin.NewBatches(context.Background())
 	}
 	s := server{runner}
-	a := &access{token: adminToken, sessions: make(map[string]time.Time)}
+	a := newAccess(adminToken)
 	r := chi.NewRouter()
 	r.Use(a.guardHost, http.NewCrossOriginProtection().Handler)
 	r.Route("/api/v1", func(r chi.Router) {
@@ -50,6 +50,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 		r.Get("/session", a.session)
 		r.Post("/session", a.login)
 		r.Delete("/session", a.logout)
+		r.Post("/session/activity", a.activity)
 		r.Group(func(r chi.Router) {
 			r.Use(a.require)
 			r.Get("/overview", s.overview)

@@ -199,6 +199,10 @@ export interface Batch {
 export interface Session {
   authenticated: boolean
   protected: boolean
+  server_time?: number
+  expires_at?: number
+  absolute_expires_at?: number
+  renew_after_seconds?: number
 }
 export interface Page {
   items: Run[]

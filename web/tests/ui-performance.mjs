@@ -100,7 +100,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
       const path = url.pathname.slice('/api/v1'.length)
       counts.set(path, count(path) + 1)
       let json
-      if (path === '/session') json = { authenticated: true, protected: true }
+      if (path === '/session' || path === '/session/activity') json = { authenticated: true, protected: true }
       else if (path === '/overview') json = emptyOverview
       else if (path === '/settings') json = { user_agent: 'Polling-Test/1.0' }
       else if (path === '/settings/history-cleanup') json = cleanupSettings

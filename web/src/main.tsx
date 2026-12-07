@@ -28,6 +28,7 @@ import { useSessionStore } from '@/stores/session'
 import { useUIStore } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { usePolling } from '@/hooks/use-polling'
+import { useSessionActivity } from '@/hooks/use-session-activity'
 import { lazyView } from '@/components/lazy-view'
 import { PageSkeleton, Skeleton } from '@/components/loading'
 import { routePath, useRoutePath } from '@/lib/route'
@@ -165,7 +166,7 @@ function Workspace() {
             </div>
           </div>
           {protectedSession && (
-            <Button variant="ghost" size="inline" disabled={loggingOut} onClick={() => void logout()}>
+            <Button data-session-logout variant="ghost" size="inline" disabled={loggingOut} onClick={() => void logout()}>
               <LogOut />
               退出登录
             </Button>
@@ -212,6 +213,7 @@ function Workspace() {
               <Button
                 variant="ghost" size="icon-sm" className="tablet:hidden"
                 aria-label="退出登录"
+                data-session-logout
                 disabled={loggingOut}
                 onClick={() => void logout()}
               >
@@ -263,6 +265,7 @@ function Workspace() {
 }
 
 function App() {
+  useSessionActivity()
   const session = useSessionStore(state => state.session)
   const error = useSessionStore(state => state.error)
   const load = useSessionStore(state => state.load)
