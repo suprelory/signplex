@@ -58,11 +58,12 @@ export async function checkSessionActivity(browser, baseURL, adminToken) {
     assert.equal(await name.inputValue(), '续期保留草稿')
     assert.ok(await dialog.isVisible(), 'renewal reset the dialog')
     await active(() => page.keyboard.press('Tab'))
-    await dialog.hover()
+    await dialog.getByRole('heading').hover()
     await active(() => page.mouse.wheel(0, 100))
 
     const beforeHidden = activities
     await page.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, value: true }))
+    await page.clock.fastForward(61000)
     await name.fill('隐藏页面草稿')
     await page.waitForTimeout(100)
     assert.equal(activities, beforeHidden, 'hidden page input must not renew')
@@ -70,6 +71,7 @@ export async function checkSessionActivity(browser, baseURL, adminToken) {
       delete document.hidden
       Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false })
     })
+    await page.clock.fastForward(61000)
     await name.fill('后台页面草稿')
     await page.waitForTimeout(100)
     assert.equal(activities, beforeHidden, 'unfocused page input must not renew')
