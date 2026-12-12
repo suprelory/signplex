@@ -49,7 +49,7 @@ describe('activity renewal', () => {
     useUIStore.getState().open(dialog)
     const busy = useUIStore.getState().busy
     const business = deferred<Response>(), pending = deferred<Response>()
-    fetchMock.mockReturnValueOnce(business.promise).mockReturnValueOnce(pending.promise)
+    fetchMock.mockReturnValueOnce(business.promise).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(Response.json(renewed))
     const saving = api('/settings', 'PUT', { user_agent: 'draft' })
     await vi.advanceTimersByTimeAsync(60000)
     const first = useSessionStore.getState().renew()
@@ -58,6 +58,9 @@ describe('activity renewal', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     pending.resolve(Response.json(renewed))
     await Promise.all([first, second, check])
+    expect(fetchMock.mock.calls.map(([url, init]) => [init?.method, url])).toEqual([
+      ['PUT', '/api/v1/settings'], ['POST', '/api/v1/session/activity'], ['GET', '/api/v1/session'],
+    ])
     business.resolve(Response.json({ saved: true }))
     await expect(saving).resolves.toEqual({ saved: true })
     expect(useSessionStore.getState().session).toEqual(renewed)
@@ -105,6 +108,46 @@ describe('activity renewal', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     await useSessionStore.getState().renew()
     expect(useSessionStore.getState().session).toEqual(renewed)
+  })
+
+  it.each(['renew', 'check'] as const)('keeps working state when %s returns malformed session data', async operation => {
+    await login()
+    const dialog = { kind: 'site' } as const
+    const data = { as_of: 1, sites: [], proxies: [], balances: {}, activity: [] }
+    useUIStore.getState().open(dialog)
+    useWorkspaceStore.setState({ data })
+    const business = deferred<Response>()
+    fetchMock.mockReturnValueOnce(business.promise)
+    const saving = api('/settings', 'PUT', { user_agent: 'draft' })
+    for (const response of [
+      new Response('{"authenticated":tru'), new Response(null, { status: 204 }), Response.json(null),
+      Response.json({ authenticated: false }), Response.json({ ...session, authenticated: 'false' }),
+      Response.json({ authenticated: true, protected: true }),
+      Response.json({ ...session, absolute_expires_at: undefined }),
+      Response.json({ ...session, expires_at: 'invalid' }), Response.json({ ...session, renew_after_seconds: -1 }),
+    ]) {
+      await vi.advanceTimersByTimeAsync(60000)
+      fetchMock.mockResolvedValueOnce(response)
+      await useSessionStore.getState()[operation]()
+      expect(useSessionStore.getState().session).toEqual(session)
+      expect(useUIStore.getState().dialog).toBe(dialog)
+      expect(useWorkspaceStore.getState().data).toBe(data)
+    }
+    business.resolve(Response.json({ saved: true }))
+    await expect(saving).resolves.toEqual({ saved: true })
+    await vi.advanceTimersByTimeAsync(60000)
+    fetchMock.mockResolvedValueOnce(Response.json(renewed))
+    await useSessionStore.getState()[operation]()
+    expect(useSessionStore.getState().session).toEqual(renewed)
+  })
+
+  it('reports malformed initial and login responses without establishing a session', async () => {
+    useSessionStore.setState({ session: null })
+    fetchMock.mockResolvedValueOnce(new Response('not json')).mockResolvedValueOnce(Response.json({}))
+    await useSessionStore.getState().load()
+    expect(useSessionStore.getState()).toMatchObject({ session: null, loading: false, error: expect.stringMatching(/会话/) })
+    await expect(useSessionStore.getState().login('admin')).rejects.toThrow(/会话/)
+    expect(useSessionStore.getState().session).toBeNull()
   })
 
   it.each(['renew', 'check'] as const)('clears state when %s confirms expiry', async operation => {
@@ -175,6 +218,75 @@ describe('activity renewal', () => {
 })
 
 describe('tab synchronization', () => {
+  it.each([200, 503])('coalesces resumes during an older check that returns %d into a fresh GET', async status => {
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(Response.json(session))
+    const old = useSessionStore.getState().check(true)
+    const first = useSessionStore.getState().check()
+    const second = useSessionStore.getState().check()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    pending.resolve(Response.json(loggedOut, { status }))
+    await Promise.all([old, first, second])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[1]).toEqual(['/api/v1/session', expect.objectContaining({ method: 'GET' })])
+    expect(useSessionStore.getState().session).toEqual(session)
+  })
+
+  it('honors a confirmed logout even if the queued resume check fails', async () => {
+    await login()
+    useUIStore.getState().open({ kind: 'site' })
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new TypeError('offline'))
+    const checking = useSessionStore.getState().check(true)
+    const resume = useSessionStore.getState().check()
+    pending.resolve(Response.json(loggedOut))
+    await Promise.all([checking, resume])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(useSessionStore.getState().session).toEqual(loggedOut)
+    expect(useUIStore.getState().dialog).toBeNull()
+  })
+
+  it('cancels a queued resume when the user logs out', async () => {
+    await login()
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const checking = useSessionStore.getState().check()
+    const resume = useSessionStore.getState().check()
+    await useSessionStore.getState().logout()
+    pending.resolve(Response.json(renewed))
+    await Promise.all([checking, resume])
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'DELETE'])
+    expect(useSessionStore.getState().session).toEqual(loggedOut)
+  })
+
+  it('rechecks a shared login when a previous business request returns 401 before the check completes', async () => {
+    await login()
+    const old = deferred<Response>(), check = deferred<Response>()
+    const latest = { ...session, absolute_expires_at: 700000 }
+    fetchMock.mockReturnValueOnce(old.promise).mockReturnValueOnce(check.promise).mockResolvedValueOnce(Response.json(latest))
+    vi.mocked(window.dispatchEvent).mockImplementationOnce(event => {
+      if (event.type === 'signplex:login') useSessionStore.getState().expire()
+      return true
+    })
+    const poll = useWorkspaceStore.getState().refresh()
+    const recovering = useSessionStore.getState().check(true)
+    old.resolve(Response.json({ error: 'expired' }, { status: 401 }))
+    await poll
+    check.resolve(Response.json(loggedOut))
+    await recovering
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/v1/overview', '/api/v1/session', '/api/v1/session'])
+    expect(useSessionStore.getState().session).toEqual(latest)
+  })
+
+  it('does not recheck indefinitely after a confirmed session 401', async () => {
+    await login()
+    fetchMock.mockResolvedValueOnce(Response.json(null, { status: 401 }))
+    await useSessionStore.getState().check()
+    expect(useSessionStore.getState().session?.authenticated).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it.each([200, 503])('rechecks shared cookies after an initial request returns %d', async status => {
     useSessionStore.setState({ session: null })
     const pending = deferred<Response>()

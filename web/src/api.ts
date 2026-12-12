@@ -239,8 +239,11 @@ export async function api<T>(
   if (version !== sessionVersion) throw new DOMException('会话已变化，请重新操作', 'AbortError')
   if (response.status === 204) return undefined as T
   if (!response.ok) {
-    if (response.status === 401 && path !== '/session') window.dispatchEvent(new Event('signplex:login'))
-    throw new APIError(response.status, result.error || `请求失败（HTTP ${response.status}）`)
+    // The session store handles its own 401s, including activity renewals.
+    if (response.status === 401 && path !== '/session' && path !== '/session/activity') {
+      window.dispatchEvent(new Event('signplex:login'))
+    }
+    throw new APIError(response.status, result?.error || `请求失败（HTTP ${response.status}）`)
   }
   return result as T
 }

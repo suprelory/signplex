@@ -297,6 +297,8 @@ function App() {
         </div>
       </main>
     )
-  return session.authenticated ? <Workspace /> : <Login />
+  // A different shared login needs its own initial poll, even when the
+  // previous workspace was still mounted. Renewals keep the same deadline.
+  return session.authenticated ? <Workspace key={session.absolute_expires_at ?? String(session.protected)} /> : <Login />
 }
 createRoot(document.getElementById('root')!).render(<App />)

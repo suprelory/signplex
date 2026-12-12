@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"signplex/internal/runresult"
 )
@@ -272,25 +271,67 @@ func summaryMessage(batch, trigger string, now int64, runs []RunView, hide bool)
 	return msg
 }
 
-// Bound the serialized, immutable webhook body. Counts retain every subscribed member.
-func encodeMessage(msg Message) ([]byte, error) {
-	for {
-		raw, err := json.Marshal(msg)
-		if err != nil || len(raw) <= 64<<10 {
-			return raw, err
-		}
-		msg.Truncated = true
-		if len(msg.Sites) == 0 {
-			return nil, fmt.Errorf("notification payload exceeds size limit")
-		}
-		g := &msg.Sites[len(msg.Sites)-1]
-		if len(g.Runs) > 0 {
-			g.Runs = g.Runs[:len(g.Runs)-1]
-			msg.OmittedCount++
-		} else {
-			msg.Sites = msg.Sites[:len(msg.Sites)-1]
+type runIndex struct {
+	site, run int
+}
+
+// Allocate space across the whole batch before grouping the selected rows for
+// display. This also works for older queued messages with unsorted accounts.
+func rankedRuns(sites []SiteGroup) []runIndex {
+	var order []runIndex
+	for i, site := range sites {
+		for j := range site.Runs {
+			order = append(order, runIndex{i, j})
 		}
 	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, b := order[i], order[j]
+		return runSeverity(sites[a.site].Runs[a.run]) < runSeverity(sites[b.site].Runs[b.run])
+	})
+	return order
+}
+
+// Bound the serialized, immutable webhook body. Counts retain every subscribed member.
+func encodeMessage(msg Message) ([]byte, error) {
+	const limit = 64 << 10
+	raw, err := json.Marshal(msg)
+	if err != nil || len(raw) <= limit {
+		return raw, err
+	}
+	// Search by serialized size to include JSON escaping and site metadata.
+	order := rankedRuns(msg.Sites)
+	var best []byte
+	for low, high := 0, len(order); low <= high; {
+		n := low + (high-low)/2
+		runs := make([][]RunView, len(msg.Sites))
+		for _, ref := range order[:n] {
+			runs[ref.site] = append(runs[ref.site], msg.Sites[ref.site].Runs[ref.run])
+		}
+		candidate := msg
+		candidate.Truncated = true
+		candidate.OmittedCount += len(order) - n
+		candidate.Sites = nil
+		for i, site := range msg.Sites {
+			if len(runs[i]) > 0 {
+				site.Runs = runs[i]
+				candidate.Sites = append(candidate.Sites, site)
+			}
+		}
+		raw, err = json.Marshal(candidate)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) <= limit {
+			best = raw
+			low = n + 1
+		} else {
+			high = n - 1
+		}
+	}
+	if best == nil {
+		return nil, fmt.Errorf("notification payload exceeds size limit")
+	}
+	return best, nil
 }
 
 func countText(c Counts) string {
@@ -351,13 +392,6 @@ func sharedDayZone(sites []SiteGroup) (string, string, bool) {
 	return day, tz, true
 }
 
-func textSize(kind, s string) int {
-	if kind == "telegram" {
-		return utf8.RuneCountInString(s)
-	}
-	return len(s)
-}
-
 func alertAdvice(r RunView) string {
 	if r.RemoteDay != "" && r.RemoteDay != r.Day {
 		return "目标日记录出现后，可在「执行记录」中点「只读核对」。"
@@ -399,91 +433,6 @@ func triggerText(trigger string) string {
 	return map[string]string{"manual": "手动签到", "scheduled": "定时签到"}[trigger]
 }
 
-func renderMessage(msg Message, kind, keyword string) string {
-	budget := 3500
-	switch kind {
-	case "telegram":
-		budget = 3800
-	case "wecom":
-		budget = 1800
-	}
-	prefix := messageTitle(msg)
-	footer := ""
-	if keyword != "" {
-		footer = "\n\n— " + safeText(keyword, 50)
-	}
-	trigger := triggerText(msg.Trigger)
-	var lines []string
-	if msg.Counts != nil {
-		prefix += "\n"
-		if trigger != "" {
-			prefix += trigger + " · "
-		}
-		prefix += fmt.Sprintf("%d 个账号", msg.Counts.Total)
-		sharedDay, sharedTZ, shared := sharedDayZone(msg.Sites)
-		if shared {
-			prefix += fmt.Sprintf("\n%s · %s", sharedDay, sharedTZ)
-		}
-		if counts := countText(*msg.Counts); counts != "" {
-			prefix += "\n" + counts
-		}
-		if msg.Counts.Signed > 0 {
-			prefix += "\n本批新领奖励 " + money(msg.NewRewardUSD)
-		}
-		for _, g := range msg.Sites {
-			for i, r := range g.Runs {
-				line := stateText(r) + " · " + r.Account + rewardText(r)
-				if detail := runDetail(r); detail != "" {
-					line += "\n  " + detail
-					if r.Account != fmt.Sprintf("#%d", r.ID) {
-						line += fmt.Sprintf(" · #%d", r.ID)
-					}
-				}
-				if i == 0 {
-					if shared {
-						line = fmt.Sprintf("\n%s\n%s", g.Name, line)
-					} else {
-						line = fmt.Sprintf("\n%s\n%s · %s\n%s", g.Name, g.Day, g.Timezone, line)
-					}
-				}
-				lines = append(lines, line)
-			}
-		}
-	} else if msg.Run != nil {
-		r := msg.Run
-		if trigger != "" {
-			prefix += "\n" + trigger
-		}
-		prefix += fmt.Sprintf("\n\n%s\n%s · %s\n%s · %s%s", r.Site, r.Day, r.Timezone, stateText(*r), r.Account, rewardText(*r))
-		if detail := runDetail(*r); detail != "" {
-			prefix += "\n\n" + detail
-		}
-		if msg.Type == "run.alert" || (r.RemoteDay != "" && r.RemoteDay != r.Day) {
-			prefix += "\n" + alertAdvice(*r)
-		}
-		if r.Account != fmt.Sprintf("#%d", r.ID) {
-			prefix += fmt.Sprintf("\n\n任务 #%d", r.ID)
-		}
-	} else {
-		prefix += "\n\n通知渠道已连接。\n签到结果将按订阅设置发送到这里。"
-	}
-	text := prefix
-	shown := 0
-	reserve := textSize(kind, footer) + textSize(kind, fmt.Sprintf("\n\n另有 %d 个账号，详见执行记录。", msg.OmittedCount+len(lines)))
-	for _, line := range lines {
-		if textSize(kind, text)+textSize(kind, "\n"+line)+reserve > budget {
-			break
-		}
-		text += "\n" + line
-		shown++
-	}
-	omitted := msg.OmittedCount + len(lines) - shown
-	if omitted > 0 {
-		text += fmt.Sprintf("\n\n另有 %d 个账号，详见执行记录。", omitted)
-	}
-	return text + footer
-}
-
 func runDetail(r RunView) string {
 	if r.RemoteDay != "" && r.RemoteDay != r.Day {
 		return "原站回执计入 " + r.RemoteDay + "，目标日仍待核对"
@@ -504,13 +453,13 @@ func rewardText(r RunView) string {
 	value := amountText(*r.RewardValue)
 	switch r.RewardSource {
 	case "quota_usd", "custom_usd", "log_usd", "sub2api_usd":
-		return " · $" + value
+		return "$" + value
 	case "current_rate_usd":
-		return " · 估算 $" + value
+		return "估算 $" + value
 	case "quota":
-		return " · " + value + " quota"
+		return value + " quota"
 	default:
-		return " · 原值 " + value
+		return "原值 " + value
 	}
 }
 func stateText(r RunView) string {

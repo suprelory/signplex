@@ -19,10 +19,34 @@ interface SessionState {
   cancelRequest: () => void
 }
 
+function validSeconds(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function readSession(value: unknown, current?: Session | null): Session {
+  const session = value as Partial<Session> | null
+  function invalid(): never { throw new Error('会话响应无效，请重试') }
+  if (typeof session?.authenticated !== 'boolean' || typeof session.protected !== 'boolean' ||
+      (!session.authenticated && !session.protected)) invalid()
+  const { server_time: now, expires_at: expires, absolute_expires_at: limit, renew_after_seconds: wait } = session
+  // Older servers only return the two flags. Once deadlines are known, a
+  // partial response must never look like a switch to a different login.
+  const managed = session.authenticated && session.protected
+  if (now === undefined && wait === undefined && expires === undefined && limit === undefined) {
+    if (managed && current?.absolute_expires_at !== undefined) invalid()
+  } else {
+    if (!validSeconds(now) || !validSeconds(wait)) invalid()
+    if (managed) {
+      if (!validSeconds(expires) || !validSeconds(limit) || expires < now || expires > limit) invalid()
+    } else if (expires !== undefined || limit !== undefined) invalid()
+  }
+  return session as Session
+}
+
 export const useSessionStore = create<SessionState>()((set, get) => {
   let request: AbortController | undefined
   let checkPending = false
-  let maintenance: { controller: AbortController; promise: Promise<void>; renew: boolean } | undefined
+  let maintenance: { controller: AbortController; promise: Promise<void>; renew: boolean; recheck: boolean } | undefined
   let renewNotBefore = 0
   function cancelMaintenance() {
     maintenance?.controller.abort()
@@ -37,7 +61,6 @@ export const useSessionStore = create<SessionState>()((set, get) => {
     return controller
   }
   function establish(session: Session) {
-    cancelMaintenance()
     invalidateSessionRequests()
     useWorkspaceStore.getState().reset(session.authenticated)
     useUIStore.getState().reset()
@@ -78,19 +101,28 @@ export const useSessionStore = create<SessionState>()((set, get) => {
     // A real interaction takes priority over a read-only check, so a slow
     // visibility check cannot swallow the user's only activity after a long idle.
     if (replace || (renew && maintenance && !maintenance.renew)) cancelMaintenance()
-    if (maintenance) return maintenance.promise
+    if (maintenance) {
+      // A resume can follow a cookie change while an older check is still
+      // in flight. Coalesce all such events into one subsequent read.
+      if (!renew) maintenance.recheck = true
+      return maintenance.promise
+    }
     // Failed attempts also wait for a later interaction; no retry heartbeat can
     // keep an abandoned page alive. A slow request has a bounded lifetime.
     if (renew) renewNotBefore = performance.now() + 60000
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 15000)
-    const task = { controller, promise: Promise.resolve(), renew }
+    const task = { controller, promise: Promise.resolve(), renew, recheck: false }
     maintenance = task
     task.promise = (async () => {
       try {
-        const session = await api<Session>(renew ? '/session/activity' : '/session', renew ? 'POST' : 'GET',
+        const result = await api(renew ? '/session/activity' : '/session', renew ? 'POST' : 'GET',
           renew ? {} : undefined, controller.signal)
         if (maintenance !== task) return
+        const session = readSession(result, current)
+        // Wait for the fresh read before accepting a stale login, but honor
+        // a confirmed logout immediately even if the next read fails.
+        if (task.recheck && !renew && session.authenticated) return
         if (session.authenticated !== current?.authenticated || session.protected !== current?.protected ||
             session.absolute_expires_at !== current?.absolute_expires_at) {
           establish(session)
@@ -100,10 +132,15 @@ export const useSessionStore = create<SessionState>()((set, get) => {
         }
         if (renew) publishSessionChange()
       } catch (error) {
-        if (maintenance === task && error instanceof APIError && error.status === 401) get().expire()
+        if (maintenance === task && error instanceof APIError && error.status === 401) {
+          establish({ authenticated: false, protected: true })
+        }
       } finally {
         clearTimeout(timeout)
-        if (maintenance === task) maintenance = undefined
+        if (maintenance === task) {
+          maintenance = undefined
+          if (task.recheck) await maintain(false)
+        }
       }
     })()
     return task.promise
@@ -119,8 +156,8 @@ export const useSessionStore = create<SessionState>()((set, get) => {
       const controller = beginRequest()
       set({ error: '', loading: true })
       try {
-        const session = await api<Session>('/session', 'GET', undefined, controller.signal)
-        if (request === controller) establish(session)
+        const result = await api('/session', 'GET', undefined, controller.signal)
+        if (request === controller) establish(readSession(result))
       } catch (error) {
         if (request === controller) set({ error: message(error) })
       } finally {
@@ -130,9 +167,9 @@ export const useSessionStore = create<SessionState>()((set, get) => {
     async login(token) {
       const controller = beginRequest()
       try {
-        const session = await api<Session>('/session', 'POST', { token }, controller.signal)
+        const result = await api('/session', 'POST', { token }, controller.signal)
         if (request === controller) {
-          establish(session)
+          establish(readSession(result))
           publishSessionChange()
         }
       } catch (error) {
@@ -159,8 +196,12 @@ export const useSessionStore = create<SessionState>()((set, get) => {
       }
     },
     expire() {
+      // A business request may have used the old cookie. Immediately discard
+      // its workspace, then repeat any interrupted check with the new version.
+      const recheck = maintenance !== undefined
       cancelRequest()
       establish({ authenticated: false, protected: true })
+      if (recheck) void maintain(false)
     },
     cancelRequest,
   }

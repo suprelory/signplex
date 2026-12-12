@@ -57,6 +57,11 @@ export async function checkSessionActivity(browser, baseURL, adminToken) {
     await active(() => name.fill('续期保留草稿'))
     assert.equal(await name.inputValue(), '续期保留草稿')
     assert.ok(await dialog.isVisible(), 'renewal reset the dialog')
+    await page.route('**/api/v1/session/activity', route => route.fulfill({
+      status: 200, contentType: 'application/json', body: '{"authenticated":tru',
+    }), { times: 1 })
+    await active(() => name.fill('续期响应异常时保留草稿'))
+    assert.equal(await name.inputValue(), '续期响应异常时保留草稿')
     await active(() => page.keyboard.press('Tab'))
     await dialog.getByRole('heading').hover()
     await active(() => page.mouse.wheel(0, 100))
@@ -97,6 +102,7 @@ export async function checkSessionActivity(browser, baseURL, adminToken) {
   }
   await checkLoginDuringLoad(browser, baseURL, adminToken)
   await checkLoginOnResume(browser, baseURL, adminToken)
+  await checkWorkspaceSwitch(browser, baseURL, adminToken)
 }
 
 async function checkLoginDuringLoad(browser, baseURL, adminToken) {
@@ -149,9 +155,11 @@ async function checkLoginOnResume(browser, baseURL, adminToken) {
     { broadcast: false, event: 'visibilitychange' },
     { broadcast: false, event: 'online' },
     { broadcast: true, event: 'online' },
+    { broadcast: true, event: 'visibilitychange', overlap: true },
   ]) {
     const context = await browser.newContext({ baseURL })
     let checks = 0, activities = 0
+    const gate = Promise.withResolvers()
     context.on('request', request => { if (request.url().endsWith('/session/activity')) activities++ })
     try {
       if (!scenario.broadcast) await context.addInitScript(() => { window.BroadcastChannel = undefined })
@@ -160,6 +168,7 @@ async function checkLoginOnResume(browser, baseURL, adminToken) {
       await waiting.route('**/api/v1/session', async route => {
         checks++
         if (scenario.broadcast && checks === 2) {
+          if (scenario.overlap) await gate.promise
           return route.fulfill({ status: 503, json: { error: 'temporarily unavailable' } })
         }
         await route.continue()
@@ -168,8 +177,10 @@ async function checkLoginOnResume(browser, baseURL, adminToken) {
       await waiting.getByRole('heading', { name: '登录管理面板', exact: true }).waitFor()
       await waiting.getByLabel('管理令牌', { exact: true }).fill('unsent-login-draft')
       await waiting.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, value: true }))
-      const failedCheck = scenario.broadcast
-        ? waiting.waitForResponse(response => response.url().endsWith('/api/v1/session') && response.status() === 503)
+      const notificationCheck = scenario.broadcast
+        ? scenario.overlap
+          ? waiting.waitForRequest(request => request.url().endsWith('/api/v1/session'))
+          : waiting.waitForResponse(response => response.url().endsWith('/api/v1/session') && response.status() === 503)
         : Promise.resolve()
       const other = await context.newPage()
       other.setDefaultTimeout(10000)
@@ -177,22 +188,68 @@ async function checkLoginOnResume(browser, baseURL, adminToken) {
       await other.getByLabel('管理令牌', { exact: true }).fill(adminToken)
       await other.getByRole('button', { name: '登录工作区', exact: true }).click()
       await other.getByRole('button', { name: '添加站点', exact: true }).waitFor()
-      await failedCheck
-      // Let the failed check settle before simulating the later resume event.
-      await waiting.waitForTimeout(100)
-      assert.equal(checks, scenario.broadcast ? 2 : 1)
+      await notificationCheck
+      // For an overlapping check the request event may precede the route
+      // handler. Verify its count after the resumed page has loaded.
+      if (!scenario.overlap) {
+        await waiting.waitForTimeout(100)
+        assert.equal(checks, scenario.broadcast ? 2 : 1)
+      }
       assert.equal(await waiting.getByLabel('管理令牌', { exact: true }).inputValue(), 'unsent-login-draft')
       await waiting.evaluate(event => {
         delete document.hidden
         if (event === 'visibilitychange') document.dispatchEvent(new Event(event))
         else window.dispatchEvent(new Event(event))
       }, scenario.event)
+      gate.resolve()
       await waiting.getByRole('button', { name: '添加站点', exact: true }).waitFor()
       assert.equal(checks, scenario.broadcast ? 3 : 2, 'the login page must recheck the shared cookie on resume')
       assert.equal(activities, 0, 'resume checks must not renew the session')
     } finally {
+      gate.resolve()
       await context.close()
     }
   }
-  console.log('Session recovery checks passed: visibility and network recovery without BroadcastChannel, and retry after a failed notification check.')
+  console.log('Session recovery checks passed for missing broadcasts and resumes during or after failed checks.')
+}
+
+async function checkWorkspaceSwitch(browser, baseURL, adminToken) {
+  const context = await browser.newContext({ baseURL })
+  const gate = Promise.withResolvers()
+  try {
+    const page = await context.newPage()
+    page.setDefaultTimeout(10000)
+    await context.request.post('/api/v1/session', { data: { token: adminToken } })
+    let checks = 0, snapshots = 0
+    await page.route('**/api/v1/session', async route => {
+      const response = await route.fetch()
+      if (++checks === 1) return route.fulfill({ response })
+      const state = await response.json()
+      // Simulate a different shared login after the resume poll has completed.
+      await gate.promise
+      await route.fulfill({ response, json: { ...state, absolute_expires_at: state.absolute_expires_at + 60 } })
+    })
+    await page.route('**/api/v1/overview', async route => {
+      snapshots++
+      await route.continue()
+    })
+    await page.goto('/#/sites')
+    const add = page.getByRole('button', { name: '添加站点', exact: true })
+    await add.click()
+    const dialog = page.getByRole('dialog')
+    await dialog.waitFor()
+    const poll = page.waitForResponse(response => response.url().endsWith('/api/v1/overview'))
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await (await poll).finished()
+    const fresh = page.waitForResponse(response => response.url().endsWith('/api/v1/overview'))
+    gate.resolve()
+    await fresh
+    await dialog.waitFor({ state: 'detached' })
+    await add.waitFor()
+    assert.equal(snapshots, 3, 'expected an immediate new overview after the session changed')
+    console.log('Shared login switch cleared the old draft and loaded a new workspace immediately.')
+  } finally {
+    gate.resolve()
+    await context.close()
+  }
 }

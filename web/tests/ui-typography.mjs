@@ -19,7 +19,7 @@ try {
   // Render the built entry and chunks at the same origin as the API fixture.
   await page.route('https://signplex.test/**', async route => {
     const { pathname } = new URL(route.request().url())
-    if (pathname === '/api/v1/session') return route.fulfill({ json: { authenticated: true } })
+    if (pathname === '/api/v1/session') return route.fulfill({ json: { authenticated: true, protected: false } })
     if (pathname === '/api/v1/overview') return route.fulfill({ json: { as_of: at, sites: [site], proxies: [], balances, activity: [] } })
     if (pathname.endsWith('/icon')) return route.fulfill({ status: 204 })
     const file = pathname === '/' ? 'index.html' : pathname.slice(1)

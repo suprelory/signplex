@@ -86,6 +86,8 @@ docker compose run --rm --no-deps -v signplex-data:/old-data:ro --entrypoint sh 
 
 ### Docker 单容器
 
+运行前，先在宿主机当前终端用 `export SIGNPLEX_ADMIN_TOKEN=...` 设置并导出非空管理令牌（将 `...` 换成自己的令牌）。下方的 `-e SIGNPLEX_ADMIN_TOKEN` 从当前环境传值，`docker run` 不会自动读取 Compose 的 `.env` 文件。容器内默认监听 `0.0.0.0:8080`，缺少令牌时服务会拒绝启动。
+
 ```sh
 docker pull ghcr.io/suprelory/signplex:latest
 docker run -d --name signplex --restart unless-stopped -p 127.0.0.1:8080:8080 -e SIGNPLEX_ADMIN_TOKEN -v signplex-data:/data ghcr.io/suprelory/signplex:latest

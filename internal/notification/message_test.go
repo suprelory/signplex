@@ -2,6 +2,7 @@ package notification
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +19,8 @@ func TestSummaryGroupsAccountsAndPreservesResults(t *testing.T) {
 	if msg.Sites[0].Name != "另一站" || msg.Sites[1].Name != "示例站" {
 		t.Fatalf("abnormal site should sort first: %+v", msg.Sites)
 	}
-	text := renderMessage(msg, "telegram", "")
-	for _, want := range []string{"⚠️ SignPlex · 签到汇总（1 项异常 / 共 3 个）", "定时签到 · 3 个账号", "新签 1 · 已签 1 · 待确认 1", "本批新领奖励 $0.25", "主账号 · $0.25", "备用账号 · $9", "原站回执计入 2026-11-29", "#811"} {
+	text := renderTelegramHTML(msg)
+	for _, want := range []string{"⚠️ SignPlex · 签到汇总（1 项异常 / 共 3 个）", "定时签到 · 3 个账号", "新签 1 · 已签 1 · 待确认 1", "本批新领奖励 <code>$0.25</code>", "主账号 · <code>$0.25</code>", "备用账号 · <code>$9</code>", "原站回执计入 2026-11-29", "#811"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %s", want, text)
 		}
@@ -36,21 +37,21 @@ func TestSummaryGroupsAccountsAndPreservesResults(t *testing.T) {
 		t.Fatal("summary contains redundant detail", text)
 	}
 
-	hidden := renderMessage(summaryMessage("batch", "scheduled", time.Now().Unix(), runs, true), "wecom", "")
+	hidden := renderWeComMarkdown(summaryMessage("batch", "scheduled", time.Now().Unix(), runs, true))
 	for _, r := range runs {
 		if strings.Contains(hidden, r.Account) {
 			t.Fatal("account name was not hidden", hidden)
 		}
 	}
-	if strings.Count(hidden, "#811") != 1 {
+	if !strings.Contains(hidden, "\\#811") || strings.Count(hidden, "#811") != 1 {
 		t.Fatal("hidden account repeated its task ID", hidden)
 	}
 }
 
 func TestRunMessagesRetainActionAndExactAmounts(t *testing.T) {
 	r := RunView{ID: 812, Site: "示例站", Account: "工作账号", Kind: "custom-http", Day: "2026-12-01", Timezone: "Asia/Shanghai", State: "unknown", Reason: "no_record"}
-	text := renderMessage(Message{Type: "run.alert", Trigger: "manual", Run: &r}, "dingtalk", "签到助手")
-	for _, want := range []string{"手动签到", "状态查询仍显示未签到", "执行记录", "任务 #812"} {
+	_, text := renderDingTalkMarkdown(Message{Type: "run.alert", Trigger: "manual", Run: &r}, "签到助手")
+	for _, want := range []string{"手动签到", "状态查询仍显示未签到", "执行记录", "任务 `#812`"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %s", want, text)
 		}
@@ -68,13 +69,13 @@ func TestRunMessagesRetainActionAndExactAmounts(t *testing.T) {
 	} {
 		alertRun := r
 		alertRun.Reason = tc.reason
-		alertText := renderMessage(Message{Type: "run.alert", Run: &alertRun}, "feishu", "")
+		alertText := feishuJSON(t, Message{Type: "run.alert", Run: &alertRun}, "")
 		if !strings.Contains(alertText, tc.want) {
 			t.Fatalf("reason %q missing tailored advice %q in %s", tc.reason, tc.want, alertText)
 		}
 	}
 	r.RemoteDay = "2026-11-30"
-	text = renderMessage(Message{Type: "run.alert", Run: &r}, "feishu", "")
+	text = feishuJSON(t, Message{Type: "run.alert", Run: &r}, "")
 	if !strings.Contains(text, "2026-12-01") || !strings.Contains(text, "原站回执计入 2026-11-30") || !strings.Contains(text, "只读核对") {
 		t.Fatal("date reconciliation details were lost", text)
 	}
@@ -90,7 +91,7 @@ func TestRunMessagesRetainActionAndExactAmounts(t *testing.T) {
 	} {
 		r.RewardValue, r.RewardSource = &tc.value, tc.source
 		r = safeRun(r, false)
-		text = renderMessage(Message{Type: "run.recovered", Run: &r}, "telegram", "")
+		text = renderTelegramHTML(Message{Type: "run.recovered", Run: &r})
 		if !strings.Contains(text, tc.want) || !strings.Contains(text, "已核实") || strings.Count(text, "#812") != 1 || strings.Contains(text, "只读核对") {
 			t.Fatal("recovery changed the amount or retained an old warning", text)
 		}
@@ -103,29 +104,29 @@ func TestSub2APIRewardMessages(t *testing.T) {
 		value                              *string
 		newly                              bool
 	}{
-		{name: "USD", source: "sub2api_usd", state: "signed", value: new("25.000000"), newly: true, total: "$25", detail: " · $25"},
-		{name: "legacy scientific notation", state: "signed", value: new("2.5e1"), newly: true, total: "$25", detail: " · $25"},
-		{name: "zero", source: "sub2api_usd", state: "signed", value: new("0"), newly: true, total: "$0", detail: " · $0"},
+		{name: "USD", source: "sub2api_usd", state: "signed", value: new("25.000000"), newly: true, total: "$25", detail: "$25"},
+		{name: "legacy scientific notation", state: "signed", value: new("2.5e1"), newly: true, total: "$25", detail: "$25"},
+		{name: "zero", source: "sub2api_usd", state: "signed", value: new("0"), newly: true, total: "$0", detail: "$0"},
 		{name: "missing", state: "signed", newly: true, total: "金额未知"},
-		{name: "confirmed", source: "sub2api_usd", state: "confirmed", value: new("25"), total: "$0", detail: " · $25"},
+		{name: "confirmed", source: "sub2api_usd", state: "confirmed", value: new("25"), total: "$0", detail: "$25"},
 		{name: "unverified", source: "sub2api_usd", state: "verifying", value: new("25"), total: "$0"},
 		{name: "text", state: "signed", value: new("secret upstream text"), newly: true, total: "$0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := RunView{ID: 813, SiteID: "panel", Site: "Sub2API", Account: "主账号", Kind: "sub2api", Day: "2026-12-01", Timezone: "UTC", State: tc.state, RewardValue: tc.value, RewardSource: tc.source, newly: tc.newly}
 			msg := summaryMessage("batch", "manual", time.Now().Unix(), []RunView{r}, false)
-			text := renderMessage(msg, "telegram", "")
+			text := renderTelegramHTML(msg)
 			if money(msg.NewRewardUSD) != tc.total {
 				t.Fatal("incorrect Sub2API total", msg.NewRewardUSD, tc.total)
 			}
 			if tc.state == "signed" {
-				if !strings.Contains(text, "本批新领奖励 "+tc.total) {
+				if !strings.Contains(text, "本批新领奖励 <code>"+tc.total+"</code>") {
 					t.Fatal("missing Sub2API reward line", text)
 				}
 			} else if strings.Contains(text, "本批新领奖励") {
 				t.Fatal("unexpected reward line without newly signed runs", text)
 			}
-			if tc.detail != "" && !strings.Contains(text, "主账号"+tc.detail) {
+			if tc.detail != "" && !strings.Contains(text, "主账号 · <code>"+tc.detail+"</code>") {
 				t.Fatal("missing Sub2API reward", text)
 			}
 			if tc.detail == "" && msg.Sites[0].Runs[0].RewardValue != nil {
@@ -138,6 +139,15 @@ func TestSub2APIRewardMessages(t *testing.T) {
 	}
 }
 
+func feishuJSON(t *testing.T, msg Message, keyword string) string {
+	t.Helper()
+	data, err := json.Marshal(renderFeishuCard(msg, keyword))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func TestGroupedMessageTruncationKeepsCompleteEntries(t *testing.T) {
 	var runs []RunView
 	for i := range 50 {
@@ -146,20 +156,19 @@ func TestGroupedMessageTruncationKeepsCompleteEntries(t *testing.T) {
 	msg := summaryMessage("batch", "scheduled", time.Now().Unix(), runs, true)
 	msg.OmittedCount = 3
 	msg.Counts.Total += 3
-	for _, kind := range []string{"telegram", "feishu", "dingtalk", "wecom"} {
-		text := renderMessage(msg, kind, strings.Repeat("关键字", 20))
-		limit := 3500
-		switch kind {
-		case "telegram":
-			limit = 3800
-		case "wecom":
-			limit = 1800
+	keyword := strings.Repeat("关键字", 16)
+	_, ding := renderDingTalkMarkdown(msg, keyword)
+	for kind, text := range map[string]string{
+		"telegram": renderTelegramHTML(msg), "wecom": renderWeComMarkdown(msg),
+		"dingtalk": ding, "feishu": feishuJSON(t, msg, keyword),
+	} {
+		shown := strings.Count(text, "⏳ 待确认")
+		if !utf8.ValidString(text) || shown == 0 || shown != strings.Count(text, "网络连接失败") ||
+			!strings.Contains(text, fmt.Sprintf("另有 %d 个账号", msg.Counts.Total-shown)) {
+			t.Fatal(kind, "truncated or miscounted account details", text)
 		}
-		if textSize(kind, text) > limit || !utf8.ValidString(text) || !strings.Contains(text, "53 个账号") || !strings.Contains(text, "另有") || !strings.Contains(text, "\n\n— ") {
-			t.Fatal(kind, textSize(kind, text), text)
-		}
-		if strings.Count(text, "⏳ 待确认 · #") != strings.Count(text, "网络连接失败") {
-			t.Fatal("truncation separated an account from its reason", text)
+		if (kind == "dingtalk" || kind == "feishu") && !strings.Contains(text, keyword) {
+			t.Fatal(kind, "lost the keyword")
 		}
 	}
 }
@@ -169,8 +178,8 @@ func TestSummaryDynamicTitlesSharedDateAndSeverityOrder(t *testing.T) {
 		{ID: 1, SiteID: "z", Site: "B站", Account: "账号B", Kind: "new-api", Day: "2026-12-01", Timezone: "Asia/Shanghai", State: "already_signed"},
 		{ID: 2, SiteID: "a", Site: "A站", Account: "账号A", Kind: "new-api", Day: "2026-12-01", Timezone: "Asia/Shanghai", State: "confirmed"},
 	}
-	okText := renderMessage(summaryMessage("b1", "scheduled", time.Now().Unix(), okRuns, false), "telegram", "")
-	if !strings.HasPrefix(okText, "✅ SignPlex · 签到汇总（2/2 完成）") {
+	okText := renderTelegramHTML(summaryMessage("b1", "scheduled", time.Now().Unix(), okRuns, false))
+	if !strings.HasPrefix(okText, "<b>✅ SignPlex · 签到汇总（2/2 完成）</b>") {
 		t.Fatalf("unexpected all-ok title: %s", okText)
 	}
 	if strings.Count(okText, "2026-12-01 · Asia/Shanghai") != 1 {
@@ -186,8 +195,8 @@ func TestSummaryDynamicTitlesSharedDateAndSeverityOrder(t *testing.T) {
 	pendingRuns := []RunView{
 		{ID: 3, SiteID: "one", Site: "示例站", Account: "主账号", Kind: "custom-http", Day: "2026-12-01", Timezone: "Asia/Shanghai", State: "failed", NextTry: new(int64(1796000000))},
 	}
-	pendingText := renderMessage(summaryMessage("b2", "manual", time.Now().Unix(), pendingRuns, false), "telegram", "")
-	if !strings.HasPrefix(pendingText, "⏳ SignPlex · 签到汇总（仍有 1 个处理中）") {
+	pendingText := renderTelegramHTML(summaryMessage("b2", "manual", time.Now().Unix(), pendingRuns, false))
+	if !strings.HasPrefix(pendingText, "<b>⏳ SignPlex · 签到汇总（仍有 1 个处理中）</b>") {
 		t.Fatalf("unexpected pending title: %s", pendingText)
 	}
 
@@ -196,8 +205,8 @@ func TestSummaryDynamicTitlesSharedDateAndSeverityOrder(t *testing.T) {
 		mixed = append(mixed, RunView{ID: int64(i + 1), SiteID: "one", Site: "正常站", Account: strings.Repeat("长账号名", 10) + string(rune('A'+i%26)), Kind: "new-api", Day: "2026-12-01", Timezone: "Asia/Shanghai", State: "already_signed"})
 	}
 	mixed = append(mixed, RunView{ID: 99, SiteID: "two", Site: "异常站", Account: "故障账号", Kind: "new-api", Day: "2026-12-01", Timezone: "Asia/Shanghai", State: "needs_action", Reason: "auth_invalid"})
-	truncated := renderMessage(summaryMessage("b3", "scheduled", time.Now().Unix(), mixed, false), "wecom", "")
-	if len(truncated) > 1800 || !strings.Contains(truncated, "异常站") || !strings.Contains(truncated, "故障账号") || !strings.Contains(truncated, "凭据无效") || !strings.Contains(truncated, "另有") {
+	truncated := renderWeComMarkdown(summaryMessage("b3", "scheduled", time.Now().Unix(), mixed, false))
+	if len(truncated) > 3800 || !strings.Contains(truncated, "异常站") || !strings.Contains(truncated, "故障账号") || !strings.Contains(truncated, "凭据无效") || !strings.Contains(truncated, "另有") {
 		t.Fatalf("truncation should keep abnormal account ahead of normal accounts: %s", truncated)
 	}
 }
@@ -234,12 +243,7 @@ func TestPlatformRichRenderersAndEscaping(t *testing.T) {
 		t.Fatalf("unexpected dingtalk markdown: %s", dtText)
 	}
 
-	card := renderFeishuCard(msg, "飞书_关键词")
-	cardJSON, err := json.Marshal(card)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cardStr := string(cardJSON)
+	cardStr := feishuJSON(t, msg, "飞书_关键词")
 	for _, want := range []string{`"template":"red"`, `"content":"⚠️ SignPlex · 签到汇总（1 项异常 / 共 2 个）"`, `"tag":"hr"`, `"content":"飞书_关键词"`, "凭据无效"} {
 		if !strings.Contains(cardStr, want) {
 			t.Fatalf("feishu card missing %q in %s", want, cardStr)
@@ -247,24 +251,28 @@ func TestPlatformRichRenderersAndEscaping(t *testing.T) {
 	}
 
 	okMsg := summaryMessage("b-ok", "manual", time.Now().Unix(), []RunView{runs[1]}, false)
-	okCard, _ := json.Marshal(renderFeishuCard(okMsg, ""))
-	if !strings.Contains(string(okCard), `"template":"green"`) {
+	okCard := feishuJSON(t, okMsg, "")
+	if !strings.Contains(okCard, `"template":"green"`) {
 		t.Fatalf("all-ok feishu card should use green header: %s", okCard)
 	}
 
 	alertMsg := Message{Type: "run.alert", Trigger: "manual", Run: &RunView{ID: 903, Site: "<S>", Account: "*u*", Day: "2026-12-01", Timezone: "UTC", State: "unknown", Reason: "proxy_auth"}}
-	alertCard, _ := json.Marshal(renderFeishuCard(alertMsg, ""))
-	if !strings.Contains(string(alertCard), `"template":"orange"`) || !strings.Contains(string(alertCard), "检查代理配置") {
+	alertCard := feishuJSON(t, alertMsg, "")
+	if !strings.Contains(alertCard, `"template":"orange"`) || !strings.Contains(alertCard, "检查代理配置") {
 		t.Fatalf("unknown alert feishu card mismatch: %s", alertCard)
 	}
 
 	var many []RunView
-	for i := range 80 {
+	for i := range 180 {
 		many = append(many, RunView{ID: int64(i + 1), SiteID: "site", Site: strings.Repeat("站点", 30), Account: strings.Repeat("账号", 30), Day: "2026-12-01", Timezone: "Asia/Shanghai", State: "unknown", Reason: "network"})
 	}
 	big := summaryMessage("b-big", "scheduled", time.Now().Unix(), many, true)
-	if tgBig := renderTelegramHTML(big); utf8.RuneCountInString(tgBig) > 3800 || !strings.Contains(tgBig, "另有") {
-		t.Fatalf("telegram HTML exceeded budget: %d", utf8.RuneCountInString(tgBig))
+	tgBig := renderTelegramHTML(big)
+	if n := utf8.RuneCountInString(tgBig); n > 3800 {
+		t.Fatalf("telegram HTML exceeded budget: %d", n)
+	}
+	if !strings.Contains(tgBig, "另有") {
+		t.Fatal("missing Telegram truncation notice")
 	}
 	if wcBig := renderWeComMarkdown(big); len(wcBig) > 3800 || !strings.Contains(wcBig, "另有") {
 		t.Fatalf("wecom markdown exceeded budget: %d", len(wcBig))
@@ -272,7 +280,52 @@ func TestPlatformRichRenderersAndEscaping(t *testing.T) {
 	if _, dtBig := renderDingTalkMarkdown(big, "关键词"); len(dtBig) > 3500 || !strings.Contains(dtBig, "另有") || !strings.HasSuffix(dtBig, "\n\n— 关键词") {
 		t.Fatalf("dingtalk markdown exceeded budget: %d", len(dtBig))
 	}
-	if fsBig, err := json.Marshal(renderFeishuCard(big, "关键词")); err != nil || len(fsBig) > 16<<10 || !strings.Contains(string(fsBig), "另有") || !strings.Contains(string(fsBig), "关键词") {
-		t.Fatalf("feishu card exceeded budget: %d %v", len(fsBig), err)
+	if fsBig := feishuJSON(t, big, "关键词"); len(fsBig) > 16<<10 || !strings.Contains(fsBig, "另有") || !strings.Contains(fsBig, "关键词") {
+		t.Fatalf("feishu card exceeded budget or lost the notice/keyword: %d", len(fsBig))
+	}
+}
+
+func TestSummaryPreservesIssuesAcrossSites(t *testing.T) {
+	for _, normal := range []int{60, 700} {
+		t.Run(fmt.Sprint(normal), func(t *testing.T) {
+			a := RunView{SiteID: "a", Site: "A站", ID: 1, Account: "连接故障", State: "failed", Reason: "network", Day: "2026-12-01", Timezone: "UTC"}
+			b := RunView{SiteID: "b", Site: "B站", ID: 2, Account: "需要处理", State: "needs_action", Reason: "auth_invalid", Day: a.Day, Timezone: a.Timezone}
+			runs := []RunView{a, b}
+			for i := range normal {
+				r := a
+				r.ID, r.Account, r.State, r.Reason = int64(i+3), "正常"+strings.Repeat("x", 70), "already_signed", ""
+				runs = append(runs, r)
+			}
+			msg := summaryMessage("batch", "manual", 0, runs, false)
+			body, err := encodeMessage(msg)
+			if err != nil || len(body) > 64<<10 {
+				t.Fatal(len(body), err)
+			}
+			var stored Message
+			if err := json.Unmarshal(body, &stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored.Truncated != (normal == 700) || stored.Counts.Total != len(runs) || len(stored.Sites) != 2 {
+				t.Fatalf("incorrect stored summary: truncated=%t, counts=%+v, sites=%d", stored.Truncated, stored.Counts, len(stored.Sites))
+			}
+			if stored.OmittedCount+len(stored.Sites[0].Runs)+len(stored.Sites[1].Runs) != len(runs) {
+				t.Fatal("stored omission count does not match retained accounts")
+			}
+			_, ding := renderDingTalkMarkdown(stored, "关键词")
+			for platform, text := range map[string]string{
+				"telegram": renderTelegramHTML(stored), "wecom": renderWeComMarkdown(stored),
+				"dingtalk": ding, "feishu": feishuJSON(t, stored, "关键词"),
+			} {
+				for _, want := range []string{a.Site, b.Site, a.Account, b.Account, "网络连接失败", "凭据无效"} {
+					if strings.Count(text, want) != 1 {
+						t.Errorf("%s: expected one occurrence of %q", platform, want)
+					}
+				}
+				shown := strings.Count(text, "正常")
+				if shown == 0 || shown >= normal || !strings.Contains(text, fmt.Sprintf("另有 %d 个账号", normal-shown)) {
+					t.Errorf("%s: unexpected omission count for %d normal accounts shown", platform, shown)
+				}
+			}
+		})
 	}
 }

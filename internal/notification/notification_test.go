@@ -315,7 +315,7 @@ func TestRecoveryIncludesOnlyCurrentReward(t *testing.T) {
 					if msg.Run.RewardValue != nil {
 						t.Fatal("recovery reused a corrected result's reward", msg.Run)
 					}
-				} else if msg.Run.RewardValue == nil || *msg.Run.RewardValue != "25" || msg.Run.RewardSource != "sub2api_usd" || !strings.Contains(renderMessage(msg, "telegram", ""), " · $25") {
+				} else if msg.Run.RewardValue == nil || *msg.Run.RewardValue != "25" || msg.Run.RewardSource != "sub2api_usd" || !strings.Contains(renderTelegramHTML(msg), " · <code>$25</code>") {
 					t.Fatal("recovery lost the committed reward", msg.Run)
 				}
 				f.exec(t, `UPDATE runs SET reward_value='99' WHERE id=?`, id)
@@ -619,8 +619,8 @@ func TestMessageTruncationAndUntrustedReward(t *testing.T) {
 	if !msg.Truncated || msg.Counts.Total != 700 || msg.OmittedCount == 0 {
 		t.Fatal(msg.Counts, msg.OmittedCount)
 	}
-	text := renderMessage(msg, "wecom", "")
-	if len(text) > 1800 || !strings.Contains(text, "700 个账号") || !strings.Contains(text, "另有") {
+	text := renderWeComMarkdown(msg)
+	if len(text) > 3800 || !strings.Contains(text, "**700** 个账号") || !strings.Contains(text, "另有") {
 		t.Fatal(text)
 	}
 }
