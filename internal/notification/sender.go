@@ -40,17 +40,16 @@ func send(ctx context.Context, kind string, d Destination, payload []byte, now t
 	body := payload
 	timestamp := strconv.FormatInt(now.Unix(), 10)
 	var wire any
-	text := renderMessage(msg, kind, d.Keyword)
 	switch kind {
 	case "telegram":
 		endpoint = "https://api.telegram.org/bot" + d.BotToken + "/sendMessage"
-		data := map[string]any{"chat_id": d.ChatID, "text": text, "link_preview_options": map[string]bool{"is_disabled": true}}
+		data := map[string]any{"chat_id": d.ChatID, "text": renderTelegramHTML(msg), "parse_mode": "HTML", "link_preview_options": map[string]bool{"is_disabled": true}}
 		if d.ThreadID > 0 {
 			data["message_thread_id"] = d.ThreadID
 		}
 		wire = data
 	case "feishu":
-		data := map[string]any{"msg_type": "text", "content": map[string]string{"text": text}}
+		data := map[string]any{"msg_type": "interactive", "card": renderFeishuCard(msg, d.Keyword)}
 		if d.Secret != "" {
 			data["timestamp"] = timestamp
 			data["sign"] = base64.StdEncoding.EncodeToString(signature(timestamp+"\n"+d.Secret, nil))
@@ -69,9 +68,10 @@ func send(ctx context.Context, kind string, d Destination, payload []byte, now t
 			u.RawQuery = q.Encode()
 		}
 		endpoint = u.String()
-		wire = map[string]any{"msgtype": "text", "text": map[string]string{"content": text}}
+		title, text := renderDingTalkMarkdown(msg, d.Keyword)
+		wire = map[string]any{"msgtype": "markdown", "markdown": map[string]string{"title": title, "text": text}}
 	case "wecom":
-		wire = map[string]any{"msgtype": "text", "text": map[string]string{"content": text}}
+		wire = map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": renderWeComMarkdown(msg)}}
 	case "webhook":
 	default:
 		return Outcome{Code: "invalid_destination"}

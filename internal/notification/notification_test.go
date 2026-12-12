@@ -657,19 +657,19 @@ func TestSendWireFormatsAndBusinessErrors(t *testing.T) {
 						t.Error("webhook contract")
 					}
 				case "telegram":
-					if r.URL.Host != "api.telegram.org" || r.URL.Path != "/bot123:fixture/sendMessage" || string(data["chat_id"]) != `"-100"` || string(data["message_thread_id"]) != "12" || data["parse_mode"] != nil {
+					if r.URL.Host != "api.telegram.org" || r.URL.Path != "/bot123:fixture/sendMessage" || string(data["chat_id"]) != `"-100"` || string(data["message_thread_id"]) != "12" || string(data["parse_mode"]) != `"HTML"` {
 						t.Error("telegram contract")
 					}
 				case "feishu":
-					if string(data["msg_type"]) != `"text"` || string(data["sign"]) != `"FyKq9Tbh0puAios54tpqgAd9SPKvQNs0QvKu2wX+Lms="` || string(data["timestamp"]) != `"1795910400"` {
+					if string(data["msg_type"]) != `"interactive"` || len(data["card"]) == 0 || string(data["sign"]) != `"FyKq9Tbh0puAios54tpqgAd9SPKvQNs0QvKu2wX+Lms="` || string(data["timestamp"]) != `"1795910400"` {
 						t.Error("feishu contract")
 					}
 				case "dingtalk":
-					if r.URL.Query().Get("timestamp") != "1795910400000" || r.URL.Query().Get("sign") != "BN4K6IAyoYp6iBxdk5XSUN0zpA9jv8CR4RQfq472Ntw=" || string(data["msgtype"]) != `"text"` {
+					if r.URL.Query().Get("timestamp") != "1795910400000" || r.URL.Query().Get("sign") != "BN4K6IAyoYp6iBxdk5XSUN0zpA9jv8CR4RQfq472Ntw=" || string(data["msgtype"]) != `"markdown"` || len(data["markdown"]) == 0 {
 						t.Error("dingtalk contract")
 					}
 				case "wecom":
-					if string(data["msgtype"]) != `"text"` {
+					if string(data["msgtype"]) != `"markdown"` || len(data["markdown"]) == 0 {
 						t.Error("wecom contract")
 					}
 				}

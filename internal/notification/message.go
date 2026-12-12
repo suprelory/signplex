@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"signplex/internal/runresult"
 )
@@ -178,6 +179,41 @@ func reasonText(s string) string {
 	return "请在面板执行记录中查看结果"
 }
 
+func (c Counts) issues() int {
+	return c.Failed + c.NeedsAction + c.Unknown + c.Expired
+}
+
+func (c Counts) completed() int {
+	return c.Signed + c.AlreadySigned + c.Confirmed
+}
+
+func runSeverity(r RunView) int {
+	if r.retrying() {
+		return 4
+	}
+	if r.Reason == "paused" && (r.State == "unknown" || r.State == "needs_action" || r.State == "failed") {
+		return 8
+	}
+	switch r.State {
+	case "needs_action":
+		return 0
+	case "failed":
+		return 1
+	case "unknown":
+		return 2
+	case "expired":
+		return 3
+	case "signed":
+		return 5
+	case "confirmed":
+		return 6
+	case "already_signed":
+		return 7
+	default:
+		return 4
+	}
+}
+
 func summaryMessage(batch, trigger string, now int64, runs []RunView, hide bool) Message {
 	msg := Message{Schema: 1, Type: "batch.summary", OccurredAt: time.Unix(now, 0).UTC().Format(time.RFC3339), BatchID: &batch, Trigger: trigger, Counts: &Counts{}}
 	totals := runresult.RewardSummary{}
@@ -198,15 +234,41 @@ func summaryMessage(batch, trigger string, now int64, runs []RunView, hide bool)
 		rewards[key].Add(r.Kind, r.State, r.newly, r.quota, r.RewardValue, r.RewardSource)
 	}
 	msg.NewRewardUSD = totals.NewRewardUSD
-	keys := make([]string, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
+	for k, g := range groups {
+		sort.Slice(g.Runs, func(i, j int) bool {
+			si, sj := runSeverity(g.Runs[i]), runSeverity(g.Runs[j])
+			if si != sj {
+				return si < sj
+			}
+			if g.Runs[i].Account != g.Runs[j].Account {
+				return g.Runs[i].Account < g.Runs[j].Account
+			}
+			return g.Runs[i].ID < g.Runs[j].ID
+		})
+		g.NewRewardUSD = rewards[k].NewRewardUSD
+		msg.Sites = append(msg.Sites, *g)
 	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		groups[k].NewRewardUSD = rewards[k].NewRewardUSD
-		msg.Sites = append(msg.Sites, *groups[k])
-	}
+	sort.Slice(msg.Sites, func(i, j int) bool {
+		a, b := msg.Sites[i], msg.Sites[j]
+		ai, bi := a.Counts.issues() > 0, b.Counts.issues() > 0
+		if ai != bi {
+			return ai
+		}
+		ap, bp := a.Counts.Pending > 0, b.Counts.Pending > 0
+		if ap != bp {
+			return ap
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		if a.Day != b.Day {
+			return a.Day < b.Day
+		}
+		if a.Timezone != b.Timezone {
+			return a.Timezone < b.Timezone
+		}
+		return a.SiteID < b.SiteID
+	})
 	return msg
 }
 
@@ -263,22 +325,94 @@ func money(value *string) string {
 	}
 	return "$" + amountText(*value)
 }
-func renderMessage(msg Message, kind, keyword string) string {
-	budget := 3500
-	if kind == "wecom" {
-		budget = 1800
+func summaryTitle(c Counts) string {
+	if issues := c.issues(); issues > 0 {
+		return fmt.Sprintf("⚠️ SignPlex · 签到汇总（%d 项异常 / 共 %d 个）", issues, c.Total)
 	}
-	title := map[string]string{
+	if c.Pending > 0 {
+		return fmt.Sprintf("⏳ SignPlex · 签到汇总（仍有 %d 个处理中）", c.Pending)
+	}
+	if c.Total > 0 && c.completed() == c.Total {
+		return fmt.Sprintf("✅ SignPlex · 签到汇总（%d/%d 完成）", c.Total, c.Total)
+	}
+	return "📋 SignPlex · 签到汇总"
+}
+
+func sharedDayZone(sites []SiteGroup) (string, string, bool) {
+	if len(sites) == 0 || sites[0].Day == "" || sites[0].Timezone == "" {
+		return "", "", false
+	}
+	day, tz := sites[0].Day, sites[0].Timezone
+	for _, g := range sites[1:] {
+		if g.Day != day || g.Timezone != tz {
+			return "", "", false
+		}
+	}
+	return day, tz, true
+}
+
+func textSize(kind, s string) int {
+	if kind == "telegram" {
+		return utf8.RuneCountInString(s)
+	}
+	return len(s)
+}
+
+func alertAdvice(r RunView) string {
+	if r.RemoteDay != "" && r.RemoteDay != r.Day {
+		return "目标日记录出现后，可在「执行记录」中点「只读核对」。"
+	}
+	switch r.Reason {
+	case "auth_invalid", "unauthorized", "token_rejected", "password_rejected", "session_expired", "identity_changed":
+		return "请前往「站点详情」核对或更换账号凭据。"
+	case "proxy_unavailable", "proxy_auth":
+		return "请前往「全局设置 → 网络设置」检查代理配置。"
+	case "remote_user_id_required":
+		return "请前往「站点详情」补充该账号的数字站点用户 ID。"
+	case "interaction_required":
+		return "请到原站完成交互验证后，再在「执行记录」中核对或重试。"
+	case "status_mapping", "custom_request_invalid", "custom_response_conflict", "config_changed":
+		return "请检查站点请求与响应配置后重试。"
+	case "verification_failed", "verification_unavailable", "verification_timeout", "verification_interrupted":
+		return "请检查「全局设置 → 验证平台」状态与额度后重试。"
+	default:
+		return "请在「执行记录」中查看详情并核对原站结果。"
+	}
+}
+
+func messageTitle(msg Message) string {
+	if msg.Type == "batch.summary" && msg.Counts != nil {
+		return summaryTitle(*msg.Counts)
+	}
+	if title := map[string]string{
 		"batch.summary": "📋 SignPlex · 签到汇总",
 		"run.alert":     "⚠️ SignPlex · 签到需处理",
 		"run.recovered": "✅ SignPlex · 签到已恢复",
 		"channel.test":  "🔔 SignPlex · 通知测试",
-	}[msg.Type]
-	prefix := title
-	if keyword != "" {
-		prefix = safeText(keyword, 50) + "\n" + prefix
+	}[msg.Type]; title != "" {
+		return title
 	}
-	trigger := map[string]string{"manual": "手动签到", "scheduled": "定时签到"}[msg.Trigger]
+	return "📋 SignPlex · 通知"
+}
+
+func triggerText(trigger string) string {
+	return map[string]string{"manual": "手动签到", "scheduled": "定时签到"}[trigger]
+}
+
+func renderMessage(msg Message, kind, keyword string) string {
+	budget := 3500
+	switch kind {
+	case "telegram":
+		budget = 3800
+	case "wecom":
+		budget = 1800
+	}
+	prefix := messageTitle(msg)
+	footer := ""
+	if keyword != "" {
+		footer = "\n\n— " + safeText(keyword, 50)
+	}
+	trigger := triggerText(msg.Trigger)
 	var lines []string
 	if msg.Counts != nil {
 		prefix += "\n"
@@ -286,10 +420,16 @@ func renderMessage(msg Message, kind, keyword string) string {
 			prefix += trigger + " · "
 		}
 		prefix += fmt.Sprintf("%d 个账号", msg.Counts.Total)
+		sharedDay, sharedTZ, shared := sharedDayZone(msg.Sites)
+		if shared {
+			prefix += fmt.Sprintf("\n%s · %s", sharedDay, sharedTZ)
+		}
 		if counts := countText(*msg.Counts); counts != "" {
 			prefix += "\n" + counts
 		}
-		prefix += "\n本批新领奖励 " + money(msg.NewRewardUSD)
+		if msg.Counts.Signed > 0 {
+			prefix += "\n本批新领奖励 " + money(msg.NewRewardUSD)
+		}
 		for _, g := range msg.Sites {
 			for i, r := range g.Runs {
 				line := stateText(r) + " · " + r.Account + rewardText(r)
@@ -300,7 +440,11 @@ func renderMessage(msg Message, kind, keyword string) string {
 					}
 				}
 				if i == 0 {
-					line = fmt.Sprintf("\n%s\n%s · %s\n%s", g.Name, g.Day, g.Timezone, line)
+					if shared {
+						line = fmt.Sprintf("\n%s\n%s", g.Name, line)
+					} else {
+						line = fmt.Sprintf("\n%s\n%s · %s\n%s", g.Name, g.Day, g.Timezone, line)
+					}
 				}
 				lines = append(lines, line)
 			}
@@ -314,10 +458,8 @@ func renderMessage(msg Message, kind, keyword string) string {
 		if detail := runDetail(*r); detail != "" {
 			prefix += "\n\n" + detail
 		}
-		if r.RemoteDay != "" && r.RemoteDay != r.Day {
-			prefix += "\n目标日记录出现后，可在「执行记录」中点「只读核对」。"
-		} else if msg.Type == "run.alert" {
-			prefix += "\n请在「执行记录」中查看详情并核对原站结果。"
+		if msg.Type == "run.alert" || (r.RemoteDay != "" && r.RemoteDay != r.Day) {
+			prefix += "\n" + alertAdvice(*r)
 		}
 		if r.Account != fmt.Sprintf("#%d", r.ID) {
 			prefix += fmt.Sprintf("\n\n任务 #%d", r.ID)
@@ -327,8 +469,9 @@ func renderMessage(msg Message, kind, keyword string) string {
 	}
 	text := prefix
 	shown := 0
+	reserve := textSize(kind, footer) + textSize(kind, fmt.Sprintf("\n\n另有 %d 个账号，详见执行记录。", msg.OmittedCount+len(lines)))
 	for _, line := range lines {
-		if len(text)+len(line)+100 > budget {
+		if textSize(kind, text)+textSize(kind, "\n"+line)+reserve > budget {
 			break
 		}
 		text += "\n" + line
@@ -338,7 +481,7 @@ func renderMessage(msg Message, kind, keyword string) string {
 	if omitted > 0 {
 		text += fmt.Sprintf("\n\n另有 %d 个账号，详见执行记录。", omitted)
 	}
-	return text
+	return text + footer
 }
 
 func runDetail(r RunView) string {

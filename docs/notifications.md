@@ -9,10 +9,10 @@
 | 渠道 | 填写内容 | 成功判定与协议说明 |
 | --- | --- | --- |
 | 通用 Webhook | URL，可选 Bearer Token、HMAC 密钥（内网 HTTP 需显式允许明文） | `POST` JSON，HTTP `2xx`；附带 `Idempotency-Key`（同 `event_id`） |
-| Telegram Bot | Bot Token、`chat_id`（群组可为负数），可选话题 ID | 官方 `sendMessage` 纯文本，HTTP 成功且 `ok=true`（上限 4096 字符） |
-| 飞书群机器人 | 官方 Webhook，可选签名密钥与关键词 | `msg_type=text`，HMAC-SHA256 秒级加签，要求 `code=0`（兼容 `StatusCode=0`） |
-| 钉钉群机器人 | 含 `access_token` 的官方 Webhook，可选签名密钥与关键词 | `msgtype=text`，HMAC-SHA256 毫秒级加签，要求 `errcode=0` |
-| 企业微信群机器人 | 含 `key` 的官方 Webhook | `msgtype=text`，要求 `errcode=0`（按 1800 UTF-8 字节渲染预算截断） |
+| Telegram Bot | Bot Token、`chat_id`（群组可为负数），可选话题 ID | 官方 `sendMessage`（`parse_mode=HTML`），HTTP 成功且 `ok=true`（上限 4096 字符） |
+| 飞书群机器人 | 官方 Webhook，可选签名密钥与关键词 | `msg_type=interactive` 消息卡片，HMAC-SHA256 秒级加签，要求 `code=0`（兼容 `StatusCode=0`） |
+| 钉钉群机器人 | 含 `access_token` 的官方 Webhook，可选签名密钥与关键词 | `msgtype=markdown`，HMAC-SHA256 毫秒级加签，要求 `errcode=0` |
+| 企业微信群机器人 | 含 `key` 的官方 Webhook | `msgtype=markdown`，要求 `errcode=0`（按 3800 UTF-8 字节渲染预算截断） |
 
 新渠道默认关闭正式通知。建议先保存并点「测试」（会发送带测试标记的真实消息），验证通过后再启用。URL、聊天 ID、Token 和密钥均加密保存，编辑时留空保留原值，可单独清除 Bearer 或签名密钥。停用与删除位于渠道的更多菜单。
 
