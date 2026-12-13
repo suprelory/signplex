@@ -9,12 +9,12 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react'
-import { accountPath, api, clock, eligible, label, planLabel, resultLabel, running, siteKindLabels, sitePath } from './api'
+import { accountPath, api, clock, eligible, label, planLabel, resultLabel, running, siteKindLabels, sitePath, siteRunning, todayState } from './api'
 import type { Account, AccountTest, SiteView } from './api'
 import { execute, runOperation } from '@/lib/site-actions'
 import { ResourceMenu } from '@/components/resource-menu'
 import { Pagination, usePagination } from './pagination'
-import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, StateTag } from './ui'
+import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, TodayStatus } from './ui'
 import { resourceBusy, useControls, type Controls } from '@/stores/ui'
 import { useProxy } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
@@ -33,7 +33,7 @@ function AccountCard({ site, account }: { site: SiteView; account: Account }) {
   const proxy = useProxy(account.proxy_id || site.proxy_id)
   const path = accountPath(site, account)
   const on = site.enabled && account.enabled
-  const working = ui.busy.get(path)?.kind === 'run' || running(site.today[account.account_id])
+  const working = ui.busy.get(path)?.kind === 'run' || running(todayState(site, account.account_id))
   const busy = working || resourceBusy(ui.busy, path)
   return (
     <article className="account-card">
@@ -73,8 +73,7 @@ function AccountCard({ site, account }: { site: SiteView; account: Account }) {
         <div>
           <dt>今日状态</dt>
           <dd>
-            <StateTag value={site.today[account.account_id]} />
-            {site.today_retries?.[account.account_id] && <small>等待重试：{clock(site.today_retries[account.account_id], site.timezone, true)}</small>}
+            <TodayStatus site={site} id={account.account_id} />
           </dd>
         </div>
         <div>
@@ -141,7 +140,7 @@ export function SiteDetail({ site }: { site: SiteView }) {
   const proxy = useProxy(site.proxy_id)
   const paging = usePagination(site.accounts.length)
   const path = sitePath(site)
-  const working = Object.values(site.today).some(running)
+  const working = siteRunning(site)
   const busy = working || resourceBusy(ui.busy, path)
   return (
     <>
@@ -201,6 +200,9 @@ export function SiteDetail({ site }: { site: SiteView }) {
           </Button>
         </PanelHead>
         {site.kind === 'agentrouter' && <p className="inline-note">AgentRouter 登录可能发放当日额度。「测试会话」和余额查询只使用已保存的会话。</p>}
+        {site.kind === 'new-api' && Object.keys(site.today_retries ?? {}).length > 0 && <p className="inline-note">
+          原站换日时间可能与 {site.timezone} 不一致。请核对站点时区，或将签到计划调到原站换日后。「立即签到」会先重新查询原站记录。
+        </p>}
         {!site.enabled && <div className="inline-note">站点已暂停，所属账号的签到计划已暂停执行。</div>}
         {site.accounts.length ? (
           <div className="account-grid">

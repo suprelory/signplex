@@ -66,6 +66,7 @@ func datedRecord(data fields, path string, requireReward bool) (Record, error) {
 type Status struct {
 	Today    bool
 	Match    *Record // A monthly record, or a daily boolean observed within the target day.
+	LaterDay string  // Latest dated record after the target, if present.
 	Monthly  bool    // data.stats is present.
 	Daily    bool    // data.checked_in is present. A response may contain both formats.
 	Endpoint string
@@ -136,6 +137,8 @@ func (s *Status) read(raw json.RawMessage, day string, current bool) error {
 		}
 		if r.Day == day {
 			s.Match = &r
+		} else if r.Day > day && r.Day > s.LaterDay {
+			s.LaterDay = r.Day
 		}
 	}
 	if current && flat != nil && (checked != s.Today || !checked && s.Match != nil) {

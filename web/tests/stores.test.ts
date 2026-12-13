@@ -76,6 +76,11 @@ describe('workspace requests', () => {
       fetchMock.mockResolvedValueOnce(snapshot(state))
       expect(await poll(signal)).toBe(4000)
     }
+    const waiting = { kind: 'new-api', today: { account: 'verifying' }, today_retries: { account: 1800000000 } }
+    fetchMock.mockResolvedValueOnce(Response.json({ ...overview(), sites: [waiting] }))
+    expect(await poll(signal)).toBe(60000)
+    fetchMock.mockResolvedValueOnce(Response.json({ ...overview(), sites: [waiting, { today: { other: 'checking' } }] }))
+    expect(await poll(signal)).toBe(4000)
     fetchMock.mockResolvedValueOnce(snapshot('failed'))
     expect(await poll(signal)).toBe(60000)
   })

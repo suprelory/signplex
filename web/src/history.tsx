@@ -10,7 +10,7 @@ import {
   LoaderCircle,
   RotateCw,
 } from 'lucide-react'
-import { api, canRetry, challengeKinds, clock, completed, formatUSD, message, networkCauses, resultLabel, retrying, running } from './api'
+import { api, canRetry, challengeKinds, clock, completed, formatUSD, message, networkCauses, resultLabel, retrying, running, runState } from './api'
 import type { Attempt, Page, Run, SiteView } from './api'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
@@ -39,11 +39,28 @@ function reward(run: Run) {
 }
 
 function receiptDateMessage(run: Run) {
+  if (run.new_api_day?.later_day && !completed(run.state)) return `原站已有 ${run.new_api_day.later_day} 的记录，晚于目标日 ${run.target_day}`
   if (run.site_kind === 'new-api' && run.remote_day && run.remote_day !== run.target_day &&
       (run.reason === 'date_mismatch' || run.reason === 'no_record')) {
     return `原站签到计入 ${run.remote_day}，任务目标日期为 ${run.target_day}`
   }
   return ''
+}
+
+function NewAPIDayHint({ run }: { run: Run }) {
+  const day = run.new_api_day
+  const waiting = runState(run) === 'waiting_day'
+  return <>
+    {day?.record_only && <p className="hint">月度记录已有 {run.target_day} 的签到，原站查询时显示今日未签。请核对站点时区与原站的换日时间。</p>}
+    {day?.last_signed_at && day.first_unsigned_at && <p className="hint">
+      原站在 {clock(day.last_signed_at, run.timezone, true)} 显示已签，至 {clock(day.first_unsigned_at, run.timezone, true)} 已变为未签。以上时间按 {run.timezone} 显示。
+    </p>}
+    {waiting ? <p className="hint">
+      请核对站点时区。系统将在目标日内继续检查月度记录。{run.submit_attempted
+        ? '仅在观察到原站从已签变为未签，且目标日仍无记录时，才会再提交一次。'
+        : '原站显示未签且目标日仍无记录时，系统会继续签到。'}「只读核对」仅查询状态。
+    </p> : receiptDateMessage(run) && <p className="hint">请核对站点时区与原站的换日时间。原站出现目标日签到记录后，点击「只读核对」即可更新此任务。</p>}
+  </>
 }
 
 const historyColumns = ['业务日期', '站点 / 账号', '签到状态', '触发方式', '签到奖励', '详情'] as const
@@ -56,7 +73,7 @@ function RunTable({ items, sites, open }: { items: Run[]; sites: SiteView[]; ope
       const cells: Record<typeof historyColumns[number], ReactNode> = {
         '业务日期': <span className="numeric">{run.target_day}</span>,
         '站点 / 账号': <><strong>{run.account_name}</strong><small>{names.get(run.site_id)}</small></>,
-        '签到状态': <><StateTag value={run.state} />{retrying(run) && <small>等待重试：{clock(run.next_try_at!, run.timezone, true)}</small>}{run.challenge && <small>{challengeKinds[run.challenge]}</small>}</>,
+        '签到状态': <><StateTag value={runState(run)} />{retrying(run) && <small>等待重试：{clock(run.next_try_at!, run.timezone, true)}</small>}{run.challenge && <small>{challengeKinds[run.challenge]}</small>}</>,
         '触发方式': run.first_trigger === 'manual' ? '手动' : '定时',
         '签到奖励': <span className="numeric">{reward(run)}</span>,
         '详情': <Button variant="ghost" size="inline" onClick={() => open(run.run_id)}>详情<ChevronRight size={14} /></Button>,
@@ -87,7 +104,7 @@ export function History() {
   usePolling(async signal => {
     const data = await api<Page>('/runs?' + query, 'GET', undefined, signal)
     if (!signal.aborted) { setResult({ criteria, query, data }); setFailure(null) }
-    return data.items.some(run => running(run.state) || retrying(run)) ? 5000 : 60000
+    return data.items.some(run => running(runState(run)) || retrying(run)) ? 5000 : 60000
   }, [query, revision, reload], { onError: err => setFailure({ query, text: message(err) }) })
   return <>
     <PageHead title="执行记录" sub="按业务日期查询签到结果，查看每个任务的请求与回执">
@@ -147,11 +164,11 @@ export function RunDetail({
   const challenge = !completed(run?.state) && lastAction &&
     lastAction.challenge && challengeKinds[lastAction.challenge]
   const dateMessage = run && receiptDateMessage(run)
-  const showOriginal = run && !completed(run.state) && (challenge || run.receipt_only || dateMessage)
+  const showOriginal = run && !completed(run.state) && (challenge || run.receipt_only || dateMessage || run.new_api_day?.waiting)
   usePolling(async signal => {
     const result = await api<Run>(path, 'GET', undefined, signal)
     if (!signal.aborted) { setRun(result); setError('') }
-    return running(result.state) ? 3000 : result.next_try_at ? 30000 : false
+    return running(runState(result)) ? 3000 : result.next_try_at ? 30000 : false
   }, [path, reload], { enabled: !busy, onError: err => setError(message(err)) })
   async function verify() {
     setBusy(true)
@@ -195,7 +212,7 @@ export function RunDetail({
               <div>
                 <dt>结果</dt>
                 <dd>
-                  <StateTag value={run.state} />
+                  <StateTag value={runState(run)} />
                   {retrying(run) && <span> 等待重试</span>}
                 </dd>
               </div>
@@ -215,7 +232,7 @@ export function RunDetail({
               </div>
               {run.next_try_at && (
                 <div>
-                  <dt>下次尝试</dt>
+                  <dt>{runState(run) === 'waiting_day' ? '下次核对' : '下次尝试'}</dt>
                   <dd>{clock(run.next_try_at, run.timezone, true)}</dd>
                 </div>
               )}
@@ -238,7 +255,7 @@ export function RunDetail({
               请使用「{run.account_name}」打开原站，核实 {run.target_day} 的签到记录。如仍待签到，请在原站完成验证与签到。
               {run.receipt_only ? '该站点仅提供签到回执。' : '在原站处理后可返回这里点击「只读核对」。'}</p>}
             {!challenge && run.receipt_only && !completed(run.state) && <p className="hint">该站点未配置状态查询，重试时会再次发送签到请求。</p>}
-            {dateMessage && <p className="hint">请核对站点时区与原站的换日时间。原站出现目标日签到记录后，点击「只读核对」即可更新此任务。</p>}
+            {run.site_kind === 'new-api' && <NewAPIDayHint run={run} />}
             {!!run.verification_tasks?.length && <>
               <h3 className="attempt-heading">Turnstile 验证任务</h3>
               <ol className="attempts">
@@ -312,7 +329,7 @@ export function BatchResult({ id, close }: { id: string; close: () => void }) {
   const open = useUIStore(state => state.open)
   const batch = useUIStore(state => state.batches.get(id))
   if (!batch) return null
-  const processed = batch.accounts.filter(r => !running(r.state)).length
+  const processed = batch.accounts.filter(r => !running(runState(r))).length
   const summary = batch.running ? [`已处理 ${processed} / ${batch.total} 个账号`] : [`完成 ${batch.completed} / ${batch.total} 个账号`]
   if (!batch.running && batch.accounts.some((r) => r.site_kind === 'new-api' || r.site_kind === 'sub2api' || r.reward_source === 'custom_usd')) {
     summary.push(batch.new_reward_usd == null ? '本次新领奖励暂无法换算为 USD' : '本次新领 ' + formatUSD(batch.new_reward_usd))
@@ -334,7 +351,7 @@ export function BatchResult({ id, close }: { id: string; close: () => void }) {
               <small>{receiptDateMessage(r) || (r.reason ? resultLabel(r.reason, r.challenge, r.site_kind) : r.target_day)}</small>
               {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · {reward(r)}</small>}
             </span>
-            <StateTag value={r.state} />
+            <StateTag value={runState(r)} />
             {retrying(r) && <small>等待重试</small>}
             <ChevronRight size={15} />
           </Button>

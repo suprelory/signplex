@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api, message, running } from '../api'
+import { api, message, siteRunning } from '../api'
 import type { AccountBalance, Overview, ProxyConfig, SiteView } from '../api'
 
 interface WorkspaceState {
@@ -61,8 +61,8 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => {
     refresh: options => load(false, undefined, options?.invalidate ?? true).catch(() => { /* The error is displayed by the workspace. */ }),
     async poll(signal, manualRun = false) {
       await load(true, signal)
-      const activeRun = get().data?.sites.some(site => Object.values(site.today).some(running))
-      const waitingRetry = get().data?.sites.some(site => Object.keys(site.today_retries ?? {}).length > 0)
+      const activeRun = get().data?.sites.some(siteRunning)
+      const waitingRetry = get().data?.sites.some(site => site.kind === 'custom-http' && Object.keys(site.today_retries ?? {}).length > 0)
       return manualRun || activeRun ? 4000 : waitingRetry ? 15000 : 60000
     },
     cancelRefresh,

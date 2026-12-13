@@ -26,7 +26,8 @@ type probeCache struct {
 	failure  *newapi.Failure
 }
 
-const missingTodayRecord = "data.stats.checked_in_today 为真，但 data.stats.records 缺少目标日记录"
+const missingTodayRecord = "原站显示今日已签，但月度记录缺少目标日。请核对站点时区与原站换日时间。"
+const missingTodayFlag = "月度记录已有目标日签到，但原站显示今日未签。请核对站点时区与原站换日时间。"
 
 func (c *probeCache) read(ctx context.Context, client *newapi.Client, url, routeKey string) (newapi.Flags, *newapi.Failure) {
 	if !c.loaded || c.routeKey != routeKey {
@@ -74,6 +75,9 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		}
 		// A submitted run can recheck an unsigned status during the local retry delay.
 		manualRecheck := mode != "auto" && (j.SiteKind == "new-api" || j.SiteKind == anyrouter.Kind) && j.SubmitAttempted && j.Reason == "no_record"
+		if mode != "auto" && j.NewAPIDay != nil && j.NewAPIDay.Waiting && (j.Reason == "date_mismatch" || j.Reason == "no_record") {
+			manualRecheck = true
+		}
 		if !manualRecheck && j.NextTry != nil && *j.NextTry > now.Unix() {
 			return nil
 		}
@@ -97,6 +101,9 @@ func (w Runner) claim(ctx context.Context, id int64, mode string) (j claim, err 
 		}
 		past := now.In(loc).Format(time.DateOnly) != j.Day
 		j.verify = mode == "verify" || j.State == "submitting" || j.State == "verifying" || j.State == "unknown" || j.State == "expired" || j.version != nil
+		if j.SiteKind == "new-api" {
+			j.prepareNewAPI(mode, past)
+		}
 		if j.site.Kind == sub2api.Kind && j.version != nil {
 			var snapshot []byte
 			if x = tx.QueryRowContext(ctx, "SELECT verify_config FROM runs WHERE id=?", id).Scan(&snapshot); x != nil {
@@ -274,6 +281,18 @@ reward_value=COALESCE(reward_value,?) WHERE id=? AND lease_id=? AND lease_until>
 		if x != nil {
 			return x
 		}
+		if j.NewAPIDay != nil {
+			if o.state == "expired" || success || o.state == "already_signed" {
+				j.NewAPIDay.Waiting = false
+			}
+			raw, err := json.Marshal(j.NewAPIDay)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE runs SET verify_config=? WHERE id=?", string(raw), j.ID); err != nil {
+				return err
+			}
+		}
 		if j.SiteKind == customhttp.Kind {
 			if _, x = tx.ExecContext(ctx, "UPDATE runs SET retry_not_before=? WHERE id=?", o.notBefore, j.ID); x != nil {
 				return x
@@ -333,6 +352,12 @@ func (w Runner) readFailure(j claim, f *newapi.Failure) result {
 	}
 	if j.restore != "" {
 		o.state = j.restore
+		return o
+	}
+	if j.SiteKind == "new-api" && j.NewAPIDay != nil && j.NewAPIDay.Waiting && f.RetryAfter > 0 {
+		o.state = "verifying"
+		at := w.Now().Add(max(time.Minute, f.RetryAfter)).Unix()
+		o.next = &at
 		return o
 	}
 	if j.verify && f.Code == "no_record" && j.NextTry != nil && *j.NextTry > j.started.Unix() {
@@ -395,6 +420,21 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 			return nil
 		}
 		var verifyConfig *string
+		var previousVersion *int
+		if s.Kind == "new-api" && j.NewAPIDay != nil {
+			if j.version != nil {
+				if !j.canResumeNewAPI() || j.NewAPIDay.FirstUnsignedAt == 0 || *j.version != a.Version {
+					return errLease
+				}
+				previousVersion = j.version
+			}
+			j.NewAPIDay.Waiting = false
+			raw, err := json.Marshal(j.NewAPIDay)
+			if err != nil {
+				return err
+			}
+			verifyConfig = new(string(raw))
+		}
 		if s.Kind == customhttp.Kind {
 			if s.ConfigRevision != j.site.ConfigRevision {
 				blocked = result{state: "needs_action", reason: "config_changed"}
@@ -464,7 +504,7 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 			tries = j.retries
 		}
 		x = requireChange(tx.ExecContext(ctx, `UPDATE runs SET state='submitting',submit_version=?,verify_config=?,retry_count=?,lease_until=?,updated_at=?
- WHERE id=? AND state=? AND submit_version IS NULL AND lease_id=? AND lease_until>?`, a.Version, verifyConfig, tries, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, previousState, j.lease, now.Unix()))
+ WHERE id=? AND state=? AND submit_version IS ? AND lease_id=? AND lease_until>?`, a.Version, verifyConfig, tries, now.Add(90*time.Second).Unix(), now.Unix(), j.ID, previousState, previousVersion, j.lease, now.Unix()))
 		if x != nil {
 			return x
 		}
@@ -565,10 +605,16 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	}
 	j.readEndpoint = status.Endpoint
 	if f != nil {
-		if !j.verify && f.Code == "date_mismatch" {
+		if f.Code == "date_mismatch" && (!j.verify || j.NewAPIDay != nil && j.NewAPIDay.Waiting) {
 			return w.finish(ctx, j, result{state: "expired", reason: "past_day", http: f.HTTP, detail: f.Detail})
 		}
+		if j.NewAPIDay != nil && j.NewAPIDay.Waiting && w.Now().In(loc).Format(time.DateOnly) != j.Day {
+			return w.finish(ctx, j, result{state: "expired", reason: "past_day", http: f.HTTP, detail: f.Detail, attemptReason: f.Code})
+		}
 		return w.finish(ctx, j, w.readFailure(j, f))
+	}
+	if wait := w.checkNewAPIDay(&j, status, loc); wait.state != "" {
+		return w.finish(ctx, j, wait)
 	}
 	if status.Match != nil {
 		sameCredentials := j.version != nil && *j.version == j.account.Version
@@ -592,14 +638,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 		return w.finishQuota(ctx, j, state, status.HTTP, status.Match, rate, client, credentials)
 	}
 	if j.verify {
-		detail := "data.checked_in 仍为 false"
-		if status.Monthly {
-			detail = "data.stats.checked_in_today = " + strconv.FormatBool(status.Today) + "，data.stats.records 中没有 " + j.Day + " 的记录"
-		}
-		return w.finish(ctx, j, w.readFailure(j, &newapi.Failure{Code: "no_record", HTTP: status.HTTP, Detail: detail}))
-	}
-	if status.Today {
-		return w.finish(ctx, j, result{state: "verifying", reason: "date_mismatch", http: status.HTTP, detail: missingTodayRecord})
+		return w.finish(ctx, j, w.readFailure(j, &newapi.Failure{Code: "no_record", HTTP: status.HTTP, Detail: missingRecordDetail(status, j.Day)}))
 	}
 	submitCtx := ctx
 	if flags.Turnstile {
@@ -666,6 +705,12 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	} else if record.Day != j.Day {
 		o.reason, o.day = "date_mismatch", record.Day
 		o.detail = "data.checkin_date = " + record.Day + "，任务目标日期为 " + j.Day
+		if record.Reward != nil {
+			o.detail += "，data.quota_awarded = " + strconv.FormatInt(*record.Reward, 10)
+		}
+		if j.NewAPIDay == nil && previousDay(j.Day, record.Day) {
+			j.NewAPIDay = &NewAPIDay{Waiting: true}
+		}
 	} else {
 		return w.finishQuota(ctx, j, "signed", code, &record, &flags.QuotaRate, client, credentials)
 	}
@@ -812,7 +857,12 @@ func (w Runner) testAccount(ctx context.Context, s service.Site, a service.Accou
 		r.Status = "already_signed"
 		if state.Monthly {
 			r.Field, r.Value, r.Day = "data.stats.records[].checkin_date", nil, state.Match.Day
+			if !state.Today {
+				r.Detail = missingTodayFlag
+			}
 		}
+	case state.LaterDay != "":
+		r.Status, r.Detail = "date_mismatch", "原站已有晚于目标日的签到记录 "+state.LaterDay+"，请核对站点时区"
 	case state.Today:
 		r.Status, r.Detail = "date_mismatch", missingTodayRecord
 	case flags.Turnstile:

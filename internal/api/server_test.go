@@ -229,6 +229,50 @@ func TestAccountRemoteUserIDEdits(t *testing.T) {
 	}
 }
 
+func TestOverviewNewAPIRollover(t *testing.T) {
+	w := testRunner(t)
+	now := time.Date(2026, 11, 30, 18, 0, 0, 0, time.UTC)
+	w.Store.Now = func() time.Time { return now }
+	ctx := t.Context()
+	site, err := w.AddSite(ctx, "east", "https://east.invalid", "Asia/Shanghai", "0 8 * * *", 0, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := now.Add(15 * time.Minute).Unix()
+	var waitingID string
+	for _, tc := range []struct {
+		name   string
+		config *string
+		next   *int64
+	}{
+		{"waiting", new(`{"waiting":true}`), &next},
+		{"claimed", new(`{"waiting":true}`), nil},
+		{"consumed", new(`{"last_signed_at":123}`), &next},
+		{"ordinary", nil, &next},
+	} {
+		a, err := w.AddAccount(ctx, site.ID, tc.name, "synthetic-"+tc.name, "", 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.name == "waiting" {
+			waitingID = a.ID
+		}
+		_, err = w.DB.ExecContext(ctx, `INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,verify_config,next_try_at,created_at,updated_at)
+			VALUES(?,'2026-12-01',?,'scheduled','verifying',?,?,?,?)`, a.ID, site.Timezone, tc.config, tc.next, now.Unix(), now.Unix())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := (server{w}).snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := snapshot.Sites[0]
+	if len(view.Today) != 4 || view.Today[waitingID] != "verifying" || len(view.TodayRetries) != 1 || view.TodayRetries[waitingID] != next {
+		t.Fatal("incorrect rollover status", view.Today, view.TodayRetries)
+	}
+}
+
 func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	w := testRunner(t)
 	now := time.Date(2026, 10, 3, 20, 0, 0, 0, time.UTC)

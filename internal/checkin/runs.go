@@ -3,6 +3,7 @@ package checkin
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strconv"
@@ -40,6 +41,7 @@ type Run struct {
 	Reason            string             `json:"reason,omitempty"`
 	Challenge         string             `json:"challenge,omitempty"`
 	RemoteDay         string             `json:"remote_day,omitempty"`
+	NewAPIDay         *NewAPIDay         `json:"new_api_day,omitempty"`
 	Reward            *int64             `json:"reward_quota"`
 	NextTry           *int64             `json:"next_try_at"`
 	Attempts          []Attempt          `json:"attempts,omitempty"`
@@ -86,12 +88,17 @@ CASE WHEN r.state IN ('signed','confirmed','already_signed') THEN COALESCE(r.rew
 s.base_url,COALESCE(a.proxy_id,s.proxy_id,''),
 COALESCE(CASE WHEN r.state NOT IN ('signed','confirmed','already_signed') THEN
  (SELECT challenge FROM attempts WHERE run_id=r.id AND result_code=r.reason ORDER BY id DESC LIMIT 1) END,''),
-r.execution_count,r.retry_not_before,(r.submit_version IS NOT NULL OR (s.kind='custom-http' AND EXISTS(SELECT 1 FROM attempts WHERE run_id=r.id AND step='submit')))
+r.execution_count,r.retry_not_before,(r.submit_version IS NOT NULL OR (s.kind='custom-http' AND EXISTS(SELECT 1 FROM attempts WHERE run_id=r.id AND step='submit'))),
+CASE WHEN s.kind='new-api' THEN r.verify_config END
 FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
 LEFT JOIN custom_http_checkin_configs h ON h.site_id=s.id`
 
 func scanRun(row interface{ Scan(...any) error }) (r Run, err error) {
-	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.receiptQuota, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID, &r.Challenge, &r.ExecutionCount, &r.RetryNotBefore, &r.SubmitAttempted)
+	var day []byte
+	err = row.Scan(&r.ID, &r.SiteID, &r.AccountID, &r.AccountName, &r.Day, &r.Timezone, &r.Trigger, &r.State, &r.Reason, &r.RemoteDay, &r.Reward, &r.NextTry, &r.retries, &r.version, &r.duplicate, &r.leaseUntil, &r.SiteKind, &r.RewardValue, &r.accepted, &r.receiptQuota, &r.RewardSource, &r.ReceiptOnly, &r.rewardLocation.baseURL, &r.rewardLocation.proxyID, &r.Challenge, &r.ExecutionCount, &r.RetryNotBefore, &r.SubmitAttempted, &day)
+	if err == nil && len(day) > 0 {
+		err = json.Unmarshal(day, &r.NewAPIDay)
+	}
 	if r.SiteKind == "custom-http" {
 		r.RetryCount = r.retries
 	}

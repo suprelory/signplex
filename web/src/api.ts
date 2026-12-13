@@ -180,6 +180,13 @@ export interface Run {
   reward_quota: number | null
   next_try_at: number | null
   remote_day?: string
+  new_api_day?: {
+    waiting?: boolean
+    last_signed_at?: number
+    first_unsigned_at?: number
+    record_only?: boolean
+    later_day?: string
+  }
   attempts?: Attempt[]
   verification_tasks?: { provider: string; started_at: number; finished_at?: number; result_code: string; http_status?: number }[]
 }
@@ -257,6 +264,14 @@ export const needsAttention = (state?: string) =>
   state === 'failed' || state === 'needs_action' || state === 'unknown' || state === 'expired'
 export const running = (state?: string) =>
   state === 'pending' || state === 'checking' || state === 'submitting' || state === 'verifying'
+// Keep the API's verifying state for filtering. Only a scheduled rollover
+// check is idle. Claiming it clears next_try_at until the worker finishes.
+export const todayState = (site: SiteView, id: string) =>
+  site.kind === 'new-api' && site.today[id] === 'verifying' && site.today_retries?.[id] != null
+    ? 'waiting_day' : site.today[id]
+export const siteRunning = (site: SiteView) => Object.keys(site.today).some(id => running(todayState(site, id)))
+export const runState = (run: Run) =>
+  run.new_api_day?.waiting && run.state === 'verifying' && run.next_try_at != null ? 'waiting_day' : run.state
 export const retrying = (run: Run) => run.site_kind === 'custom-http' && run.state === 'failed' && run.next_try_at != null
 export const canRetry = (run: Run, now = Date.now()) => run.site_kind === 'custom-http' && !completed(run.state) && !running(run.state) &&
   new Intl.DateTimeFormat('en-CA', { timeZone: run.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now)) === run.target_day
@@ -316,6 +331,7 @@ const labels: Record<string, string> = {
   checking: '查询中',
   submitting: '提交中',
   verifying: '核对中',
+  waiting_day: '等待换日核对',
   needs_action: '需处理',
   failed: '失败',
   unknown: '待确认',

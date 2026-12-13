@@ -2,11 +2,11 @@ import { TableRow, TableCell, Table, TableHeader, TableHead, TableBody } from '@
 import { Card } from '@/components/ui/card'
 import { useMemo, useState } from 'react'
 import { Check, LoaderCircle, Pencil, Play, UsersRound } from 'lucide-react'
-import { accountPath, clock, completed, formatUSD, label, needsAttention, planLabel, running, sitePath } from './api'
+import { accountPath, clock, completed, formatUSD, label, needsAttention, planLabel, running, sitePath, todayState } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
 import { execute, runOperation } from '@/lib/site-actions'
 import { Pagination, usePagination } from './pagination'
-import { Empty, ListSearch, PageHead, SiteIcon, StateTag, TextLink } from './ui'
+import { Empty, ListSearch, PageHead, SiteIcon, TextLink, TodayStatus } from './ui'
 import { resourceBusy, useControls } from '@/stores/ui'
 import { useBalances, useSites } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
@@ -68,8 +68,7 @@ function AccountListRow({ row, reading, now }: { row: AccountRow; reading?: Acco
         </a>
       </TableCell>
       <TableCell data-label="今日状态">
-        <StateTag value={state} emptyLabel={paused || '待签到'} />
-        {site.today_retries?.[account.account_id] && <small>等待重试：{clock(site.today_retries[account.account_id], site.timezone, true)}</small>}
+        <TodayStatus site={site} id={account.account_id} emptyLabel={paused || '待签到'} />
         {state && paused && <small>{paused}</small>}
       </TableCell>
       <TableCell data-label="余额（USD）">
@@ -110,7 +109,7 @@ export function Accounts() {
   const [status, setStatus] = useState<Status>('all')
   const rows = useMemo(() => {
     const accounts = sites.flatMap((site) => site.accounts.map((account) => {
-      const state = site.today[account.account_id]
+      const state = todayState(site, account.account_id)
       return { site, account, state }
     }))
     return accounts.sort((a, b) => a.account.name.localeCompare(b.account.name, 'zh-CN'))

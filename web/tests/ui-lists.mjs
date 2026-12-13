@@ -205,6 +205,32 @@ export async function checkLists(browser, baseURL) {
     await page.reload()
     assert.equal(await pager.getByLabel('每页条数').inputValue(), '20')
     assert.equal(await page.locator('.history-table tbody tr').count(), 20)
+    // The server remains free to process this account while no request is in flight.
+    site.today.a = 'verifying'
+    site.today_retries = { a: now + 900 }
+    Object.assign(runs[10], {
+      state: 'verifying', reason: 'no_record', next_try_at: now + 900, remote_day: '2026-11-29', submit_attempted: true,
+      new_api_day: { waiting: true, last_signed_at: now - 900, first_unsigned_at: now },
+    })
+    await page.reload()
+    const waitingRow = page.locator('.history-table tbody tr').filter({ hasText: '等待换日核对' })
+    await waitingRow.getByRole('button', { name: '详情' }).click()
+    const run = page.getByRole('dialog')
+    await run.getByText('下次核对', { exact: true }).waitFor()
+    await run.getByText(/原站签到计入 2026-11-29/).waitFor()
+    await run.getByText(/已变为未签/).waitFor()
+    assert.ok(await run.getByRole('button', { name: '只读核对' }).isEnabled())
+    await page.keyboard.press('Escape')
+    await page.goto('/#/accounts')
+    await row.getByText('等待换日核对').waitFor()
+    assert.ok(await row.getByRole('button', { name: '立即签到' }).isEnabled())
+    await page.goto('/#/sites/s')
+    await page.getByText(/原站换日时间可能/).waitFor()
+    assert.ok(await page.getByRole('button', { name: '编辑站点' }).isEnabled())
+    const card = page.locator('.account-card').filter({ hasText: '等待换日核对' })
+    assert.ok(await card.getByRole('button', { name: '立即签到' }).isEnabled())
+    assert.ok(await card.getByRole('button', { name: '测试连接' }).isEnabled())
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     assert.deepEqual(errors, [])
     console.log('PASS: account truncation, IME and status counts, attention actions, stable history paging, mobile filters, detail and retry')
   } finally {

@@ -73,16 +73,19 @@ func (s server) snapshot(ctx context.Context) (overview, error) {
 		for i := range 7 {
 			days[today.AddDate(0, 0, i-6).Format(time.DateOnly)] = i
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT r.id,r.account_id,r.target_day,r.state,r.next_try_at FROM accounts a
+		rows, err := tx.QueryContext(ctx, `SELECT r.id,r.account_id,r.target_day,r.state,r.next_try_at,
+			CASE WHEN ?='new-api' AND r.state='verifying' AND r.next_try_at IS NOT NULL
+				THEN json_extract(r.verify_config,'$.waiting') IS 1 ELSE 0 END FROM accounts a
 			JOIN runs r ON r.account_id=a.id WHERE a.site_id=? AND r.target_day BETWEEN ? AND ?`,
-			site.ID, today.AddDate(0, 0, -6).Format(time.DateOnly), today.Format(time.DateOnly))
+			site.Kind, site.ID, today.AddDate(0, 0, -6).Format(time.DateOnly), today.Format(time.DateOnly))
 		if err != nil {
 			return result, err
 		}
 		view := siteView{Site: site, Accounts: accounts, Today: map[string]string{}, TodayRunIDs: map[string]int64{}, TodayRetries: map[string]int64{}}
 		for rows.Next() {
 			var run checkin.Run
-			if err = rows.Scan(&run.ID, &run.AccountID, &run.Day, &run.State, &run.NextTry); err != nil {
+			var waitingNewAPI bool
+			if err = rows.Scan(&run.ID, &run.AccountID, &run.Day, &run.State, &run.NextTry, &waitingNewAPI); err != nil {
 				rows.Close()
 				return result, err
 			}
@@ -101,7 +104,7 @@ func (s server) snapshot(ctx context.Context) (overview, error) {
 			if i == 6 {
 				view.Today[run.AccountID] = run.State
 				view.TodayRunIDs[run.AccountID] = run.ID
-				if retrying {
+				if retrying || waitingNewAPI {
 					view.TodayRetries[run.AccountID] = *run.NextTry
 				}
 			}

@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowUpRight, Box, Check, CircleAlert, OctagonPause, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { completed, label, needsAttention, sitePath } from './api'
+import { clock, completed, label, needsAttention, sitePath, todayState } from './api'
 import type { SiteView } from './api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -98,6 +98,14 @@ export function Empty({
       {children}
     </div>
   )
+}
+export function TodayStatus({ site, id, emptyLabel }: { site: SiteView; id: string; emptyLabel?: string }) {
+  const state = todayState(site, id)
+  const next = site.today_retries?.[id]
+  return <>
+    <StateTag value={state} emptyLabel={emptyLabel} />
+    {next != null && <small>{state === 'waiting_day' ? '下次核对' : '等待重试'} · {clock(next, site.timezone, true)}</small>}
+  </>
 }
 export function StateTag({ value, emptyLabel = '未执行' }: { value?: string; emptyLabel?: string }) {
   const tone = completed(value)

@@ -199,7 +199,7 @@ export function SiteEditor({
           <label className="field">
             站点时区
             <Input name="zone" required list="zones" defaultValue={site?.timezone ?? 'Asia/Shanghai'} />
-            <small>按目标站点的时区确定签到日期。</small>
+            <small>签到计划和业务日期均按此时区计算。{kind === 'new-api' && '请与 New API 服务器的换日时间保持一致。'}</small>
           </label>
           <datalist id="zones">
             {[
