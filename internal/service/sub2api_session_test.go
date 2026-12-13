@@ -15,6 +15,7 @@ import (
 
 	"signplex/internal/outbound"
 	"signplex/internal/store"
+	"signplex/internal/storetest"
 	"signplex/internal/sub2api"
 )
 
@@ -30,7 +31,7 @@ func sessionFixture(t *testing.T, h http.HandlerFunc) panelFixture {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	db, err := store.Open(t.Context(), dir, "", true)
+	db, err := storetest.Open(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"signplex/internal/newapi"
 	"signplex/internal/service"
 	"signplex/internal/store"
+	"signplex/internal/storetest"
 )
 
 const today = "2026-11-27"
@@ -29,7 +30,7 @@ func setup(t *testing.T, handler http.HandlerFunc) *fixture {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	db, err := store.Open(t.Context(), dir, "", true)
+	db, err := storetest.Open(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

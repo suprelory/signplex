@@ -12,6 +12,7 @@ import (
 
 	"signplex/internal/service"
 	"signplex/internal/store"
+	"signplex/internal/storetest"
 )
 
 func TestCleanupWakeAndPolling(t *testing.T) {
@@ -80,7 +81,7 @@ type fixture struct {
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := store.Open(t.Context(), dir, "", true)
+	s, err := storetest.Open(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

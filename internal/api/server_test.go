@@ -13,12 +13,12 @@ import (
 
 	"signplex/internal/checkin"
 	"signplex/internal/service"
-	"signplex/internal/store"
+	"signplex/internal/storetest"
 )
 
 func testRunner(t *testing.T) checkin.Runner {
 	t.Helper()
-	db, err := store.Open(t.Context(), t.TempDir(), "", true)
+	db, err := storetest.Open(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

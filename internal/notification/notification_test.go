@@ -18,6 +18,7 @@ import (
 
 	"signplex/internal/service"
 	"signplex/internal/store"
+	"signplex/internal/storetest"
 )
 
 type fixture struct {
@@ -30,7 +31,7 @@ type fixture struct {
 func setup(t *testing.T) *fixture {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := store.Open(t.Context(), dir, "", true)
+	db, err := storetest.Open(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

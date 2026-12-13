@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"signplex/internal/store"
+	"signplex/internal/storetest"
 	"signplex/internal/verification"
 )
 
@@ -25,7 +25,7 @@ func platformResponse(status int, body string) *http.Response {
 
 func verificationConfig(t *testing.T) Config {
 	t.Helper()
-	db, err := store.Open(t.Context(), t.TempDir(), "", true)
+	db, err := storetest.Open(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
