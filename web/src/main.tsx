@@ -24,8 +24,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Toaster } from '@/components/ui/sonner'
 import { WorkspaceDialogs } from '@/components/workspace-dialogs'
+import { SidebarVersionAction, TopbarUpdateTrigger } from '@/components/system-update-trigger'
 import { useSessionStore } from '@/stores/session'
 import { useUIStore } from '@/stores/ui'
+import { useUpdateStore } from '@/stores/update'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { usePolling } from '@/hooks/use-polling'
 import { useSessionActivity } from '@/hooks/use-session-activity'
@@ -114,9 +116,11 @@ function Workspace() {
   const refresh = useWorkspaceStore(state => state.refresh)
   const cancelRefresh = useWorkspaceStore(state => state.cancelRefresh)
   const poll = useWorkspaceStore(state => state.poll)
+  const pollUpdate = useUpdateStore(state => state.poll)
   const closeOverlays = useUIStore(state => state.closeOverlays)
   const manualRun = useUIStore(state => Array.from(state.busy.values()).some(operation => operation.kind === 'run'))
   usePolling(signal => poll(signal, manualRun), [poll, manualRun])
+  usePolling(signal => pollUpdate(signal), [pollUpdate])
   useEffect(() => cancelRefresh, [cancelRefresh])
   useEffect(() => {
     closeOverlays()
@@ -165,6 +169,7 @@ function Workspace() {
               <small>{online ? '每分钟检查到期计划' : '等待服务响应'}</small>
             </div>
           </div>
+          <SidebarVersionAction />
           {protectedSession && (
             <Button data-session-logout variant="ghost" size="inline" disabled={loggingOut} onClick={() => void logout()}>
               <LogOut />
@@ -200,6 +205,7 @@ function Workspace() {
                 weekday: 'short',
               })}
             </span>
+            <TopbarUpdateTrigger />
             <Button
               variant="outline" size="icon-sm"
               aria-label="刷新数据"

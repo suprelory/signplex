@@ -13,6 +13,7 @@ import { checkAnyRouter } from './ui-anyrouter.mjs'
 import { checkDarkMode } from './ui-dark-mode.mjs'
 import { checkCustomHTTP } from './ui-custom-http.mjs'
 import { checkSessionActivity } from './ui-session-activity.mjs'
+import { checkSystemUpdate } from './ui-update.mjs'
 
 // Run against the production assets embedded in a fresh, isolated Go instance.
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -31,6 +32,7 @@ try {
       SIGNPLEX_DATA_DIR: join(directory, 'data'),
       SIGNPLEX_ADMIN_TOKEN: adminToken,
       SIGNPLEX_KEY_FILE: '',
+      SIGNPLEX_UPDATE_CHECK: 'false',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -245,6 +247,7 @@ try {
   await checkCustomHTTP(browser, baseURL, adminToken)
   await checkSessionActivity(browser, baseURL, adminToken)
   await checkDarkMode(browser, baseURL, adminToken)
+  await checkSystemUpdate(browser, baseURL, adminToken)
 } finally {
   if (browser) await browser.close()
   if (server && server.exitCode === null) {

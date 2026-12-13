@@ -21,6 +21,7 @@ import (
 	"signplex/internal/secret"
 	"signplex/internal/store"
 	"signplex/internal/sub2api"
+	"signplex/internal/update"
 )
 
 type Site struct {
@@ -69,6 +70,9 @@ type Config struct {
 	Logger           *slog.Logger
 	CleanupWake      Wakeup
 	NotificationWake Wakeup
+	Version          string
+	StartedAt        time.Time
+	UpdateChecker    *update.Checker
 }
 
 // Wakeup coalesces local work notifications. A nil channel relies on polling.

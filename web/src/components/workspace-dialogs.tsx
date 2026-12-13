@@ -14,6 +14,7 @@ const AccountPlanEditor = lazyView(() => import('../editors').then(module => ({ 
 const ProxyEditor = lazyView(() => import('../proxies').then(module => ({ default: module.ProxyEditor })))
 const RunDetail = lazyView(() => import('../history').then(module => ({ default: module.RunDetail })))
 const BatchResult = lazyView(() => import('../history').then(module => ({ default: module.BatchResult })))
+export const SystemUpdateDialog = lazyView(() => import('../system-update').then(module => ({ default: module.SystemUpdateDialog })))
 
 export function WorkspaceDialogs() {
   const dialog = useUIStore(state => state.dialog)
@@ -44,5 +45,6 @@ function EditorDialog({ dialog, close, saved }: { dialog: DialogState; close: ()
     {(dialog.kind === 'account' || dialog.kind === 'token') && <AccountEditor {...loading} site={dialog.site} account={dialog.account} rotate={dialog.kind === 'token'} close={close} saved={saved} />}
     {dialog.kind === 'run' && <RunDetail {...loading} id={dialog.id} sites={sites} close={close} changed={() => void refresh()} />}
     {dialog.kind === 'batch' && <BatchResult {...loading} id={dialog.id} close={close} />}
+    {dialog.kind === 'update' && <SystemUpdateDialog {...loading} close={close} />}
   </DialogTriggerContext.Provider>
 }

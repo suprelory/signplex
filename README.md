@@ -38,6 +38,7 @@ SignPlex 是自托管的 HTTP 自动签到面板。单实例可管理多个站�
 | `SIGNPLEX_DATA_DIR` | SQLite 数据库与主密钥目录 | 系统用户配置目录下的 `SignPlex` |
 | `SIGNPLEX_KEY_FILE` | 独立主密钥路径 | 数据目录中的 `master.key` |
 | `SIGNPLEX_LOG_LEVEL` | 结构化日志级别（`WARN` / `INFO` / `DEBUG`） | `WARN` |
+| `SIGNPLEX_UPDATE_CHECK` | 是否自动向 GitHub 检查新版本（设为 `false` 可关闭自动检查，仍支持手动检查） | `true` |
 
 远程部署请配置 `SIGNPLEX_ADMIN_TOKEN` 并通过 HTTPS 反向代理访问（保留原始 `Host`）。站点凭据与派生会话均以 AES-GCM 加密保存在本地 SQLite；面板会话、日志排错与备份升级说明见 [运维与安全](docs/usage.md#会话日志与运维)。命令行支持 `signplex help` 和 `signplex version`。
 

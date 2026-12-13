@@ -1799,3 +1799,197 @@ form > .problem,
   .notification-table { min-width: 660px; }
   .notification-intro, .notification-history { padding: 16px; }
 }
+/* Version display and update check controls. */
+.sidebar-version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--sidebar-muted);
+  font-size: var(--text-xs);
+  text-align: left;
+  min-width: 0;
+}
+.sidebar-version > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-version:hover {
+  background: var(--sidebar-hover);
+  color: var(--sidebar-strong);
+}
+.sidebar-version.has-update {
+  border-color: var(--sidebar-indicator);
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}
+.sidebar-version-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  color: var(--sidebar-indicator);
+  font-weight: var(--font-weight-medium);
+}
+.sidebar-version-hint {
+  flex-shrink: 0;
+  color: var(--sidebar-muted);
+}
+.update-trigger {
+  position: relative;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  padding-inline: 10px;
+}
+.update-trigger.has-update {
+  border-color: var(--primary-border);
+  background: var(--info);
+  color: var(--info-foreground);
+}
+.update-trigger-version {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.update-trigger-badge {
+  padding-inline: 6px;
+}
+.update-trigger-dot {
+  display: none;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--round-radius);
+  background: var(--primary);
+}
+@media (max-width: 800px) {
+  .update-trigger {
+    width: 34px;
+    padding-inline: 0;
+  }
+  .update-trigger-version,
+  .update-trigger-badge {
+    display: none;
+  }
+  .update-trigger-dot {
+    display: block;
+  }
+}
+.update-dialog-body {
+  display: grid;
+  gap: 16px;
+}
+.update-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.update-meta > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.update-meta dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+.update-meta dd {
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+.update-latest-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.update-status-text {
+  font-size: var(--text-ui);
+  line-height: 1.6;
+}
+.update-notes {
+  display: grid;
+  gap: 10px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 14px 16px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  font-size: var(--text-ui);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.update-notes h3,
+.update-notes h4 {
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--foreground-strong);
+}
+.update-notes ul,
+.update-notes ol {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+.update-notes code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  padding: 1px 5px;
+  border-radius: var(--detail-radius);
+  background: var(--muted);
+}
+.update-notes pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: var(--input-radius);
+  background: var(--muted);
+}
+.update-notes pre code {
+  padding: 0;
+  background: transparent;
+}
+.update-note-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.update-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.update-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+@media (max-width: 610px) {
+  .update-meta {
+    grid-template-columns: 1fr;
+  }
+  .update-dialog-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .update-dialog-actions {
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+}

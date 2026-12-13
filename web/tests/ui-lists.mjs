@@ -24,6 +24,7 @@ export async function checkLists(browser, baseURL) {
       const path = pathname.slice('/api/v1'.length)
       if (path === '/session' || path === '/session/activity') return route.fulfill({ json: { authenticated: true, protected: true } })
       if (path === '/overview') return route.fulfill({ json: overview })
+      if (path === '/system/update') return route.fulfill({ json: { current_version: 'v0.3.6', raw_version: '0.3.6', started_at: now, repository_url: 'https://github.com/suprelory/SignPlex/releases', auto_check: false, comparison: 'up_to_date', has_update: false, last_checked_at: now, last_attempt_at: now, next_check_at: 0, release: null } })
       if (path.endsWith('/icon')) return route.fulfill({ status: 204 })
       if (path === '/settings/history-cleanup') return route.fulfill({ json: { enabled: false, retention_days: 30, active_job: null, last_job: null } })
       if (path === '/sites/s/accounts/a/runs') { checks++; return route.fulfill({ status: 202, json: manualBatch('checking', true) }) }

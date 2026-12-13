@@ -110,7 +110,35 @@ export interface DayActivity {
   failed?: number
   attention?: number
 }
+export interface SystemInfo {
+  version: string
+  raw_version: string
+  started_at: number
+}
+export interface SystemRelease {
+  tag_name: string
+  name?: string
+  body?: string
+  published_at?: number
+  prerelease: boolean
+  html_url: string
+}
+export interface SystemUpdateStatus {
+  current_version: string
+  raw_version: string
+  started_at: number
+  repository_url: string
+  auto_check: boolean
+  comparison: 'outdated' | 'up_to_date' | 'ahead' | 'unknown'
+  has_update: boolean
+  last_checked_at: number
+  last_attempt_at: number
+  next_check_at: number
+  error_code?: string
+  release: SystemRelease | null
+}
 export interface Overview {
+  system?: SystemInfo
   balances: Record<string, AccountBalance>
   proxies: ProxyConfig[]
   as_of: number
@@ -390,6 +418,20 @@ export function resultLabel(code?: string, challenge?: string, siteKind?: Site['
     : label(code)
 }
 export const message = (error: unknown) => (error instanceof Error ? error.message : '操作失败，请重试')
+export function updateErrorMessage(code?: string) {
+  switch (code) {
+    case 'rate_limit':
+      return 'GitHub 接口请求频率受限，请稍后再试'
+    case 'timeout':
+      return '检查更新超时，请稍后重试'
+    case 'payload':
+      return '发行版信息格式异常'
+    case 'network':
+      return '无法连接 GitHub 检查更新，请检查网络或代理设置'
+    default:
+      return '检查更新失败，请稍后重试'
+  }
+}
 export const number = (value: number) => value.toLocaleString('zh-CN')
 export function formatUSD(amount: string) {
   const negative = amount.startsWith('-')

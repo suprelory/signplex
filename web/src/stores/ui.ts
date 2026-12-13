@@ -12,6 +12,7 @@ export type DialogState =
   | { kind: 'plan'; site: SiteView; account: Account }
   | { kind: 'run'; id: number }
   | { kind: 'batch'; id: string }
+  | { kind: 'update' }
 
 const hidden = () => typeof document !== 'undefined' && document.hidden
 // Poll an open batch every 2 seconds, less often while hidden, and back off after failures.

@@ -102,6 +102,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
       let json
       if (path === '/session' || path === '/session/activity') json = { authenticated: true, protected: true }
       else if (path === '/overview') json = emptyOverview
+      else if (path === '/system/update') json = { current_version: 'v0.3.6', raw_version: '0.3.6', started_at: 1, repository_url: 'https://github.com/suprelory/SignPlex/releases', auto_check: false, comparison: 'up_to_date', has_update: false, last_checked_at: 1, last_attempt_at: 1, next_check_at: 0, release: null }
       else if (path === '/settings') json = { user_agent: 'Polling-Test/1.0' }
       else if (path === '/settings/history-cleanup') json = cleanupSettings
       else if (path === '/verification-platforms') json = []

@@ -3,6 +3,7 @@ import { api, APIError, invalidateSessionRequests, message } from '../api'
 import type { Session } from '../api'
 import { publishSessionChange } from '../lib/session-sync'
 import { useUIStore } from './ui'
+import { useUpdateStore } from './update'
 import { useWorkspaceStore } from './workspace'
 
 interface SessionState {
@@ -63,6 +64,7 @@ export const useSessionStore = create<SessionState>()((set, get) => {
   function establish(session: Session) {
     invalidateSessionRequests()
     useWorkspaceStore.getState().reset(session.authenticated)
+    useUpdateStore.getState().reset(session.authenticated)
     useUIStore.getState().reset()
     renewNotBefore = 0
     update(session)

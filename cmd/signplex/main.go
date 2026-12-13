@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"signplex/internal/notification"
 	"signplex/internal/service"
 	"signplex/internal/store"
+	"signplex/internal/update"
 )
 
 var version = "dev"
@@ -37,7 +39,8 @@ SIGNPLEX_LISTEN       监听地址，默认 127.0.0.1:8080
 SIGNPLEX_ADMIN_TOKEN  管理令牌，非回环监听时必填
 SIGNPLEX_DATA_DIR     SQLite 和主密钥的数据目录
 SIGNPLEX_KEY_FILE     独立的主密钥路径
-SIGNPLEX_LOG_LEVEL    日志级别，默认 WARN`
+SIGNPLEX_LOG_LEVEL    日志级别，默认 WARN
+SIGNPLEX_UPDATE_CHECK 自动检查版本更新，默认 true`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -96,16 +99,28 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 			return errors.New("SIGNPLEX_LOG_LEVEL 无效")
 		}
 	}
+	autoUpdateCheck, err := parseBoolEnv("SIGNPLEX_UPDATE_CHECK", true)
+	if err != nil {
+		return err
+	}
 	db, err := store.Open(ctx, dir, os.Getenv("SIGNPLEX_KEY_FILE"), true)
 	if err != nil {
 		return err
 	}
 	defer db.DB.Close()
+	startedAt := time.Now()
 	config := service.Config{
 		Store:            db,
 		Logger:           slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level})),
 		CleanupWake:      make(service.Wakeup, 1),
 		NotificationWake: make(service.Wakeup, 1),
+		Version:          version,
+		StartedAt:        startedAt,
+		UpdateChecker: update.NewChecker(update.Options{
+			Version:   version,
+			StartedAt: startedAt,
+			AutoCheck: autoUpdateCheck,
+		}),
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -158,6 +173,21 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 		return nil
 	}
 	return err
+}
+
+func parseBoolEnv(key string, fallback bool) (bool, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	switch strings.ToLower(raw) {
+	case "1", "true", "on", "yes":
+		return true, nil
+	case "0", "false", "off", "no":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s 无效", key)
+	}
 }
 
 // Scan on startup to recover due work, then once a minute. Batches never overlap here.

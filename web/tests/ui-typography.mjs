@@ -21,6 +21,7 @@ try {
     const { pathname } = new URL(route.request().url())
     if (pathname === '/api/v1/session') return route.fulfill({ json: { authenticated: true, protected: false } })
     if (pathname === '/api/v1/overview') return route.fulfill({ json: { as_of: at, sites: [site], proxies: [], balances, activity: [] } })
+    if (pathname === '/api/v1/system/update') return route.fulfill({ json: { current_version: 'v0.3.6', raw_version: '0.3.6', started_at: at, repository_url: 'https://github.com/suprelory/SignPlex/releases', auto_check: false, comparison: 'up_to_date', has_update: false, last_checked_at: at, last_attempt_at: at, next_check_at: 0, release: null } })
     if (pathname.endsWith('/icon')) return route.fulfill({ status: 204 })
     const file = pathname === '/' ? 'index.html' : pathname.slice(1)
     await route.fulfill({ path: fileURLToPath(new URL('../dist/' + file, import.meta.url)) })

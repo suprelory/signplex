@@ -26,7 +26,14 @@ type activity struct {
 	Failed    int `json:"failed"`
 	Attention int `json:"attention"`
 }
+type systemInfo struct {
+	Version    string `json:"version"`
+	RawVersion string `json:"raw_version"`
+	StartedAt  int64  `json:"started_at"`
+}
+
 type overview struct {
+	System   systemInfo                        `json:"system"`
 	Balances map[string]service.AccountBalance `json:"balances"`
 	AsOf     int64                             `json:"as_of"`
 	Sites    []siteView                        `json:"sites"`
@@ -41,7 +48,7 @@ func (s server) overview(w http.ResponseWriter, r *http.Request) {
 
 func (s server) snapshot(ctx context.Context) (overview, error) {
 	now := s.runner.Now()
-	result := overview{AsOf: now.Unix(), Sites: []siteView{}}
+	result := overview{System: s.system, AsOf: now.Unix(), Sites: []siteView{}}
 	tx, err := s.runner.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, err

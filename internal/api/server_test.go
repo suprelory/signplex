@@ -263,7 +263,7 @@ func TestOverviewNewAPIRollover(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	snapshot, err := (server{w}).snapshot(ctx)
+	snapshot, err := (server{runner: w}).snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	w := testRunner(t)
 	now := time.Date(2026, 10, 3, 20, 0, 0, 0, time.UTC)
 	w.Store.Now = func() time.Time { return now }
-	s := server{w}
+	s := server{runner: w}
 	ctx := t.Context()
 	seed := func(name, zone string) (service.Site, service.Account) {
 		t.Helper()

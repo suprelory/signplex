@@ -23,17 +23,47 @@ import (
 	"signplex/internal/secret"
 	"signplex/internal/service"
 	"signplex/internal/sub2api"
+	"signplex/internal/update"
 	webui "signplex/web"
 )
 
-type server struct{ runner checkin.Runner }
+type server struct {
+	runner  checkin.Runner
+	updates *update.Checker
+	system  systemInfo
+}
 
 func New(runner checkin.Runner, adminToken string) http.Handler {
 	if runner.Batches == nil {
 		// Callers without a lifetime, such as tests, keep batches until they finish.
 		runner.Batches = checkin.NewBatches(context.Background())
 	}
-	s := server{runner}
+	startedAt := runner.StartedAt
+	if startedAt.IsZero() {
+		startedAt = runner.Now()
+	}
+	rawVersion := strings.TrimSpace(runner.Version)
+	if rawVersion == "" {
+		rawVersion = "dev"
+	}
+	checker := runner.UpdateChecker
+	if checker == nil {
+		checker = update.NewChecker(update.Options{
+			Version:   rawVersion,
+			StartedAt: startedAt,
+			AutoCheck: false,
+			Now:       runner.Now,
+		})
+	}
+	s := server{
+		runner:  runner,
+		updates: checker,
+		system: systemInfo{
+			Version:    update.FormatDisplay(rawVersion),
+			RawVersion: rawVersion,
+			StartedAt:  startedAt.Unix(),
+		},
+	}
 	a := newAccess(adminToken)
 	r := chi.NewRouter()
 	r.Use(a.guardHost, http.NewCrossOriginProtection().Handler)
@@ -53,6 +83,8 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(a.require)
 			r.Get("/overview", s.overview)
+			r.Get("/system/update", s.systemUpdate)
+			r.Post("/system/update/check", s.checkSystemUpdate)
 			r.Get("/proxies", s.proxies)
 			r.Post("/proxies", s.saveProxy)
 			r.Post("/proxies/test", s.testProxy)
