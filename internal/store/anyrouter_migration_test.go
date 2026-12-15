@@ -37,7 +37,7 @@ func TestAnyRouterV9MigrationPreservesBothSiteTypes(t *testing.T) {
  INSERT INTO runs(id,account_id,target_day,timezone,first_trigger,state,created_at,updated_at,reward_value) VALUES (4,'user','2026-11-27','UTC','manual','signed',11,12,'0');
  CREATE TABLE anyrouter_sessions(dummy INTEGER)`)
 	if migrated, e := Open(ctx, dir, "", false); e == nil {
-		migrated.DB.Close()
+		migrated.Close()
 		t.Fatal("failed migration committed")
 	}
 	var version int
@@ -52,7 +52,7 @@ func TestAnyRouterV9MigrationPreservesBothSiteTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
+	defer s.Close()
 	var kind, other, rules, reward string
 	var got []byte
 	var due, cfgRev, sessionRev int
@@ -99,7 +99,7 @@ func TestAnyRouterV22CleanupPreservesOtherAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upgraded.DB.Close()
+	defer upgraded.Close()
 	var n int
 	if err := upgraded.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 24 {
 		t.Fatal(n, err)
@@ -119,12 +119,12 @@ func TestAnyRouterV22CleanupPreservesOtherAccounts(t *testing.T) {
 	if err := upgraded.DB.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
-	if err := upgraded.DB.Close(); err != nil {
+	if err := upgraded.Close(); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := Open(ctx, dir, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened.DB.Close()
+	reopened.Close()
 }

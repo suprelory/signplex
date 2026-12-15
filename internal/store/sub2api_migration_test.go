@@ -35,7 +35,7 @@ func TestSub2APIMigrationFromV8IsAtomic(t *testing.T) {
 	// A conflicting table fails the migration after altering sites. No partially widened schema may escape.
 	exec("CREATE TABLE sub2api_sessions(conflict TEXT)")
 	if s, e := Open(ctx, dir, "", false); e == nil {
-		s.DB.Close()
+		s.Close()
 		t.Fatal("expected conflict")
 	}
 	var v int
@@ -50,7 +50,7 @@ func TestSub2APIMigrationFromV8IsAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
+	defer s.Close()
 	if err = s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 24 {
 		t.Fatal(v, err)
 	}

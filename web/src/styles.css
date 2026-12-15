@@ -284,8 +284,7 @@ time,
   color: var(--muted-foreground);
 }
 .mobile-brand,
-.mobile-nav,
-.mobile-logout {
+.mobile-nav {
   display: none;
 }
 .content {
@@ -360,9 +359,6 @@ h1 {
 }
 .cleanup-presets {
   margin-top: 8px;
-}
-.cleanup-link {
-  display: inline-flex;
 }
 .cleanup-presets [aria-pressed='true'] {
   background: var(--info);
@@ -1221,27 +1217,9 @@ legend,
   .custom-pair { grid-template-columns: minmax(0, 1fr) auto; }
   .custom-pair input:first-child { grid-column: 1 / -1; }
 }
-.verification-panel,
 .proxy-panel {
   margin-top: 18px;
 }
-.verification-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-  gap: 1px;
-  background: var(--border);
-}
-.verification-form {
-  background: var(--card);
-  align-content: start;
-  min-width: 0;
-}
-.verification-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.verification-form dd small { display: block; color: var(--muted-foreground); }
 .proxy-table {
   table-layout: fixed;
 }
@@ -1530,8 +1508,7 @@ form > .problem,
     background: var(--info);
     font-weight: var(--font-weight-semibold);
   }
-  .mobile-brand,
-  .mobile-logout {
+  .mobile-brand {
     display: inline-flex;
     align-items: center;
   }
@@ -1778,7 +1755,7 @@ form > .problem,
   @keyframes row-enter { from { opacity: 0; } }
 }
 /* Notification settings and delivery history share the existing panel controls. */
-.notification-intro, .notification-history { padding: 20px 24px; }
+.notification-history { padding: 20px 24px; }
 .notification-history { border-top: 1px solid var(--border); }
 .notification-table { width: 100%; }
 .notification-table td { vertical-align: top; }
@@ -1797,7 +1774,7 @@ form > .problem,
 @media (max-width: 760px) {
   .notification-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .notification-table { min-width: 660px; }
-  .notification-intro, .notification-history { padding: 16px; }
+  .notification-history { padding: 16px; }
 }
 /* Version display and update check controls. */
 .sidebar-version {

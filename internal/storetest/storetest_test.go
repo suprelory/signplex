@@ -22,7 +22,7 @@ func TestOpenClonesMigratedTemplateAndReopensExisting(t *testing.T) {
 	if _, err := s.DB.ExecContext(t.Context(), "UPDATE settings SET user_agent='TemplateTest/1.0' WHERE id=1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB.Close(); err != nil {
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -31,7 +31,7 @@ func TestOpenClonesMigratedTemplateAndReopensExisting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.DB.Close()
+	defer reopened.Close()
 	var ua string
 	if err := reopened.DB.QueryRowContext(t.Context(), "SELECT user_agent FROM settings WHERE id=1").Scan(&ua); err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func TestOpenClonesMigratedTemplateAndReopensExisting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.DB.Close()
+	defer other.Close()
 	var otherUA *string
 	if err := other.DB.QueryRowContext(t.Context(), "SELECT user_agent FROM settings WHERE id=1").Scan(&otherUA); err != nil {
 		t.Fatal(err)
@@ -60,5 +60,5 @@ func TestOpenClonesMigratedTemplateAndReopensExisting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer peer.DB.Close()
+	defer peer.Close()
 }

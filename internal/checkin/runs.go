@@ -193,19 +193,15 @@ func (w Runner) HistoryPage(ctx context.Context, filter HistoryFilter, limit, of
 		return page, err
 	}
 	// Count and read the page from the same snapshot while the scheduler can add runs.
-	tx, err := w.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	err = w.Read(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM runs r"+where, args...).Scan(&page.Total); err != nil {
+			return err
+		}
+		var err error
+		page.Items, err = readHistoryRows(ctx, tx, where+historyOrder+" LIMIT ? OFFSET ?", append(args, limit, offset))
+		return err
+	})
 	if err != nil {
-		return page, err
-	}
-	defer tx.Rollback()
-	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM runs r"+where, args...).Scan(&page.Total); err != nil {
-		return page, err
-	}
-	page.Items, err = readHistoryRows(ctx, tx, where+historyOrder+" LIMIT ? OFFSET ?", append(args, limit, offset))
-	if err != nil {
-		return page, err
-	}
-	if err = tx.Commit(); err != nil {
 		return page, err
 	}
 	page.HasMore = offset < page.Total-len(page.Items)
@@ -218,34 +214,42 @@ func (w Runner) History(ctx context.Context, site, account, day string, id int64
 	if err != nil {
 		return nil, err
 	}
-	out, err := readHistoryRows(ctx, w.DB, where+historyOrder, args)
+	var out []Run
+	err = w.Read(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, err = readHistoryRows(ctx, tx, where+historyOrder, args)
+		if err != nil {
+			return err
+		}
+		if id != 0 {
+			if len(out) == 0 {
+				return sql.ErrNoRows
+			}
+			rows, err := tx.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,''),COALESCE(response_detail,''),COALESCE(method,CASE WHEN step='submit' THEN 'POST' ELSE 'GET' END),execution_no,trigger_mode,config_revision,COALESCE(network_cause,'') FROM attempts WHERE run_id=? ORDER BY id", id)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var a Attempt
+				if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code, &a.Endpoint, &a.Challenge, &a.Detail, &a.Method, &a.ExecutionNo, &a.TriggerMode, &a.ConfigRevision, &a.NetworkCause); err != nil {
+					return err
+				}
+				out[0].Attempts = append(out[0].Attempts, a)
+			}
+			if err = rows.Err(); err != nil {
+				return err
+			}
+			rows.Close()
+			out[0].VerificationTasks, err = verificationHistory(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if id != 0 {
-		if len(out) == 0 {
-			return nil, sql.ErrNoRows
-		}
-		rows, err := w.DB.QueryContext(ctx, "SELECT step,credential_version,started_at,finished_at,http_status,COALESCE(result_code,''),COALESCE(endpoint,''),COALESCE(challenge,''),COALESCE(response_detail,''),COALESCE(method,CASE WHEN step='submit' THEN 'POST' ELSE 'GET' END),execution_no,trigger_mode,config_revision,COALESCE(network_cause,'') FROM attempts WHERE run_id=? ORDER BY id", id)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var a Attempt
-			if err = rows.Scan(&a.Step, &a.Version, &a.Start, &a.End, &a.HTTP, &a.Code, &a.Endpoint, &a.Challenge, &a.Detail, &a.Method, &a.ExecutionNo, &a.TriggerMode, &a.ConfigRevision, &a.NetworkCause); err != nil {
-				return nil, err
-			}
-			out[0].Attempts = append(out[0].Attempts, a)
-		}
-		if err = rows.Err(); err != nil {
-			return nil, err
-		}
-		rows.Close()
-		out[0].VerificationTasks, err = w.verificationHistory(ctx, id)
-		if err != nil {
-			return nil, err
-		}
 	}
 	w.priceHistoricalRewards(ctx, out)
 	return out, nil

@@ -22,7 +22,7 @@ func testRunner(t *testing.T) checkin.Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	return checkin.Runner{Config: service.Config{Store: db}}
 }
 
@@ -31,7 +31,7 @@ func TestManagementErrorIdentifiesRequestWithoutLoggingInputs(t *testing.T) {
 	var logs bytes.Buffer
 	runner.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	handler := New(runner, "")
-	if err := runner.DB.Close(); err != nil {
+	if err := runner.Close(); err != nil {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/sites/private-fixture-path/accounts?token=private-fixture-query", nil)
@@ -250,7 +250,7 @@ func TestOverviewNewAPIRollover(t *testing.T) {
 		{"consumed", new(`{"last_signed_at":123}`), &next},
 		{"ordinary", nil, &next},
 	} {
-		a, err := w.AddAccount(ctx, site.ID, tc.name, "synthetic-"+tc.name, "", 0, "")
+		a, err := w.CreateAccount(ctx, site.ID, tc.name, "", 0, "", service.AccountTokens{Token: "synthetic-" + tc.name})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +285,7 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		account, err := w.AddAccount(ctx, site.ID, "primary", "synthetic-"+name, "", 0, "")
+		account, err := w.CreateAccount(ctx, site.ID, "primary", "", 0, "", service.AccountTokens{Token: "synthetic-" + name})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +300,7 @@ func TestOverviewUsesSiteLocalDaysAndPagesHistory(t *testing.T) {
 	}
 	east, a := seed("east", "Asia/Shanghai")
 	west, b := seed("west", "America/New_York")
-	c, err := w.AddAccount(ctx, east.ID, "secondary", "synthetic-east-2", "", 0, "")
+	c, err := w.CreateAccount(ctx, east.ID, "secondary", "", 0, "", service.AccountTokens{Token: "synthetic-east-2"})
 	if err != nil {
 		t.Fatal(err)
 	}

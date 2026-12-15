@@ -55,7 +55,7 @@ func TestMigrateProxyPools(t *testing.T) {
 	last := nodes[len(nodes)-1]
 	exec("UPDATE proxy_nodes SET endpoint_box=x'00' WHERE id=?", last.node)
 	if s, err := Open(ctx, dir, "", false); err == nil {
-		s.DB.Close()
+		s.Close()
 		t.Fatal("upgrade succeeded with a corrupt credential")
 	}
 	var version, tables int
@@ -71,7 +71,7 @@ func TestMigrateProxyPools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
+	defer s.Close()
 	for _, n := range nodes {
 		var id, address string
 		var box []byte

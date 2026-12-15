@@ -393,9 +393,6 @@ func tokenOK(token string) error {
 	}
 	return nil
 }
-func (c Config) AddAccount(ctx context.Context, siteID, name, token, override string, remoteUserID int64, proxyID string) (a Account, err error) {
-	return c.CreateAccount(ctx, siteID, name, override, remoteUserID, proxyID, AccountTokens{Token: token})
-}
 func (c Config) CreateAccount(ctx context.Context, siteID, name, override string, remoteUserID int64, proxyID string, input AccountTokens) (a Account, err error) {
 	if input.RemoteUserID != nil {
 		return a, InvalidInput("创建账号时请使用账号的站点用户 ID 字段")
@@ -446,9 +443,6 @@ func (c Config) CreateAccount(ctx context.Context, siteID, name, override string
 		return c.importSession(ctx, tx, a, input)
 	})
 	return
-}
-func (c Config) Rotate(ctx context.Context, id, token string) error {
-	return c.SetCredentials(ctx, id, AccountTokens{Token: token})
 }
 func (c Config) SetCredentials(ctx context.Context, id string, input AccountTokens) error {
 	return c.Write(ctx, func(tx *sql.Tx) error {

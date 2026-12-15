@@ -10,6 +10,7 @@ import (
 
 	"signplex/internal/checkin"
 	"signplex/internal/newapi"
+	"signplex/internal/service"
 )
 
 // finishRun starts a manual batch through the API and polls it until the server finishes it.
@@ -65,7 +66,7 @@ func TestManualRunReturnsBeforeTheBatchFinishes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = runner.AddAccount(t.Context(), site.ID, "work", "test-secret-token", "", 0, ""); err != nil {
+	if _, err = runner.CreateAccount(t.Context(), site.ID, "work", "", 0, "", service.AccountTokens{Token: "test-secret-token"}); err != nil {
 		t.Fatal(err)
 	}
 	call := credentialRequest(t, New(runner, ""))

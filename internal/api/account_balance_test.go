@@ -84,7 +84,7 @@ func TestAccountBalanceScopeAndCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := runner.AddAccount(ctx, s.ID, "same name", token, "", userID, "")
+		a, err := runner.CreateAccount(ctx, s.ID, "same name", "", userID, "", service.AccountTokens{Token: token})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +137,7 @@ func TestAccountBalanceScopeAndCredentials(t *testing.T) {
 	check(east, a, `"0"`, `"0.000000"`, "", 1)
 	check(west, b, "null", "null", "scope_denied", 1)
 	check(unpriced, c, `"3"`, "null", "quota_rate_unavailable", 1)
-	if err := runner.Rotate(ctx, a, "rotated"); err != nil {
+	if err := runner.SetCredentials(ctx, a, service.AccountTokens{Token: "rotated"}); err != nil {
 		t.Fatal(err)
 	}
 	clock.Add(86400)
@@ -145,11 +145,11 @@ func TestAccountBalanceScopeAndCredentials(t *testing.T) {
 	if eastRates.Load() != 2 {
 		t.Fatalf("expected one capability probe per check-in and no extra rate lookup, got %d", eastRates.Load())
 	}
-	if err := runner.Rotate(ctx, b, "missing"); err != nil {
+	if err := runner.SetCredentials(ctx, b, service.AccountTokens{Token: "missing"}); err != nil {
 		t.Fatal(err)
 	}
 	check(west, b, "null", "null", "invalid_response", 2)
-	if err := runner.Rotate(ctx, b, "valid"); err != nil {
+	if err := runner.SetCredentials(ctx, b, service.AccountTokens{Token: "valid"}); err != nil {
 		t.Fatal(err)
 	}
 	clock.Add(86400)
@@ -201,7 +201,7 @@ func newBalanceFixture(t *testing.T, profile http.HandlerFunc) *balanceFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.account, err = f.AddAccount(t.Context(), site.ID, "one", "first", "", 0, "")
+	f.account, err = f.CreateAccount(t.Context(), site.ID, "one", "", 0, "", service.AccountTokens{Token: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestLateBalanceCannotOverwriteNewerCheckin(t *testing.T) {
 			}
 			version := a.Version
 			if rotate {
-				if err := f.Rotate(t.Context(), a.ID, "second"); err != nil {
+				if err := f.SetCredentials(t.Context(), a.ID, service.AccountTokens{Token: "second"}); err != nil {
 					t.Fatal(err)
 				}
 				version++

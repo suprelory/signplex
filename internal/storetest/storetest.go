@@ -33,10 +33,14 @@ func loadTemplate() ([]byte, []byte, error) {
 		}
 		// Flush WAL and switch to DELETE mode so the initialized schema lives
 		// completely inside signplex.db with no -wal/-shm sidecars.
+		if s.ReadDB != nil {
+			_ = s.ReadDB.Close()
+			s.ReadDB = nil
+		}
 		if _, err = s.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err == nil {
 			_, err = s.DB.Exec("PRAGMA journal_mode=DELETE")
 		}
-		closeErr := s.DB.Close()
+		closeErr := s.Close()
 		if err != nil {
 			templateErr = err
 			return

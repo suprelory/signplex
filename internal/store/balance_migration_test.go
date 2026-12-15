@@ -46,7 +46,7 @@ func TestCheckinBalanceUpgradePreservesTrustedReadings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	var n int
 	if err := db.DB.QueryRow("SELECT count(*) FROM account_balances").Scan(&n); err != nil || n != 2 {
 		t.Fatal("invalidated balances survived the upgrade", n, err)

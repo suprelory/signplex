@@ -76,7 +76,7 @@ func TestNotificationBatchesFromManualAndScheduledExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := f.AddAccount(t.Context(), s2.ID, "west-account", "west-token", "", 0, "")
+	c, err := f.CreateAccount(t.Context(), s2.ID, "west-account", "", 0, "", service.AccountTokens{Token: "west-token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,12 +103,12 @@ func TestNotificationBatchesFromManualAndScheduledExecution(t *testing.T) {
 	if err = f.DB.QueryRow("SELECT COUNT(DISTINCT site_id) FROM notification_batch_members WHERE batch_id=?", batchID).Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
 	}
-	f.DB.Close()
+	f.Close()
 	db, err := store.Open(t.Context(), f.dir, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	db.Now = f.Now
 	f.Store = db
 	items, err = f.due(t.Context())

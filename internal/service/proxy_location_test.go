@@ -21,7 +21,7 @@ func proxyConfig(t *testing.T, dir string) Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	return Config{Store: db}
 }
 
@@ -84,7 +84,7 @@ DROP TABLE verification_tasks; DROP TABLE verification_platforms; ALTER TABLE at
 ALTER TABLE attempts DROP COLUMN challenge; DROP TABLE proxy_locations; PRAGMA user_version=11`); err != nil {
 		t.Fatal(err)
 	}
-	c.DB.Close()
+	c.Close()
 	c = proxyConfig(t, dir)
 	if _, err := c.SetUserAgent(ctx, "Location-Test"); err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ ALTER TABLE attempts DROP COLUMN challenge; DROP TABLE proxy_locations; PRAGMA u
 		first.ObservedAt != now.Unix() || first.RefreshAt != now.Add(24*time.Hour).Unix() || fallback.Load() != 0 {
 		t.Fatalf("first location %+v, err %v", first, err)
 	}
-	c.DB.Close()
+	c.Close()
 	c = proxyConfig(t, dir)
 	c.Now = func() time.Time { return now }
 	l = fixtureLocator(c)

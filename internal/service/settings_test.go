@@ -13,13 +13,13 @@ func TestV1SettingsMigrationPreservesAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	c := Config{Store: db}
 	site, err := c.AddSite(ctx, "original", "https://example.invalid", "UTC", "0 8 * * *", 0, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := c.AddAccount(ctx, site.ID, "first", "fixture-token", "", 0, "")
+	account, err := c.CreateAccount(ctx, site.ID, "first", "", 0, "", AccountTokens{Token: "fixture-token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,14 +60,14 @@ DROP TABLE account_balances; ALTER TABLE accounts DROP COLUMN balance_revision;
 		VALUES (?,'submit',1,1706745600),(?,'verify',1,1706745660)`, runID, runID); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.DB.Close(); err != nil {
+	if err = db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	upgraded, err := store.Open(ctx, dir, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upgraded.DB.Close()
+	defer upgraded.Close()
 	c = Config{Store: upgraded}
 	platforms, err := c.VerificationPlatforms(ctx)
 	if err != nil || len(platforms) != 2 || platforms[0].Enabled || platforms[1].Enabled || platforms[0].HasAPIKey || platforms[1].HasAPIKey {

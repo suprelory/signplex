@@ -306,7 +306,7 @@ func TestAgentRouterInterruptedBoundaryAndHistoricalVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.DB.Close()
+	defer reopened.Close()
 	reopened.Now = f.Now
 	restarted := f.Runner
 	restarted.Config = service.Config{Store: reopened}

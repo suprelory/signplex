@@ -164,14 +164,14 @@ func TestNewAPIDailyReceiptSurvivesRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.DB.Close()
+			defer db.Close()
 			db.Now = f.Now
 			config := service.Config{Store: db}
 			restarted := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}
 			f.clock.Store(*pending.NextTry)
 			visible.Store(true)
 			if rotate {
-				if err := restarted.Rotate(t.Context(), a.ID, "replacement"); err != nil {
+				if err := restarted.SetCredentials(t.Context(), a.ID, service.AccountTokens{Token: "replacement"}); err != nil {
 					t.Fatal(err)
 				}
 			}

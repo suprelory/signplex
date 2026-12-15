@@ -51,7 +51,7 @@ func TestCustomHTTPRetryUpgradePreservesEvidenceAndSchedulesRecovery(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	for id := 1; id <= 6; id++ {
 		var state, snapshot, reward string
 		var next *int64

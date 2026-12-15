@@ -37,7 +37,7 @@ func TestHistoryCleanupMigrationKeepsAttemptsAndBalances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
+	defer s.Close()
 	var detail, endpoint, method string
 	if err = s.DB.QueryRow("SELECT response_detail,endpoint,method FROM attempts WHERE id=40").Scan(&detail, &endpoint, &method); err != nil || detail != "kept" || endpoint != "/checkin" || method != "POST" {
 		t.Fatal(detail, endpoint, method, err)

@@ -62,7 +62,7 @@ func TestWorkerWakeRetryAndPolling(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer peer.DB.Close()
+		defer peer.Close()
 		peer.Now = f.Now
 		other := Manager{Config: service.Config{Store: peer}}
 		channel = f.channel(t, "https://peer.invalid")

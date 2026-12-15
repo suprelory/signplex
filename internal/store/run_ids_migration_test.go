@@ -7,7 +7,7 @@ func TestRunIDMigrationPreservesLargestID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
+	defer s.Close()
 	// Recreate the v20 shape, including a gap in the execution history.
 	_, err = s.DB.Exec(`DROP TRIGGER remember_run_id;
  ALTER TABLE settings DROP COLUMN last_run_id;

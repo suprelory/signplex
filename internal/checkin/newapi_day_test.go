@@ -79,7 +79,7 @@ func TestNewAPIRollover(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.DB.Close()
+			defer db.Close()
 			db.Now = f.Now
 			f.Store = db
 			f.clock.Store(start.Add(6 * time.Hour).Unix())
@@ -160,7 +160,7 @@ func TestNewAPIRolloverRequiresEvidence(t *testing.T) {
 			a := f.account(t, "test", "fixture")
 			run := runOne(t, f.Runner, a)
 			if tc.name == "changed_credentials" {
-				if err := f.Rotate(t.Context(), a.ID, "changed"); err != nil {
+				if err := f.SetCredentials(t.Context(), a.ID, service.AccountTokens{Token: "changed"}); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -54,14 +54,14 @@ func TestDeleteWhileCheckingAndRunIDsAfterRestart(t *testing.T) {
 	if err := f.DeleteAccount(t.Context(), f.site.ID, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.DB.Close(); err != nil {
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := store.Open(t.Context(), f.dir, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { reopened.DB.Close() })
+	t.Cleanup(func() { reopened.Close() })
 	f.Store = reopened
 	b := f.account(t, "second", "token-second")
 	items, err := f.manual(t.Context(), "", b.ID)

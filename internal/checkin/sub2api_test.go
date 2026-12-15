@@ -193,7 +193,7 @@ func TestForkVerificationSnapshotSurvivesRestartAndRuleEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	db.Now = f.Now
 	restarted := Runner{Config: service.Config{Store: db}}
 	f.clock.Store(*first.NextTry + 1)

@@ -35,7 +35,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	clock := new(atomic.Int64)
 	clock.Store(time.Date(2026, 11, 29, 1, 0, 0, 0, time.UTC).Unix())
 	db.Now = func() time.Time { return time.Unix(clock.Load(), 0) }
@@ -59,7 +59,7 @@ func (f *fixture) channel(t *testing.T, endpoint string, events ...string) Chann
 }
 func (f *fixture) run(t *testing.T, site service.Site) int64 {
 	t.Helper()
-	a, err := f.AddAccount(t.Context(), site.ID, fmt.Sprintf("账号%d", time.Now().UnixNano()), fmt.Sprintf("token%d", time.Now().UnixNano()), "", 0, "")
+	a, err := f.CreateAccount(t.Context(), site.ID, fmt.Sprintf("账号%d", time.Now().UnixNano()), "", 0, "", service.AccountTokens{Token: fmt.Sprintf("token%d", time.Now().UnixNano())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,12 +225,12 @@ func TestAlertEpisodesRecoveryDependenciesAndRestart(t *testing.T) {
 	if due < f.Now().Unix()+120 {
 		t.Fatal(due)
 	}
-	f.DB.Close()
+	f.Close()
 	db, err := store.Open(t.Context(), f.dir, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	db.Now = f.Now
 	f.Store = db
 	w.Manager = f.Manager
@@ -412,7 +412,7 @@ func TestConcurrentClaimsLeaseRecoveryAndRetryBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.DB.Close()
+	defer second.Close()
 	second.Now = f.Now
 	workers := []Worker{{Manager: f.Manager}, {Manager: Manager{Config: service.Config{Store: second}}}}
 	claims := make(chan deliveryClaim, 2)

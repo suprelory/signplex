@@ -52,71 +52,59 @@ func (m Manager) Deliveries(ctx context.Context, f DeliveryFilter) (page Deliver
 		args = append(args, f.RunID)
 	}
 	where := " WHERE " + strings.Join(clauses, " AND ")
-	tx, e := m.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if e != nil {
-		return page, e
-	}
-	defer tx.Rollback()
-	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM notification_deliveries d`+where, args...).Scan(&page.Total); err != nil {
-		return
-	}
-	readArgs := append([]any{m.Now().Unix() - 30*24*3600}, args...)
-	readArgs = append(readArgs, f.Limit, f.Offset)
-	rows, e := tx.QueryContext(ctx, deliverySelect+where+" ORDER BY d.created_at DESC,d.id DESC LIMIT ? OFFSET ?", readArgs...)
-	if e != nil {
-		return page, e
-	}
-	for rows.Next() {
-		d, e := scanDelivery(rows)
-		if e != nil {
-			rows.Close()
-			return page, e
+	err = m.Read(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM notification_deliveries d`+where, args...).Scan(&page.Total); err != nil {
+			return err
 		}
-		page.Items = append(page.Items, d)
-	}
-	err = rows.Err()
-	rows.Close()
+		readArgs := append([]any{m.Now().Unix() - 30*24*3600}, args...)
+		readArgs = append(readArgs, f.Limit, f.Offset)
+		rows, err := tx.QueryContext(ctx, deliverySelect+where+" ORDER BY d.created_at DESC,d.id DESC LIMIT ? OFFSET ?", readArgs...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			d, err := scanDelivery(rows)
+			if err != nil {
+				return err
+			}
+			page.Items = append(page.Items, d)
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return
 	}
-	err = tx.Commit()
 	page.HasMore = f.Offset+len(page.Items) < page.Total
 	return
 }
 
 func (m Manager) Delivery(ctx context.Context, id string) (d Delivery, err error) {
-	tx, e := m.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if e != nil {
-		return d, e
-	}
-	defer tx.Rollback()
-	d, err = scanDelivery(tx.QueryRowContext(ctx, deliverySelect+" WHERE d.id=?", m.Now().Unix()-30*24*3600, id))
-	if err != nil {
-		return
-	}
-	var payload []byte
-	if err = tx.QueryRowContext(ctx, "SELECT payload FROM notification_deliveries WHERE id=?", id).Scan(&payload); err != nil {
-		return
-	}
-	d.Payload = payload
-	rows, e := tx.QueryContext(ctx, `SELECT attempt_no,started_at,finished_at,http_status,error_code,provider_message_id FROM notification_delivery_attempts WHERE delivery_id=? ORDER BY attempt_no`, id)
-	if e != nil {
-		return d, e
-	}
-	for rows.Next() {
-		var a DeliveryAttempt
-		if err = rows.Scan(&a.Number, &a.Started, &a.Finished, &a.HTTP, &a.Error, &a.ProviderID); err != nil {
-			rows.Close()
-			return
+	err = m.Read(ctx, func(tx *sql.Tx) error {
+		var err error
+		d, err = scanDelivery(tx.QueryRowContext(ctx, deliverySelect+" WHERE d.id=?", m.Now().Unix()-30*24*3600, id))
+		if err != nil {
+			return err
 		}
-		d.History = append(d.History, a)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return
-	}
-	err = tx.Commit()
+		var payload []byte
+		if err = tx.QueryRowContext(ctx, "SELECT payload FROM notification_deliveries WHERE id=?", id).Scan(&payload); err != nil {
+			return err
+		}
+		d.Payload = payload
+		rows, err := tx.QueryContext(ctx, `SELECT attempt_no,started_at,finished_at,http_status,error_code,provider_message_id FROM notification_delivery_attempts WHERE delivery_id=? ORDER BY attempt_no`, id)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a DeliveryAttempt
+			if err = rows.Scan(&a.Number, &a.Started, &a.Finished, &a.HTTP, &a.Error, &a.ProviderID); err != nil {
+				return err
+			}
+			d.History = append(d.History, a)
+		}
+		return rows.Err()
+	})
 	return
 }
 

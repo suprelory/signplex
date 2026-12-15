@@ -35,7 +35,7 @@ func sessionFixture(t *testing.T, h http.HandlerFunc) panelFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	clock := new(atomic.Int64)
 	clock.Store(time.Date(2026, 11, 28, 8, 20, 0, 0, time.UTC).UnixMilli())
 	db.Now = func() time.Time { return time.UnixMilli(clock.Load()) }
@@ -303,7 +303,7 @@ func TestDueExchangeIsSharedBetweenStoreConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer peer.DB.Close()
+	defer peer.Close()
 	peer.Now = f.Now
 	expires := f.clock.Load()
 	a := f.account(t, "one", AccountTokens{AuthToken: "old", Refresh: "shared-old", ExpiresAt: &expires})

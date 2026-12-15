@@ -41,7 +41,7 @@ func TestAgentRouterUpgradeFromMixedV10AndRollback(t *testing.T) {
  INSERT INTO anyrouter_checkin_configs(site_id,config,revision) VALUES('anyrouter','{}',3);
  CREATE TABLE agentrouter_sessions(dummy INTEGER)`)
 	if db, err := Open(t.Context(), dir, "", false); err == nil {
-		db.DB.Close()
+		db.Close()
 		t.Fatal("conflicting migration committed")
 	}
 	var n int
@@ -56,7 +56,7 @@ func TestAgentRouterUpgradeFromMixedV10AndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	for kind, want := range boxes {
 		var box []byte
 		var got, state string

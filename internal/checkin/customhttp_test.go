@@ -346,12 +346,12 @@ func TestCustomHTTPRetryUsesCurrentConfigurationAfterRestart(t *testing.T) {
 	if _, err := f.EditSite(t.Context(), f.site.ID, service.SiteEdit{CustomHTTP: &c}); err != nil {
 		t.Fatal(err)
 	}
-	f.DB.Close()
+	f.Close()
 	db, err := store.Open(t.Context(), f.dir, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	db.Now = f.Now
 	f.Runner.Config.Store = db
 	f.clock.Store(*r.NextTry)

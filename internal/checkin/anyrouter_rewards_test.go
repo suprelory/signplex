@@ -158,14 +158,14 @@ func TestAnyRouterReceiptRewardSurvivesRestart(t *testing.T) {
 			if err := f.DB.QueryRow("SELECT reward_value,reward_source FROM runs WHERE id=?", pending.ID).Scan(&value, &source); err != nil || value != nil || source != nil {
 				t.Fatal("raw receipt persisted as a currency value", value, source, err)
 			}
-			if err := f.DB.Close(); err != nil {
+			if err := f.Close(); err != nil {
 				t.Fatal(err)
 			}
 			db, err := store.Open(t.Context(), f.dir, "", false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.DB.Close()
+			defer db.Close()
 			db.Now = f.Now
 			config := service.Config{Store: db}
 			restarted := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}

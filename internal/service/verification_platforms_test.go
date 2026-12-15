@@ -29,7 +29,7 @@ func verificationConfig(t *testing.T) Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	return Config{Store: db}
 }
 

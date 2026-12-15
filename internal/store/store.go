@@ -87,9 +87,10 @@ var anyrouterAccessTokenMigration string
 var customHTTPRetriesMigration string
 
 type Store struct {
-	DB    *sql.DB
-	Vault *secret.Vault
-	Now   func() time.Time
+	DB     *sql.DB
+	ReadDB *sql.DB
+	Vault  *secret.Vault
+	Now    func() time.Time
 }
 
 func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, error) {
@@ -287,13 +288,62 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	readQuery := url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "query_only(1)"}}
+	readURL := url.URL{Scheme: "file", Path: path, RawQuery: readQuery.Encode()}
+	readDB, err := sql.Open("sqlite", readURL.String())
+	if err != nil {
+		return nil, err
+	}
+	readDB.SetMaxOpenConns(4)
+	readDB.SetMaxIdleConns(4)
+	if err = readDB.PingContext(ctx); err != nil {
+		readDB.Close()
+		return nil, err
+	}
 	ok = true
-	return &Store{DB: db, Vault: vault, Now: time.Now}, nil
+	return &Store{DB: db, ReadDB: readDB, Vault: vault, Now: time.Now}, nil
 }
 
 type Queryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (s *Store) Close() error {
+	if s == nil {
+		return nil
+	}
+	var err error
+	if s.ReadDB != nil {
+		err = errors.Join(err, s.ReadDB.Close())
+	}
+	if s.DB != nil {
+		err = errors.Join(err, s.DB.Close())
+	}
+	return err
+}
+
+func (s *Store) readPool() *sql.DB {
+	if s != nil && s.ReadDB != nil {
+		return s.ReadDB
+	}
+	return s.DB
+}
+
+func (s *Store) Reader() Queryer {
+	return s.readPool()
+}
+
+func (s *Store) Read(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.readPool().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Write(ctx context.Context, fn func(*sql.Tx) error) error {

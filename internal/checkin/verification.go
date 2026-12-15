@@ -11,6 +11,7 @@ import (
 	"signplex/internal/diagnostics"
 	"signplex/internal/newapi"
 	"signplex/internal/outbound"
+	"signplex/internal/store"
 	"signplex/internal/verification"
 )
 
@@ -22,8 +23,8 @@ type VerificationTask struct {
 	HTTP     int    `json:"http_status,omitempty"`
 }
 
-func (w Runner) verificationHistory(ctx context.Context, id int64) ([]VerificationTask, error) {
-	rows, err := w.DB.QueryContext(ctx, "SELECT provider,started_at,finished_at,result_code,http_status FROM verification_tasks WHERE run_id=? ORDER BY id", id)
+func verificationHistory(ctx context.Context, q store.Queryer, id int64) ([]VerificationTask, error) {
+	rows, err := q.QueryContext(ctx, "SELECT provider,started_at,finished_at,result_code,http_status FROM verification_tasks WHERE run_id=? ORDER BY id", id)
 	if err != nil {
 		return nil, err
 	}

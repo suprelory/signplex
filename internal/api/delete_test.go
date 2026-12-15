@@ -40,7 +40,7 @@ func newDeletionFixture(t *testing.T) deletionFixture {
 		name string
 		to   *service.Account
 	}{{f.site.ID, "remove", &f.account}, {f.site.ID, "peer", &f.peer}, {f.other.ID, "outside", &f.outside}} {
-		*entry.to, err = f.AddAccount(t.Context(), entry.site, entry.name, "credential-"+entry.name, "", 0, "")
+		*entry.to, err = f.CreateAccount(t.Context(), entry.site, entry.name, "", 0, "", service.AccountTokens{Token: "credential-" + entry.name})
 		if err != nil {
 			t.Fatal(err)
 		}

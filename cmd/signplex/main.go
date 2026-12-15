@@ -107,7 +107,7 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	startedAt := time.Now()
 	config := service.Config{
 		Store:            db,

@@ -63,14 +63,14 @@ func TestAnyRouterTokenRecoveryUsesSavedMonth(t *testing.T) {
 	if first.State != "verifying" || first.NextTry == nil || first.ReceiptOnly || !first.SubmitAttempted || posts.Load() != 1 {
 		t.Fatal(first)
 	}
-	if err := f.DB.Close(); err != nil {
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(t.Context(), f.dir, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	db.Now = f.Now
 	config := service.Config{Store: db}
 	w := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}

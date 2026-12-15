@@ -44,7 +44,7 @@ func TestCustomHTTPUpgradePreservesSitesAndAttempts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	var n int
 	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 24 {
 		t.Fatal(n, err)

@@ -47,7 +47,7 @@ func TestCleanupWakeAndPolling(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer peer.DB.Close()
+		defer peer.Close()
 		peer.Now = f.Now
 		other := Manager{Config: service.Config{Store: peer}}
 		f.run(t, f.account, "2026-10-03", "UTC", "signed")
@@ -85,7 +85,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.DB.Close() })
+	t.Cleanup(func() { s.Close() })
 	clock := new(atomic.Int64)
 	clock.Store(time.Date(2026, 11, 29, 0, 30, 0, 0, time.UTC).Unix())
 	s.Now = func() time.Time { return time.Unix(clock.Load(), 0) }
@@ -94,7 +94,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.account, err = f.AddAccount(t.Context(), f.site.ID, "test", "fixture-token", "", 0, "")
+	f.account, err = f.CreateAccount(t.Context(), f.site.ID, "test", "", 0, "", service.AccountTokens{Token: "fixture-token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestCleanupDateBoundaryAndFrozenPreview(t *testing.T) {
 	old := f.run(t, f.account, "2026-10-29", "UTC", "signed")
 	f.run(t, f.account, "2026-10-30", "UTC", "signed") // exact cutoff is retained
 	f.run(t, f.account, "2026-11-29", "UTC", "signed")
-	a, err := f.AddAccount(t.Context(), f.site.ID, "hawaii", "hawaii-token", "", 0, "")
+	a, err := f.CreateAccount(t.Context(), f.site.ID, "hawaii", "", 0, "", service.AccountTokens{Token: "hawaii-token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestCleanupScopeAndProtectedStates(t *testing.T) {
 	f.exec(t, "UPDATE runs SET next_try_at=1 WHERE id=?", retry)
 	f.run(t, f.account, "2026-11-29", "UTC", "signed")
 	f.run(t, f.account, "2026-11-30", "UTC", "signed")
-	other, err := f.AddAccount(t.Context(), f.site.ID, "other", "other-token", "", 0, "")
+	other, err := f.CreateAccount(t.Context(), f.site.ID, "other", "", 0, "", service.AccountTokens{Token: "other-token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestCleanupBatchesResumeAndExcludeConcurrentWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.DB.Close()
+	defer other.Close()
 	other.Now = f.Now
 	m := Manager{Config: service.Config{Store: other}}
 	if next, err := m.claim(t.Context()); err != nil || next.ID != "" {

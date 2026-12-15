@@ -34,7 +34,7 @@ func setup(t *testing.T, handler http.HandlerFunc) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	clock := new(atomic.Int64)
 	clock.Store(time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC).Unix())
 	db.Now = func() time.Time { return time.Unix(clock.Load(), 0).UTC() }
@@ -48,7 +48,7 @@ func setup(t *testing.T, handler http.HandlerFunc) *fixture {
 }
 func (f *fixture) account(t *testing.T, name, token string) service.Account {
 	t.Helper()
-	a, err := f.AddAccount(t.Context(), f.site.ID, name, token, "", 0, "")
+	a, err := f.CreateAccount(t.Context(), f.site.ID, name, "", 0, "", service.AccountTokens{Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	a, err := f.AddAccount(t.Context(), f.site.ID, "work", "work", "", 41, "")
+	a, err := f.CreateAccount(t.Context(), f.site.ID, "work", "", 41, "", service.AccountTokens{Token: "work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 	if err != nil || second.NewlySigned != 0 || second.Accounts[0].State != "signed" || second.NewRewardUSD == nil || *second.NewRewardUSD != "0" || probes.Load() != 1 {
 		t.Fatalf("recount %+v", second)
 	}
-	if err = f.Rotate(t.Context(), b.ID, "replacement"); err != nil {
+	if err = f.SetCredentials(t.Context(), b.ID, service.AccountTokens{Token: "replacement"}); err != nil {
 		t.Fatal(err)
 	}
 	r := runOne(t, f.Runner, b)
@@ -208,7 +208,7 @@ func TestLegacyAccountRecoversAfterSettingUserID(t *testing.T) {
 	if run := runOne(t, f.Runner, a); run.ID != missing.ID || run.State != "signed" || posts.Load() != 1 {
 		t.Fatalf("expected recovery of the same daily run: %+v", run)
 	}
-	if err := f.Rotate(t.Context(), a.ID, "expired"); err != nil {
+	if err := f.SetCredentials(t.Context(), a.ID, service.AccountTokens{Token: "expired"}); err != nil {
 		t.Fatal(err)
 	}
 	if test, err := f.TestAccount(t.Context(), a.ID); err != nil || test.Status != "auth_invalid" {
@@ -372,7 +372,7 @@ func TestIndependentConnectionsClaimOneDailyRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.DB.Close()
+	defer other.Close()
 	other.Now = f.Now
 	config := service.Config{Store: other}
 	scheduled := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}
@@ -426,14 +426,14 @@ func TestRestartReconcilesOriginalMonthAndCredentialVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.clock.Store(time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC).Unix())
-	if err = f.Rotate(t.Context(), a.ID, "new"); err != nil {
+	if err = f.SetCredentials(t.Context(), a.ID, service.AccountTokens{Token: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(t.Context(), f.dir, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	db.Now = f.Now
 	config := service.Config{Store: db}
 	w := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}
@@ -532,7 +532,7 @@ func TestConfigurationAndLocalMidnightAreRecheckedAtSubmit(t *testing.T) {
 			wantState, wantReason := "needs_action", "credential_changed"
 			switch change {
 			case "rotate":
-				err = f.Rotate(t.Context(), a.ID, "replacement")
+				err = f.SetCredentials(t.Context(), a.ID, service.AccountTokens{Token: "replacement"})
 			case "remote_user_id":
 				userID := int64(123)
 				_, err = f.EditAccount(t.Context(), a.ID, service.AccountEdit{RemoteUserID: &userID})
@@ -578,7 +578,7 @@ func TestStopAtRedirect(t *testing.T) {
 func TestScheduleInheritanceAndPause(t *testing.T) {
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) { t.Error("configuration issued remote request") })
 	a := f.account(t, "default", "one")
-	b, err := f.AddAccount(t.Context(), f.site.ID, "override", "two", "0 11 * * *", 0, "")
+	b, err := f.CreateAccount(t.Context(), f.site.ID, "override", "0 11 * * *", 0, "", service.AccountTokens{Token: "two"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,14 +601,14 @@ func TestScheduleInheritanceAndPause(t *testing.T) {
 	if _, err = f.EditAccount(t.Context(), b.ID, service.AccountEdit{Enabled: &on}); err != nil {
 		t.Fatal(err)
 	}
-	if err = f.Rotate(t.Context(), a.ID, "two"); err == nil {
+	if err = f.SetCredentials(t.Context(), a.ID, service.AccountTokens{Token: "two"}); err == nil {
 		t.Fatal("duplicate PAT allowed")
 	}
 	s, err := f.AddSite(t.Context(), "other", "https://example.invalid", "UTC", expr, 0, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.AddAccount(t.Context(), s.ID, "default", "one", "", 0, ""); err != nil {
+	if _, err = f.CreateAccount(t.Context(), s.ID, "default", "", 0, "", service.AccountTokens{Token: "one"}); err != nil {
 		t.Fatal(err)
 	}
 	f.clock.Store(time.Date(2026, 12, 1, 11, 59, 0, 0, time.UTC).Unix())
@@ -637,7 +637,7 @@ func TestDelayedAccountRunsAtStoredTimeAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := f.account(t, "inherited", "one")
-	b, err := f.AddAccount(ctx, f.site.ID, "override", "two", "0 12 * * *", 0, "")
+	b, err := f.CreateAccount(ctx, f.site.ID, "override", "0 12 * * *", 0, "", service.AccountTokens{Token: "two"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -656,14 +656,14 @@ func TestDelayedAccountRunsAtStoredTimeAfterRestart(t *testing.T) {
 	if _, err := f.DB.Exec("UPDATE accounts SET next_due_at=? WHERE id=?", base+delay, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.DB.Close(); err != nil {
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(ctx, f.dir, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.DB.Close()
+	defer db.Close()
 	db.Now = f.Now
 	config := service.Config{Store: db}
 	runner := Runner{Config: config, Client: newapi.New(nil, config.UserAgent)}

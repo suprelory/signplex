@@ -182,7 +182,7 @@ func TestWebProcessesShareOneDailyRunAndRecoverKey(t *testing.T) {
 		t.Fatal("missing encrypted credential")
 	}
 	_, err = db.DB.Exec("UPDATE accounts SET next_due_at=? WHERE id=?", time.Now().Add(-time.Minute).Unix(), a.ID)
-	db.DB.Close()
+	db.Close()
 	if err != nil {
 		t.Fatal(err)
 	}

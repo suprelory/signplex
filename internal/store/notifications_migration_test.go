@@ -35,7 +35,7 @@ func TestNotificationsUpgradePreservesHistoryAndCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upgraded.DB.Close()
+	defer upgraded.Close()
 	var version, count int
 	var reward string
 	var box []byte
