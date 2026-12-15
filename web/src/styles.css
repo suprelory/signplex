@@ -128,7 +128,6 @@ time,
   flex-direction: column;
   padding: 26px 17px 21px;
   z-index: 2;
-  transition: width 160ms ease, padding 160ms ease;
 }
 .sidebar-head {
   display: flex;
@@ -341,7 +340,14 @@ time,
 }
 .workspace {
   margin-left: 224px;
-  transition: margin-left 160ms ease;
+}
+@media (min-width: 801px) and (prefers-reduced-motion: no-preference) {
+  .sidebar {
+    transition: width 160ms ease, padding 160ms ease;
+  }
+  .workspace {
+    transition: margin-left 160ms ease;
+  }
 }
 .topbar {
   position: sticky;

@@ -159,8 +159,18 @@ try {
   const overview = await context.request.get('/api/v1/overview')
   assert.equal((await overview.json()).sites.length, 0)
 
-  // Mobile portals must stay within the viewport and retain keyboard focus.
+  // Sidebar motion is desktop-only. Mobile content needs the full width on the first frame.
+  const layoutMotion = () => page.evaluate(() => ['.sidebar', '.workspace'].map(selector =>
+    getComputedStyle(document.querySelector(selector)).transitionDuration.split(',').some(value => parseFloat(value) > 0)))
+  assert.deepEqual(await layoutMotion(), [false, false])
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  assert.deepEqual(await layoutMotion(), [true, true])
   await page.setViewportSize({ width: 390, height: 844 })
+  assert.equal(await page.locator('.workspace').evaluate(el => getComputedStyle(el).marginLeft), '0px')
+  assert.deepEqual(await layoutMotion(), [false, false])
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+
+  // Mobile portals must stay within the viewport and retain keyboard focus.
   for (const [route, button] of [['/sites', '添加站点'], ['/runs', '批量清理'], ['/settings/notifications', '添加渠道']]) {
     await page.goto('/#' + route)
     const trigger = page.getByRole('button', { name: button, exact: true })
