@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { previewCron } from '../src/lib/cron'
+import { allTimeZones, formatUtcOffset } from '../src/lib/timezone'
 
 describe('cron preview helper', () => {
   test('summarizes daily, weekly, monthly, and interval schedules', () => {
@@ -31,5 +32,15 @@ describe('cron preview helper', () => {
     const fallback = previewCron('0 8 * * *', 'Invalid/Timezone', Date.UTC(2026, 0, 1, 0, 0, 0))
     expect(fallback.valid).toBe(true)
     expect(fallback.nextAt).toBeDefined()
+  })
+})
+
+describe('timezone selector helpers', () => {
+  test('lists priority and IANA timezones with normalized UTC offsets', () => {
+    const zones = allTimeZones()
+    expect(zones[0]).toBe('Asia/Shanghai')
+    expect(zones).toContain('UTC')
+    expect(formatUtcOffset('Asia/Shanghai', new Date('2026-01-01T00:00:00Z'))).toBe('UTC+08:00')
+    expect(formatUtcOffset('UTC', new Date('2026-01-01T00:00:00Z'))).toBe('UTC+00:00')
   })
 })

@@ -26,7 +26,7 @@ export function PageHead({
   children,
 }: {
   title: ReactNode
-  sub?: string
+  sub?: ReactNode
   children?: ReactNode
 }) {
   return (
@@ -178,19 +178,25 @@ export function Modal({
   children,
   close,
   busy = false,
+  variant = 'modal',
 }: {
   title: string
   sub?: string
   children: ReactNode
   close: () => void
   busy?: boolean
+  variant?: 'modal' | 'drawer'
 }) {
   const restoreFocus = useDialogFocus()
   const descriptionID = useId()
+  const drawer = variant === 'drawer'
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
       <DialogContent
-        className="modal block max-w-[480px] max-h-[min(90dvh,800px)] overflow-y-auto p-0 has-[.custom-http-fields]:max-w-[860px]"
+        placement={drawer ? 'right' : 'center'}
+        className={drawer
+          ? 'drawer block overflow-y-auto p-0 max-w-2xl'
+          : 'modal block max-w-[480px] max-h-[min(90dvh,800px)] overflow-y-auto p-0 has-[.custom-http-fields]:max-w-[860px]'}
         showCloseButton={false}
         aria-describedby={sub ? descriptionID : undefined}
         aria-busy={busy}

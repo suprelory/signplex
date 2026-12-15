@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Card } from '@/components/ui/card'
 import {
   Activity,
@@ -81,6 +82,7 @@ function activityCounts(day: DayActivity) {
 }
 
 function ActivityChart({ days }: { days: DayActivity[] }) {
+  const [focusPart, setFocusPart] = useState<string | null>(null)
   const max = Math.max(2, Math.ceil(Math.max(...days.map((d) => d.total)) / 2) * 2)
   const total = days.reduce((n, d) => n + d.total, 0)
   return (
@@ -119,7 +121,12 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
                   {day.total > 0 && <span className="bar-total" aria-hidden="true">{day.total}</span>}
                   <div className="bars">
                     {parts.map(part => (
-                      <div key={part.key} className={'bar-' + part.key} style={{ height: (counts[part.key] * 100) / day.total + '%' }} />
+                      <div
+                        key={part.key}
+                        className={'bar-' + part.key}
+                        data-dimmed={focusPart && focusPart !== part.key ? 'true' : undefined}
+                        style={{ height: (counts[part.key] * 100) / day.total + '%' }}
+                      />
                     ))}
                   </div>
                 </div>
@@ -133,12 +140,18 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
           })}
         </div>
       </div>
-      <div className="legend">
+      <div className="legend" role="group" aria-label="状态图例筛选">
         {activityParts.map(part => (
-          <span key={part.key}>
+          <button
+            key={part.key}
+            type="button"
+            className={focusPart === part.key ? 'is-selected' : undefined}
+            aria-pressed={focusPart === part.key}
+            onClick={() => setFocusPart(prev => prev === part.key ? null : part.key)}
+          >
             <i className={'swatch-' + part.key} />
             {part.label}
-          </span>
+          </button>
         ))}
       </div>
     </section>

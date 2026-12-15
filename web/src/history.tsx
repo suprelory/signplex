@@ -20,6 +20,7 @@ import { verificationResults } from '@/lib/verification-labels'
 import { HistoryCleanup } from './history-cleanup'
 import { Button } from '@/components/ui/button'
 import { HistoryFilters } from '@/components/history-filters'
+import { CopyButton } from '@/components/copy-button'
 import { replaceRunParams, useRouteSearch } from '@/lib/route'
 import { Skeleton } from '@/components/loading'
 import { usePolling } from '@/hooks/use-polling'
@@ -202,12 +203,17 @@ export function RunDetail({
       sub={(run && run.account_name + ' / ' + run.target_day) || undefined}
       close={close}
       busy={busy}
+      variant="drawer"
     >
       <div className="form-body">
         {error && <Problem text={error} />}
         {run ? (
           <>
             <dl className="detail-list">
+              <div>
+                <dt>任务编号</dt>
+                <dd className="inline-copy numeric">#{id}<CopyButton value={String(id)} label="复制任务编号" /></dd>
+              </div>
               <div>
                 <dt>结果</dt>
                 <dd>

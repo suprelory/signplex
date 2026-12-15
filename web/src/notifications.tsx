@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Switch } from '@/components/ui/switch'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { usePolling } from '@/hooks/use-polling'
 import { useDebouncedValue } from '@/hooks/use-debounced-value'
@@ -104,6 +105,12 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
           <TableCell data-label="订阅"><span>{c.site_scope === 'all' ? '全部站点' : `${c.site_ids.length} 个站点`}</span><small>{c.triggers.map(t => t === 'manual' ? '手动签到' : '定时签到').join(' · ')}</small><small className="notification-events">{c.events.map(e => <span key={e}>{events[e]}</span>)}</small></TableCell>
           <TableCell data-label="最近投递"><span>{c.last_success_at ? clock(c.last_success_at, undefined, true) : '暂无成功记录'}</span>{c.last_error_code && <small>{errorText(c.last_error_code)}</small>}</TableCell>
           <TableCell><div className="head-actions">
+            <Switch
+              checked={c.enabled}
+              disabled={busy}
+              aria-label={(c.enabled ? '停用' : '启用') + '渠道 ' + c.name}
+              onCheckedChange={() => void act(async () => { await api('/notification-channels/' + c.id, 'PATCH', { revision: c.revision, enabled: !c.enabled }) })}
+            />
             <Button variant="ghost" size="inline" disabled={busy} onClick={() => void act(async () => { const result = await api<{ delivery_id: string }>('/notification-channels/' + c.id + '/test', 'POST'); setDetail(result.delivery_id); ui.notify('测试消息已排入发送队列') })}><Send />测试</Button>
             <Button variant="ghost" size="inline" disabled={busy} onClick={() => setEditor(c)}><Pencil />编辑</Button>
             <DropdownMenu open={active && menuID === c.id} onOpenChange={open => setMenuID(open ? c.id : '')}><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" disabled={busy} aria-label={'更多操作：' + c.name}><MoreHorizontal /></Button></DropdownMenuTrigger>

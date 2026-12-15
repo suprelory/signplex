@@ -6,6 +6,7 @@ import type { Account, Site, SiteView } from './api'
 import { Modal } from './ui'
 import { FormEnd, useSave } from '@/components/form'
 import { PasswordInput } from '@/components/password-input'
+import { TimeZoneSelect } from '@/components/timezone-select'
 import { previewCron } from '@/lib/cron'
 import { useProxies } from '@/stores/workspace'
 import { CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
@@ -174,7 +175,7 @@ export function SiteEditor({
     })
   }
   return (
-    <Modal title={site ? '编辑站点' : '添加站点'} close={form.close} busy={form.busy}>
+    <Modal title={site ? '编辑站点' : '添加站点'} close={form.close} busy={form.busy} variant={kind === 'sub2api' || kind === 'custom-http' ? 'drawer' : 'modal'}>
       <form onSubmit={submit}>
         <div className="form-body">
           <div className="field">
@@ -230,24 +231,9 @@ export function SiteEditor({
                 </Button>
               )}
             </div>
-            <Input id="site-zone" name="zone" required list="zones" value={zone} onChange={e => setZone(e.target.value)} />
+            <TimeZoneSelect id="site-zone" name="zone" required value={zone} onChange={setZone} />
             <small>签到计划和业务日期均按此时区计算。{kind === 'new-api' && '请与 New API 服务器的换日时间保持一致。'}</small>
           </div>
-          <datalist id="zones">
-            {[
-              'Asia/Shanghai',
-              'Asia/Hong_Kong',
-              'Asia/Taipei',
-              'Asia/Tokyo',
-              'Asia/Singapore',
-              'UTC',
-              'Europe/London',
-              'America/New_York',
-              'America/Los_Angeles',
-            ].map((z) => (
-              <option key={z}>{z}</option>
-            ))}
-          </datalist>
           <ProxySelect value={site?.proxy_id} />
           <PlanField value={cron} change={setCron} zone={zone} />
           <label className="field">

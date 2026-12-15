@@ -81,7 +81,10 @@ export function SidebarVersionAction() {
           <span>{update.release.tag_name}</span>
         </span>
       ) : (
-        <span className="sidebar-version-hint">检查更新</span>
+        <>
+          <Info size={14} className="sidebar-version-icon" aria-hidden="true" />
+          <span className="sidebar-version-hint">检查更新</span>
+        </>
       )}
     </button>
   )

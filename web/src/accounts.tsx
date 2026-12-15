@@ -10,6 +10,7 @@ import { useRouteSearch } from '@/lib/route'
 import { BalanceValue } from '@/components/balance-value'
 import { Pagination, usePagination } from './pagination'
 import { Empty, ListSearch, PageHead, SiteIcon, TextLink, TodayStatus } from './ui'
+import { StatTiles, type StatTile } from '@/components/stat-tiles'
 import { resourceBusy, useControls } from '@/stores/ui'
 import { useBalances, useSites } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
@@ -158,12 +159,17 @@ export function Accounts() {
       </PageHead>
       <Card asChild><section className="panel accounts-panel">
         {rows.length > 0 && <div className="account-toolbar">
-          <div className="account-statuses" role="group" aria-label="按今日状态筛选">
-            {(Object.keys(statuses) as Status[]).map(key => <Button key={key} size="sm" variant={status === key ? 'secondary' : 'ghost'}
-              aria-pressed={status === key} onClick={() => { setStatus(key); paging.setPage(1) }}>
-              {statuses[key]} <span className="numeric">{counts[key]}</span>
-            </Button>)}
-          </div>
+          <StatTiles
+            ariaLabel="按今日状态筛选"
+            selected={status}
+            onSelect={(key) => { setStatus(key); paging.setPage(1) }}
+            tiles={[
+              { key: 'all', label: statuses.all, count: counts.all, tone: 'neutral' },
+              { key: 'pending', label: statuses.pending, count: counts.pending, tone: 'info' },
+              { key: 'done', label: statuses.done, count: counts.done, tone: 'success' },
+              { key: 'attention', label: statuses.attention, count: counts.attention, tone: 'warning' },
+            ] satisfies StatTile<Status>[]}
+          />
           <div className="account-controls">
             {sites.length > 1 && (
               <NativeSelect aria-label="按站点筛选" value={siteFilter} onChange={e => { setSiteFilter(e.target.value); paging.setPage(1) }}>

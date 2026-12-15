@@ -17,7 +17,9 @@ import { accountPath, api, clock, eligible, label, planLabel, resultLabel, runni
 import type { Account, AccountBalance, AccountTest, SiteView } from './api'
 import { execute, runOperation } from '@/lib/site-actions'
 import { BalanceValue } from '@/components/balance-value'
+import { CopyButton } from '@/components/copy-button'
 import { ResourceMenu } from '@/components/resource-menu'
+import { Switch } from '@/components/ui/switch'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, TodayStatus } from './ui'
 import { resourceBusy, useControls, type Controls } from '@/stores/ui'
@@ -65,19 +67,27 @@ function AccountCard({ site, account, reading }: { site: SiteView; account: Acco
           <h3>{account.name}</h3>
           <small>凭据 v{account.credential_version}</small>
         </div>
-        <Enabled on={account.enabled} />
+        <div className="inline-switch ml-auto">
+          <Enabled on={account.enabled} />
+          <Switch
+            checked={account.enabled}
+            disabled={busy}
+            aria-label={(account.enabled ? '暂停' : '启用') + '账号 ' + account.name}
+            onCheckedChange={() => toggle(ui, site, account)}
+          />
+        </div>
       </div>
       <dl className="account-info">
         {site.kind === 'agentrouter' && <>
           <div><dt>登录会话</dt><dd>{label(account.session_status)}</dd></div>
-          {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd>{account.verified_user_id}</dd></div>}
+          {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd className="inline-copy">{account.verified_user_id}<CopyButton value={account.verified_user_id} label="复制用户 ID" /></dd></div>}
           {account.last_login_result && <div><dt>上次登录结果</dt><dd>{label(account.last_login_result)}</dd></div>}
           <div><dt>最近成功登录</dt><dd>{account.last_login_at ? clock(account.last_login_at, site.timezone, 'full') : '尚无记录'}</dd></div>
         </>}
         {site.kind === 'anyrouter' && <>
           <div><dt>账号凭据</dt><dd>Access Token · {label(account.session_status)}</dd></div>
-          <div><dt>站点用户 ID</dt><dd>{account.remote_user_id || '待填写'}<small> · New-Api-User</small></dd></div>
-          {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd>{account.verified_user_id}</dd></div>}
+          <div><dt>站点用户 ID</dt><dd className="inline-copy">{account.remote_user_id || '待填写'}{account.remote_user_id && <CopyButton value={account.remote_user_id} label="复制站点用户 ID" />}<small> · New-Api-User</small></dd></div>
+          {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd className="inline-copy">{account.verified_user_id}<CopyButton value={account.verified_user_id} label="复制已核实用户 ID" /></dd></div>}
           {account.credential_updated_at && <div><dt>凭据更新</dt><dd>{clock(account.credential_updated_at, site.timezone, 'full')}</dd></div>}
         </>}
         {site.kind === 'sub2api' && <>
@@ -119,9 +129,12 @@ function AccountCard({ site, account, reading }: { site: SiteView; account: Acco
       {diag && (
         <div className={diag.error ? 'account-diag is-error' : 'account-diag'} role="status">
           <span>{diag.text}</span>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="清除测试结果" onClick={() => setDiag(null)}>
-            <X size={13} />
-          </Button>
+          <div className="head-actions">
+            <CopyButton value={diag.text} label="复制测试结果" />
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="清除测试结果" onClick={() => setDiag(null)}>
+              <X size={13} />
+            </Button>
+          </div>
         </div>
       )}
       <div className="card-actions">
@@ -186,7 +199,17 @@ function SiteAccountsTable({ site, accounts, balances }: { site: SiteView; accou
                   <strong>{account.name}</strong>
                   <small>凭据 v{account.credential_version}</small>
                 </TableCell>
-                <TableCell><Enabled on={account.enabled} /></TableCell>
+                <TableCell>
+                  <div className="inline-switch">
+                    <Switch
+                      checked={account.enabled}
+                      disabled={busy}
+                      aria-label={(account.enabled ? '暂停' : '启用') + '账号 ' + account.name}
+                      onCheckedChange={() => toggle(ui, site, account)}
+                    />
+                    <Enabled on={account.enabled} />
+                  </div>
+                </TableCell>
                 <TableCell><TodayStatus site={site} id={account.account_id} /></TableCell>
                 <TableCell><BalanceValue site={site} reading={balances[account.account_id]} /></TableCell>
                 <TableCell className="numeric">{account.next_due_at && on ? clock(account.next_due_at, site.timezone, true) : <span className="muted">已暂停</span>}</TableCell>
@@ -241,7 +264,7 @@ export function SiteDetail({ site }: { site: SiteView }) {
             <span>{site.name}</span>
           </span>
         }
-        sub={site.base_url}
+        sub={<span className="inline-copy">{site.base_url}<CopyButton value={site.base_url} label="复制站点地址" /></span>}
       >
         <Button variant="outline" disabled={busy} onClick={() => ui.open({ kind: 'site', site })}>
           <Pencil />
@@ -275,7 +298,15 @@ export function SiteDetail({ site }: { site: SiteView }) {
         </div>
         <div>
           <span>站点状态</span>
-          <Enabled on={site.enabled} />
+          <div className="inline-switch">
+            <Switch
+              checked={site.enabled}
+              disabled={busy}
+              aria-label={(site.enabled ? '暂停' : '启用') + '站点 ' + site.name}
+              onCheckedChange={() => toggle(ui, site)}
+            />
+            <Enabled on={site.enabled} />
+          </div>
         </div>
       </section>
       <Card asChild><section className="panel">

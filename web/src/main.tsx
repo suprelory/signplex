@@ -13,6 +13,8 @@ import {
   LogOut,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelsTopLeft,
   Radio,
   RefreshCw,
@@ -105,11 +107,17 @@ function Login() {
 
 const themeCycle: Record<ThemeMode, ThemeMode> = { system: 'light', light: 'dark', dark: 'system' }
 const themeLabels: Record<ThemeMode, string> = { system: '跟随系统', light: '浅色模式', dark: '深色模式' }
+const themeOptions: { mode: ThemeMode; label: string; icon: typeof Monitor }[] = [
+  { mode: 'system', label: '跟随系统', icon: Monitor },
+  { mode: 'light', label: '浅色', icon: Sun },
+  { mode: 'dark', label: '深色', icon: Moon },
+]
 
 function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: ThemeMode) => void }) {
   const protectedSession = useSessionStore(state => state.session?.protected)
   const logout = useSessionStore(state => state.logout)
   const loggingOut = useSessionStore(state => state.loggingOut)
+  const [collapsed, setCollapsed] = useState(false)
   const path = useRoutePath()
   const route = path === '/schedule' ? '/accounts' : path
   useEffect(() => {
@@ -150,24 +158,41 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
       onFocus={preload}
       className={path === section ? 'active' : ''}
       aria-current={path === section ? 'page' : undefined}
+      aria-label={collapsed ? label : undefined}
+      title={collapsed ? label : undefined}
     >
-      <Icon size={19} />
+      <Icon size={19} aria-hidden="true" />
       <span>{label}</span>
     </a>
   ))
   return (
-    <div className="shell">
+    <div className={collapsed ? 'shell is-collapsed' : 'shell'}>
+      <a className="skip-to-main" href="#main">跳转到主内容</a>
       <aside className="sidebar">
-        <a className="brand-link" href="#/" aria-label="SignPlex 首页">
-          <Brand />
-        </a>
+        <div className="sidebar-head">
+          <a className="brand-link" href="#/" aria-label="SignPlex 首页" title={collapsed ? 'SignPlex 首页' : undefined}>
+            <Brand />
+          </a>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="sidebar-collapse"
+            aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+            title={collapsed ? '展开侧边栏' : '收起侧边栏'}
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed(v => !v)}
+          >
+            {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+          </Button>
+        </div>
         <div className="sidebar-rule" />
         <div className="nav-label">工作区</div>
         <nav aria-label="主导航" className="side-nav">
           {links}
         </nav>
         <div className="side-bottom">
-          <div className="service-state">
+          <div className="service-state" title={online ? '调度服务在线 · 每分钟检查到期计划' : error ? '服务连接中断' : '正在连接'}>
             <span className={'pulse ' + (online ? 'up' : '')}>
               <Radio size={19} />
             </span>
@@ -177,10 +202,27 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
             </div>
           </div>
           <SidebarVersionAction />
+          <div className="sidebar-theme" role="radiogroup" aria-label="界面主题">
+            {themeOptions.map(({ mode, label, icon: Icon }) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={theme === mode}
+                aria-label={label}
+                title={label}
+                className={theme === mode ? 'is-active' : undefined}
+                onClick={() => setTheme(mode)}
+              >
+                <Icon size={14} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
           {protectedSession && (
-            <Button data-session-logout variant="ghost" size="inline" disabled={loggingOut} onClick={() => void logout()}>
+            <Button data-session-logout variant="ghost" size="inline" aria-label={collapsed ? '退出登录' : undefined} title={collapsed ? '退出登录' : undefined} disabled={loggingOut} onClick={() => void logout()}>
               <LogOut />
-              退出登录
+              <span>退出登录</span>
             </Button>
           )}
         </div>
@@ -214,7 +256,7 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
             </span>
             <TopbarUpdateTrigger />
             <Button
-              variant="outline" size="icon-sm"
+              variant="outline" size="icon-sm" className="tablet:hidden"
               aria-label={'主题：' + themeLabels[theme] + '，点击切换'}
               title={'界面主题：' + themeLabels[theme] + '（点击切换）'}
               onClick={() => setTheme(themeCycle[theme])}
