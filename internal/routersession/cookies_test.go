@@ -31,7 +31,7 @@ func TestCookiePersistedScope(t *testing.T) {
 	if _, err := state.Merge(base, target, []*http.Cookie{{Name: "session", Value: "a=="}, {Name: "user_id", Value: "42"}}, now); err != nil {
 		t.Fatal(err)
 	}
-	if cookies(target.String()) != "session=a==; user_id=42" || CandidateID(state.Cookies(base, target, now)) != 42 {
+	if cookies(target.String()) != "session=a==; user_id=42" {
 		t.Fatal("header was not preserved")
 	}
 	for _, other := range []string{"https://router.example.com/panel/a", "http://router.example.com:8443/panel/a", "https://other.example.com:8443/panel/a", "https://router.example.com:8443/panel2/a"} {

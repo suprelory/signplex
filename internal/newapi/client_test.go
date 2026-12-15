@@ -3,6 +3,7 @@ package newapi
 import (
 	"context"
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -42,12 +43,12 @@ func TestBalanceUSDRateValidationAndExpiry(t *testing.T) {
 	client := New(nil, func(context.Context) (string, error) { return "Test/1", nil })
 	for _, raw := range []string{"null", "0", "-1", `"invalid"`, "1e400"} {
 		rate.Store(raw)
-		if _, ok := client.BalanceUSD(t.Context(), srv.URL, 1); ok {
+		if _, ok := client.QuotaRate(t.Context(), srv.URL).USD(big.NewInt(1)); ok {
 			t.Fatalf("accepted invalid quota_per_unit %s", raw)
 		}
 	}
 	rate.Store("1.25e7")
-	if usd, ok := client.BalanceUSD(t.Context(), srv.URL, -1); !ok || usd != "-0.00000008" {
+	if usd, ok := client.QuotaRate(t.Context(), srv.URL).USD(big.NewInt(-1)); !ok || usd != "-0.00000008" {
 		t.Fatalf("one negative quota converted to %q", usd)
 	}
 	key := "\x00" + srv.URL
@@ -56,7 +57,7 @@ func TestBalanceUSDRateValidationAndExpiry(t *testing.T) {
 	expired.expiresAt = time.Time{}
 	client.quotaRates.Store(key, expired)
 	rate.Store("2.5")
-	if usd, ok := client.BalanceUSD(t.Context(), srv.URL, 10); !ok || usd != "4.000000" {
+	if usd, ok := client.QuotaRate(t.Context(), srv.URL).USD(big.NewInt(10)); !ok || usd != "4.000000" {
 		t.Fatalf("updated rate converted ten quota to %q", usd)
 	}
 }

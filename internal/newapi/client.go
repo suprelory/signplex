@@ -70,8 +70,11 @@ func (e envelope) messageKey() string {
 }
 
 // Old New API releases return localized authentication errors without a code.
-func legacyAuthFailure(key string) string {
-	switch key {
+func legacyAuthFailure(credentials Credentials, e envelope) string {
+	if credentials.Token == "" {
+		return ""
+	}
+	switch e.messageKey() {
 	case "auth.user_id_not_provided", "Unauthorized, New-Api-User header not provided",
 		"无权进行此操作，未提供 New-Api-User", "無權進行此操作，未提供 New-Api-User":
 		return "remote_user_id_required"
@@ -183,8 +186,8 @@ func (c *Client) requestDataWithChallenge(ctx context.Context, method, url strin
 		return fail("remote_unavailable")
 	}
 	if status == http.StatusUnauthorized {
-		if err == nil && credentials.Token != "" {
-			if code := legacyAuthFailure(e.messageKey()); code != "" {
+		if err == nil {
+			if code := legacyAuthFailure(credentials, e); code != "" {
 				return fail(code)
 			}
 		}
@@ -216,11 +219,10 @@ func (c *Client) requestDataWithChallenge(ctx context.Context, method, url strin
 		return nil, status, &Failure{Code: "invalid_response", HTTP: status, Detail: detail}
 	}
 	if !*e.Success {
-		key := e.messageKey()
-		if code := legacyAuthFailure(key); credentials.Token != "" && code != "" {
+		if code := legacyAuthFailure(credentials, e); code != "" {
 			return fail(code)
 		}
-		switch key {
+		switch e.messageKey() {
 		case "Already checked in today":
 			return fail("duplicate")
 		case "Check-in feature is not enabled":

@@ -111,11 +111,3 @@ func (c *Client) QuotaRate(ctx context.Context, base string) QuotaRate {
 		return res.Val.(QuotaRate)
 	}
 }
-
-func (c *Client) BalanceUSD(ctx context.Context, base string, quota int64) (string, bool) {
-	return c.ConvertQuota(ctx, base, big.NewInt(quota))
-}
-
-func (c *Client) ConvertQuota(ctx context.Context, base string, quota *big.Int) (string, bool) {
-	return c.QuotaRate(ctx, base).USD(quota)
-}

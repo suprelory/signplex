@@ -347,7 +347,6 @@ const labels: Record<string, string> = {
   receipt_only: '该站点仅提供签到回执',
   session_unavailable: '暂时无法保存或读取账号会话',
   session_invalid: '站点返回的 Cookie 超过容量限制',
-  cookie_missing: '此接口缺少有效的账号 Cookie',
   protection_invalid: '站点返回的防护 Cookie 超过容量限制',
   accepted: '已收到成功回执',
   refreshed: '刷新成功',

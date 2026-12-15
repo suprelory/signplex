@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -122,20 +121,4 @@ func (s *State) Merge(base, target *url.URL, cookies []*http.Cookie, now time.Ti
 	}
 	*s = next
 	return !slices.Equal(original, next), nil
-}
-
-// CandidateID only considers explicit user-ID cookies applicable to the profile request.
-func CandidateID(cookies []*http.Cookie) int64 {
-	var id int64
-	for _, c := range cookies {
-		switch strings.ToLower(c.Name) {
-		case "user_id", "userid", "user-id", "uid", "new-api-user":
-			n, err := strconv.ParseInt(c.Value, 10, 64)
-			if err != nil || n <= 0 || id != 0 && id != n {
-				return 0
-			}
-			id = n
-		}
-	}
-	return id
 }

@@ -159,8 +159,7 @@ export function RunDetail({
   const [reload, setReload] = useState(0)
   const path = '/runs/' + id
   const site = sites.find(s => s.site_id === run?.site_id)
-  const lastAction = run?.attempts?.slice().reverse().find(a => run.site_kind === 'anyrouter'
-    ? a.result_code !== 'receipt_only' : a.step !== 'verify' || a.result_code === 'interaction_required')
+  const lastAction = run?.attempts?.slice().reverse().find(a => a.step !== 'verify' || a.result_code === 'interaction_required')
   const challenge = !completed(run?.state) && lastAction &&
     lastAction.challenge && challengeKinds[lastAction.challenge]
   const dateMessage = run && receiptDateMessage(run)
