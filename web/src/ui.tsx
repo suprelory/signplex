@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowUpRight, Box, Check, CircleAlert, OctagonPause, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -172,6 +172,23 @@ export function Problem({ text }: { text: string }) {
 export function PauseIcon({ enabled }: { enabled: boolean }) {
   return enabled ? <OctagonPause size={15} /> : <Check size={15} />
 }
+function useDesktopDrawer(enabled: boolean) {
+  const [wide, setWide] = useState(() =>
+    typeof window === 'undefined' || typeof window.matchMedia !== 'function'
+      ? true
+      : window.matchMedia('(min-width: 610px)').matches
+  )
+  useEffect(() => {
+    if (!enabled || typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia('(min-width: 610px)')
+    setWide(media.matches)
+    const onChange = (event: MediaQueryListEvent) => setWide(event.matches)
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [enabled])
+  return enabled && wide
+}
+
 export function Modal({
   title,
   sub,
@@ -189,7 +206,7 @@ export function Modal({
 }) {
   const restoreFocus = useDialogFocus()
   const descriptionID = useId()
-  const drawer = variant === 'drawer'
+  const drawer = useDesktopDrawer(variant === 'drawer')
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
       <DialogContent

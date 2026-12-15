@@ -65,7 +65,7 @@ function DialogContent({
           placement === "bottom"
             ? "bottom-0 left-0 right-0 max-h-[90dvh] overflow-y-auto rounded-t-xl pb-[max(1.5rem,env(safe-area-inset-bottom))]"
             : placement === "right"
-              ? "inset-y-0 right-0 h-dvh w-full max-w-2xl overflow-y-auto border-y-0 border-r-0 rounded-none compact:rounded-l-xl data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right"
+              ? "inset-y-0 left-0 right-0 compact:left-auto h-dvh w-full max-w-2xl overflow-y-auto border-y-0 border-r-0 rounded-none compact:rounded-l-xl data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right"
               : "top-1/2 left-1/2 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-xl data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
           className
         )}
