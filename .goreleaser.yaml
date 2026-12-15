@@ -33,5 +33,7 @@ checksum:
 
 release:
   prerelease: auto
+  name_template: '{{ .Tag }}'
+  mode: keep-existing
   use_existing_draft: true
   replace_existing_artifacts: true
