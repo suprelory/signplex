@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Input } from '@/components/ui/input'
+import { PasswordInput } from '@/components/password-input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Checkbox } from '@/components/ui/checkbox'
 import { clock } from './api'
@@ -138,10 +139,10 @@ export function PanelCredentials({ rotate, zone }: { rotate: boolean; zone: stri
   return (
     <>
       <label className="field">访问令牌（auth_token）
-        <Input type="password" required maxLength={8192} name="auth_token" autoComplete="new-password" spellCheck={false} />
+        <PasswordInput required maxLength={8192} name="auth_token" autoComplete="new-password" spellCheck={false} />
       </label>
       <label className="field">刷新令牌（refresh_token）
-        <Input type="password" name="refresh_token" maxLength={8192} autoComplete="new-password" spellCheck={false} />
+        <PasswordInput name="refresh_token" maxLength={8192} autoComplete="new-password" spellCheck={false} />
         <small>{rotate ? '整组替换当前凭据。留空将改为手动续期。' : '填写同一次登录的刷新令牌，可自动续期。'}</small>
       </label>
       <label className="field">到期时间（token_expires_at）

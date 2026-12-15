@@ -14,15 +14,16 @@ import {
   Plus,
   Radio,
   UsersRound,
+  Wallet,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { accountPath, completed, eligible, needsAttention, number, upcoming } from './api'
+import { accountPath, completed, eligible, formatUSD, needsAttention, number, upcoming } from './api'
 import type { DayActivity, SiteView } from './api'
 import { Empty, PageHead, PanelHead, StateTag, TextLink } from './ui'
 import { execute, runOperation } from '@/lib/site-actions'
 import { SiteTable } from '@/components/site-table'
 import { resourceBusy, useControls, useUIStore } from '@/stores/ui'
-import { useWorkspaceStore } from '@/stores/workspace'
+import { useBalances, useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { RelativeTime, useVisibleNow } from '@/components/time-value'
 
@@ -32,25 +33,37 @@ function Metric({
   title,
   value,
   note,
+  href,
+  progress,
 }: {
   icon: LucideIcon
   tone: string
   title: string
-  value: number
+  value: string
   note: string
+  href?: string
+  progress?: number
 }) {
-  return (
-    <article className="metric">
+  const inner = <>
+    <div className="metric-head">
+      <div>
+        <h2>{title}</h2>
+        <div className="metric-value">{value}</div>
+      </div>
       <span className={'metric-icon ' + tone}>
         <Icon size={21} />
       </span>
-      <div>
-        <h2>{title}</h2>
-        <div className="metric-value">{number(value)}</div>
-      </div>
+    </div>
+    <div className="metric-foot">
+      {progress !== undefined && (
+        <div className="metric-bar" aria-hidden="true">
+          <span style={{ width: Math.max(0, Math.min(100, progress)) + '%' }} />
+        </div>
+      )}
       <small>{note}</small>
-    </article>
-  )
+    </div>
+  </>
+  return href ? <a className="metric" href={href}>{inner}</a> : <article className="metric">{inner}</article>
 }
 
 // Segments stack from the bottom in this order and use the status tag tones.
@@ -77,7 +90,10 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
           <Activity size={19} />
           签到活动
         </h2>
-        <span className="range">近 7 天</span>
+        <div className="head-actions">
+          <span className="range">近 7 天</span>
+          <TextLink href="#/runs">执行记录</TextLink>
+        </div>
       </div>
       <div className="chart-summary">
         <span>{number(total)}</span>
@@ -99,10 +115,13 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
             return (
               <div className={'plot-column' + (i < 2 ? ' tip-start' : i > 4 ? ' tip-end' : '')} key={i} role="img"
                 tabIndex={0} aria-label={tip} onClick={event => event.currentTarget.focus()}>
-                <div className="bars" style={{ height: (day.total * 100) / max + '%' }}>
-                  {parts.map(part => (
-                    <div key={part.key} className={'bar-' + part.key} style={{ height: (counts[part.key] * 100) / day.total + '%' }} />
-                  ))}
+                <div className="bar-slot" style={{ height: (day.total * 100) / max + '%' }}>
+                  {day.total > 0 && <span className="bar-total" aria-hidden="true">{day.total}</span>}
+                  <div className="bars">
+                    {parts.map(part => (
+                      <div key={part.key} className={'bar-' + part.key} style={{ height: (counts[part.key] * 100) / day.total + '%' }} />
+                    ))}
+                  </div>
                 </div>
                 <span className={'x-tick ' + (i === 6 ? 'current' : '')}>{dayLabel}</span>
                 <span className="plot-tip">
@@ -129,9 +148,21 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
 function AttentionAccounts({ sites }: { sites: SiteView[] }) {
   const ui = useControls()
   const rows = sites.flatMap(site => site.accounts.filter(account => needsAttention(site.today[account.account_id]) && !site.today_retries?.[account.account_id]).map(account => ({ site, account })))
+  if (rows.length === 0) {
+    return (
+      <section className="panel attention-panel is-clear">
+        <div className="attention-clear-copy">
+          <BadgeCheck size={18} />
+          <strong>今日状态正常</strong>
+          <small>没有需要人工处理的异常账号。</small>
+        </div>
+        <TextLink href="#/accounts">全部账号</TextLink>
+      </section>
+    )
+  }
   return <section className="panel attention-panel">
     <PanelHead title={`需处理 · ${rows.length}`} icon={CircleAlert} />
-    {rows.length === 0 ? <p className="panel-note">今天没有需要处理的账号。</p> : <ul>
+    <ul>
       {rows.map(({ site, account }) => {
         const path = accountPath(site, account)
         const id = site.today_run_ids?.[account.account_id]
@@ -146,12 +177,13 @@ function AttentionAccounts({ sites }: { sites: SiteView[] }) {
           </div>
         </li>
       })}
-    </ul>}
+    </ul>
   </section>
 }
 
 export function Dashboard() {
   const data = useWorkspaceStore(state => state.data)
+  const balances = useBalances()
   const open = useUIStore(state => state.open)
   const now = useVisibleNow()
   if (!data) return null
@@ -162,6 +194,19 @@ export function Dashboard() {
     (n, site) => n + eligible(site).filter((a) => completed(site.today[a.account_id])).length,
     0,
   )
+  const rate = enabled.length ? Math.round((done * 100) / enabled.length) : 0
+  let balanceSum = 0
+  let balanceCount = 0
+  for (const site of sites) {
+    for (const account of site.accounts) {
+      const usd = balances[account.account_id]?.balance_usd
+      const n = usd != null ? Number(usd) : NaN
+      if (Number.isFinite(n)) {
+        balanceSum += n
+        balanceCount++
+      }
+    }
+  }
   const next = upcoming(sites).slice(0, 3)
   return (
     <>
@@ -174,24 +219,36 @@ export function Dashboard() {
       <div className="metrics">
         <Metric
           title="接入站点"
-          value={sites.length}
+          value={number(sites.length)}
           note={`${sites.filter((s) => s.enabled).length} 个已启用`}
           icon={Globe2}
           tone="violet"
+          href="#/sites"
         />
         <Metric
           title="启用账号"
-          value={enabled.length}
+          value={number(enabled.length)}
           note={`共 ${all} 个账号`}
           icon={UsersRound}
           tone="blue"
+          href="#/accounts"
         />
         <Metric
           title="今日已签"
-          value={done}
-          note={enabled.length ? `完成率 ${Math.round((done * 100) / enabled.length)}%` : '暂无启用账号'}
+          value={number(done)}
+          note={enabled.length ? `完成率 ${rate}%` : '暂无启用账号'}
           icon={BadgeCheck}
           tone="mint"
+          href="#/accounts?status=done"
+          progress={enabled.length ? rate : undefined}
+        />
+        <Metric
+          title="账户总余额"
+          value={balanceCount ? formatUSD(balanceSum.toFixed(2)) : '—'}
+          note={balanceCount ? `已统计 ${balanceCount} 个账号` : '等待签到后同步'}
+          icon={Wallet}
+          tone="tint-3"
+          href="#/accounts"
         />
       </div>
       <AttentionAccounts sites={sites} />

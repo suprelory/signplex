@@ -1,17 +1,20 @@
 import { TableRow, TableCell, Table, TableHeader, TableHead, TableBody } from '@/components/ui/table'
 import { Card } from '@/components/ui/card'
-import { useMemo, useState } from 'react'
+import { NativeSelect } from '@/components/ui/native-select'
+import { useEffect, useMemo, useState } from 'react'
 import { Check, LoaderCircle, Pencil, Play, UsersRound } from 'lucide-react'
-import { accountPath, clock, completed, formatUSD, label, needsAttention, planLabel, running, sitePath, todayState } from './api'
+import { accountPath, completed, needsAttention, planLabel, running, sitePath, todayState } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
 import { execute, runOperation } from '@/lib/site-actions'
+import { useRouteSearch } from '@/lib/route'
+import { BalanceValue } from '@/components/balance-value'
 import { Pagination, usePagination } from './pagination'
 import { Empty, ListSearch, PageHead, SiteIcon, TextLink, TodayStatus } from './ui'
 import { resourceBusy, useControls } from '@/stores/ui'
 import { useBalances, useSites } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { ResourceMenu } from '@/components/resource-menu'
-import { RelativeTime, useVisibleNow, ValueDetails } from '@/components/time-value'
+import { RelativeTime, useVisibleNow } from '@/components/time-value'
 
 interface AccountRow {
   site: SiteView
@@ -21,28 +24,17 @@ interface AccountRow {
 
 const statuses = { all: '全部', pending: '待签到', done: '已签到', attention: '需处理' } as const
 type Status = keyof typeof statuses
+type SortMode = 'name' | 'balance_desc' | 'next_due'
+
+function isStatus(value: string | null): value is Status {
+  return value === 'all' || value === 'pending' || value === 'done' || value === 'attention'
+}
+
 function rowStatus({ site, account, state }: AccountRow): Status | undefined {
   if (completed(state)) return 'done'
   if (site.today_retries?.[account.account_id]) return 'pending'
   if (needsAttention(state)) return 'attention'
   if (site.enabled && account.enabled) return 'pending'
-}
-
-function BalanceValue({ row, reading }: { row: AccountRow; reading?: AccountBalance }) {
-  if (row.site.kind === 'custom-http' && !row.site.custom_http?.balance) return <span className="muted">未配置余额查询</span>
-  if (!reading) return <span className="muted">待签到成功后更新</span>
-  const { balance_usd, reason, rate_source: source } = reading
-  const error = row.site.kind === 'new-api' && reason === 'scope_denied' ? '缺少 profile:read 权限' : label(reason)
-  if (balance_usd != null) {
-    const detail = [
-      reading.balance_at != null && (reading.stale ? '上次余额' : '读取于') + ' · ' + clock(reading.balance_at, row.site.timezone, 'full') + ' · ' + row.site.timezone,
-      reading.stale && reason && error,
-      source && (source === 'custom' ? '按自定义余额规则' : source === 'site' ? '站点公布比例' : '默认比例 · 500,000 quota/USD'),
-    ].filter(Boolean).join('\n')
-    const amount = <span className="numeric">{formatUSD(balance_usd)}</span>
-    return detail ? <ValueDetails detail={detail} label={'余额明细，' + formatUSD(balance_usd)}>{amount}</ValueDetails> : amount
-  }
-  return <span className="muted">{reason ? error : '暂不可用'}</span>
 }
 
 function AccountListRow({ row, reading, now }: { row: AccountRow; reading?: AccountBalance; now: number }) {
@@ -72,7 +64,7 @@ function AccountListRow({ row, reading, now }: { row: AccountRow; reading?: Acco
         {state && paused && <small>{paused}</small>}
       </TableCell>
       <TableCell data-label="余额（USD）">
-        <BalanceValue row={row} reading={reading} />
+        <BalanceValue site={site} reading={reading} />
       </TableCell>
       <TableCell data-label="最近运行时间" className="account-run-time">
         {account.last_run_at != null ? <RelativeTime at={account.last_run_at} zone={site.timezone} now={now} /> : <span className="muted">尚未运行</span>}
@@ -105,8 +97,16 @@ export function Accounts() {
   const sites = useSites()
   const balances = useBalances()
   const now = useVisibleNow()
+  const routeSearch = useRouteSearch()
+  const urlStatus = new URLSearchParams(routeSearch).get('status')
   const [search, setSearch] = useState('')
-  const [status, setStatus] = useState<Status>('all')
+  const [siteFilter, setSiteFilter] = useState('')
+  const [sortBy, setSortBy] = useState<SortMode>('name')
+  const [status, setStatus] = useState<Status>(() => (isStatus(urlStatus) ? urlStatus : 'all'))
+  useEffect(() => {
+    if (isStatus(urlStatus)) setStatus(urlStatus)
+  }, [urlStatus])
+
   const rows = useMemo(() => {
     const accounts = sites.flatMap((site) => site.accounts.map((account) => {
       const state = todayState(site, account.account_id)
@@ -114,17 +114,38 @@ export function Accounts() {
     }))
     return accounts.sort((a, b) => a.account.name.localeCompare(b.account.name, 'zh-CN'))
   }, [sites])
+
   const query = search.trim().toLowerCase()
-  const searched = query ? rows.filter(({ account, site }) =>
-    [account.name, site.name, site.base_url].some((field) => field.toLowerCase().includes(query)),
-  ) : rows
-  const counts = { all: searched.length, pending: 0, done: 0, attention: 0 }
-  for (const row of searched) {
+  const scoped = rows.filter(({ account, site }) => {
+    if (siteFilter && site.site_id !== siteFilter) return false
+    if (!query) return true
+    return [account.name, site.name, site.base_url].some((field) => field.toLowerCase().includes(query))
+  })
+  const counts = { all: scoped.length, pending: 0, done: 0, attention: 0 }
+  for (const row of scoped) {
     const group = rowStatus(row)
     if (group) counts[group]++
   }
-  const matches = status === 'all' ? searched : searched.filter(row => rowStatus(row) === status)
+  const filtered = status === 'all' ? scoped : scoped.filter(row => rowStatus(row) === status)
+  const matches = useMemo(() => {
+    if (sortBy === 'name') return filtered
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'balance_desc') {
+        const ba = balances[a.account.account_id]?.balance_usd
+        const bb = balances[b.account.account_id]?.balance_usd
+        const na = ba != null ? Number(ba) : -1
+        const nb = bb != null ? Number(bb) : -1
+        if (na !== nb) return nb - na
+      } else {
+        const ta = a.site.enabled && a.account.enabled && a.account.next_due_at != null ? a.account.next_due_at : Number.MAX_SAFE_INTEGER
+        const tb = b.site.enabled && b.account.enabled && b.account.next_due_at != null ? b.account.next_due_at : Number.MAX_SAFE_INTEGER
+        if (ta !== tb) return ta - tb
+      }
+      return a.account.name.localeCompare(b.account.name, 'zh-CN')
+    })
+  }, [filtered, sortBy, balances])
   const paging = usePagination(matches.length)
+
   return (
     <>
       <PageHead title="账号总览" sub={`共 ${rows.length} 个账号 · 今日状态和运行时间按各站点时区显示`}>
@@ -136,18 +157,33 @@ export function Accounts() {
         )}
       </PageHead>
       <Card asChild><section className="panel accounts-panel">
-        {rows.length > 0 && <div className="account-statuses" role="group" aria-label="按今日状态筛选">
-          {(Object.keys(statuses) as Status[]).map(key => <Button key={key} size="sm" variant={status === key ? 'secondary' : 'ghost'}
-            aria-pressed={status === key} onClick={() => { setStatus(key); paging.setPage(1) }}>
-            {statuses[key]} <span className="numeric">{counts[key]}</span>
-          </Button>)}
+        {rows.length > 0 && <div className="account-toolbar">
+          <div className="account-statuses" role="group" aria-label="按今日状态筛选">
+            {(Object.keys(statuses) as Status[]).map(key => <Button key={key} size="sm" variant={status === key ? 'secondary' : 'ghost'}
+              aria-pressed={status === key} onClick={() => { setStatus(key); paging.setPage(1) }}>
+              {statuses[key]} <span className="numeric">{counts[key]}</span>
+            </Button>)}
+          </div>
+          <div className="account-controls">
+            {sites.length > 1 && (
+              <NativeSelect aria-label="按站点筛选" value={siteFilter} onChange={e => { setSiteFilter(e.target.value); paging.setPage(1) }}>
+                <option value="">全部站点</option>
+                {sites.map(site => <option key={site.site_id} value={site.site_id}>{site.name}</option>)}
+              </NativeSelect>
+            )}
+            <NativeSelect aria-label="排序方式" value={sortBy} onChange={e => { setSortBy(e.target.value as SortMode); paging.setPage(1) }}>
+              <option value="name">按名称排序</option>
+              <option value="balance_desc">按余额从高到低</option>
+              <option value="next_due">按执行时间最近</option>
+            </NativeSelect>
+          </div>
         </div>}
         {!rows.length ? (
           <Empty icon={UsersRound} title="还没有账号" detail="进入站点详情即可添加账号。">
             <TextLink href="#/sites">前往站点与账号</TextLink>
           </Empty>
         ) : matches.length === 0 ? (
-          <Empty icon={UsersRound} title="没有匹配的账号" detail="可调整今日状态或搜索条件。" />
+          <Empty icon={UsersRound} title="没有匹配的账号" detail="可调整今日状态、站点或搜索条件。" />
         ) : (
           <div className="table-scroll">
             <Table className="accounts-table" aria-label="全部账号">

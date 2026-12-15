@@ -1,23 +1,29 @@
 import { Card } from '@/components/ui/card'
+import { useState } from 'react'
 import {
   ArrowLeft,
   KeyRound,
+  LayoutGrid,
+  List,
   Pencil,
   Play,
   Plus,
   Unplug,
   UserRound,
   UsersRound,
+  X,
 } from 'lucide-react'
 import { accountPath, api, clock, eligible, label, planLabel, resultLabel, running, siteKindLabels, sitePath, siteRunning, todayState } from './api'
-import type { Account, AccountTest, SiteView } from './api'
+import type { Account, AccountBalance, AccountTest, SiteView } from './api'
 import { execute, runOperation } from '@/lib/site-actions'
+import { BalanceValue } from '@/components/balance-value'
 import { ResourceMenu } from '@/components/resource-menu'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, TodayStatus } from './ui'
 import { resourceBusy, useControls, type Controls } from '@/stores/ui'
-import { useProxy } from '@/stores/workspace'
+import { useBalances, useProxy } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 function toggle(ui: Controls, site: SiteView, account?: Account) {
   const entity = account ?? site
@@ -28,9 +34,23 @@ function toggle(ui: Controls, site: SiteView, account?: Account) {
   })
 }
 
-function AccountCard({ site, account }: { site: SiteView; account: Account }) {
+function runAccountTest(ui: Controls, site: SiteView, account: Account, setDiag?: (diag: { text: string; error: boolean }) => void) {
+  const path = accountPath(site, account)
+  void ui.act(path, async () => {
+    const { status, http_status, endpoint, detail, challenge, field, value, day, session_valid, verified_user_id, has_status_query } = await api<AccountTest>(path + '/test', 'POST')
+    const matched = field && (value === undefined ? field : field + ' = ' + JSON.stringify(value))
+    const summary = [session_valid && status !== 'session_valid' && '会话有效', resultLabel(status, challenge), endpoint && 'GET ' + endpoint, verified_user_id && 'ID ' + verified_user_id,
+      session_valid && has_status_query === false && '签到状态由提交回执确认', http_status && 'HTTP ' + http_status, detail, matched, day].filter(Boolean).join(' · ')
+    const isError = !['ready', 'already_signed', 'session_valid', 'custom_config_valid'].includes(status)
+    setDiag?.({ text: summary, error: isError })
+    ui.notify(account.name + ' · ' + summary, isError)
+  }, { kind: 'test' })
+}
+
+function AccountCard({ site, account, reading }: { site: SiteView; account: Account; reading?: AccountBalance }) {
   const ui = useControls()
   const proxy = useProxy(account.proxy_id || site.proxy_id)
+  const [diag, setDiag] = useState<{ text: string; error: boolean } | null>(null)
   const path = accountPath(site, account)
   const on = site.enabled && account.enabled
   const working = ui.busy.get(path)?.kind === 'run' || running(todayState(site, account.account_id))
@@ -77,6 +97,12 @@ function AccountCard({ site, account }: { site: SiteView; account: Account }) {
           </dd>
         </div>
         <div>
+          <dt>余额（USD）</dt>
+          <dd>
+            <BalanceValue site={site} reading={reading} />
+          </dd>
+        </div>
+        <div>
           <dt>签到计划</dt>
           <dd>
             {planLabel(account.cron_override || site.default_cron, site.random_delay_minutes)}
@@ -90,6 +116,14 @@ function AccountCard({ site, account }: { site: SiteView; account: Account }) {
           </dd>
         </div>
       </dl>
+      {diag && (
+        <div className={diag.error ? 'account-diag is-error' : 'account-diag'} role="status">
+          <span>{diag.text}</span>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="清除测试结果" onClick={() => setDiag(null)}>
+            <X size={13} />
+          </Button>
+        </div>
+      )}
       <div className="card-actions">
         <Button
           variant="outline" size="sm"
@@ -102,17 +136,7 @@ function AccountCard({ site, account }: { site: SiteView; account: Account }) {
         <Button
           variant="ghost" size="inline"
           disabled={busy}
-          onClick={() =>
-            ui.act(path, async () => {
-              const { status, http_status, endpoint, detail, challenge, field, value, day, session_valid, verified_user_id, has_status_query } = await api<AccountTest>(path + '/test', 'POST')
-              const matched = field && (value === undefined ? field : field + ' = ' + JSON.stringify(value))
-              ui.notify(
-                [account.name, session_valid && status !== 'session_valid' && '会话有效', resultLabel(status, challenge), endpoint && 'GET ' + endpoint, verified_user_id && 'ID ' + verified_user_id,
-                  session_valid && has_status_query === false && '签到状态由提交回执确认', http_status && 'HTTP ' + http_status, detail, matched, day].filter(Boolean).join(' · '),
-                !['ready', 'already_signed', 'session_valid', 'custom_config_valid'].includes(status),
-              )
-            }, { kind: 'test' })
-          }
+          onClick={() => runAccountTest(ui, site, account, setDiag)}
         >
           <Unplug />
           {ui.busy.get(path)?.kind === 'test' ? '测试中…' : site.kind === 'agentrouter' ? '测试会话' : '测试连接'}
@@ -135,13 +159,75 @@ function AccountCard({ site, account }: { site: SiteView; account: Account }) {
   )
 }
 
+function SiteAccountsTable({ site, accounts, balances }: { site: SiteView; accounts: Account[]; balances: Record<string, AccountBalance> }) {
+  const ui = useControls()
+  return (
+    <div className="table-scroll">
+      <Table aria-label="站内账号列表">
+        <TableHeader>
+          <TableRow>
+            <TableHead>账号名</TableHead>
+            <TableHead>状态</TableHead>
+            <TableHead>今日状态</TableHead>
+            <TableHead>余额（USD）</TableHead>
+            <TableHead>下次执行</TableHead>
+            <TableHead aria-label="操作" />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {accounts.map(account => {
+            const path = accountPath(site, account)
+            const on = site.enabled && account.enabled
+            const working = ui.busy.get(path)?.kind === 'run' || running(todayState(site, account.account_id))
+            const busy = working || resourceBusy(ui.busy, path)
+            return (
+              <TableRow key={account.account_id}>
+                <TableCell>
+                  <strong>{account.name}</strong>
+                  <small>凭据 v{account.credential_version}</small>
+                </TableCell>
+                <TableCell><Enabled on={account.enabled} /></TableCell>
+                <TableCell><TodayStatus site={site} id={account.account_id} /></TableCell>
+                <TableCell><BalanceValue site={site} reading={balances[account.account_id]} /></TableCell>
+                <TableCell className="numeric">{account.next_due_at && on ? clock(account.next_due_at, site.timezone, true) : <span className="muted">已暂停</span>}</TableCell>
+                <TableCell>
+                  <div className="head-actions justify-end">
+                    <Button variant="outline" size="sm" disabled={!on || working || resourceBusy(ui.busy, path, runOperation(site, account))} onClick={() => execute(ui, site, account)}>
+                      <Play />
+                      {working ? '签到中…' : '签到'}
+                    </Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => runAccountTest(ui, site, account)}>
+                      <Unplug />
+                      {ui.busy.get(path)?.kind === 'test' ? '测试中…' : '测试'}
+                    </Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => ui.open({ kind: 'token', site, account })}>
+                      <KeyRound />
+                      凭据
+                    </Button>
+                    <ResourceMenu site={site} account={account} disabled={busy}
+                      action={<><PauseIcon enabled={account.enabled} />{account.enabled ? '暂停账号' : '启用账号'}</>}
+                      onAction={() => toggle(ui, site, account)} />
+                  </div>
+                </TableCell>
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  )
+}
+
 export function SiteDetail({ site }: { site: SiteView }) {
   const ui = useControls()
   const proxy = useProxy(site.proxy_id)
+  const balances = useBalances()
+  const [view, setView] = useState<'cards' | 'table'>('cards')
   const paging = usePagination(site.accounts.length)
   const path = sitePath(site)
   const working = siteRunning(site)
   const busy = working || resourceBusy(ui.busy, path)
+  const visibleAccounts = site.accounts.slice(paging.offset, paging.offset + paging.pageSize)
   return (
     <>
       <a className="back" href="#/sites">
@@ -194,10 +280,22 @@ export function SiteDetail({ site }: { site: SiteView }) {
       </section>
       <Card asChild><section className="panel">
         <PanelHead title={'站内账号 · ' + site.accounts.length} icon={UsersRound}>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => ui.open({ kind: 'account', site })}>
-            <Plus />
-            添加账号
-          </Button>
+          <div className="head-actions">
+            {site.accounts.length > 0 && (
+              <div className="theme-switch" role="group" aria-label="视图模式">
+                <Button type="button" variant="ghost" size="sm" aria-pressed={view === 'cards'} aria-label="卡片视图" title="卡片视图" onClick={() => setView('cards')}>
+                  <LayoutGrid size={14} />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" aria-pressed={view === 'table'} aria-label="列表视图" title="列表视图" onClick={() => setView('table')}>
+                  <List size={14} />
+                </Button>
+              </div>
+            )}
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => ui.open({ kind: 'account', site })}>
+              <Plus />
+              添加账号
+            </Button>
+          </div>
         </PanelHead>
         {site.kind === 'agentrouter' && <p className="inline-note">AgentRouter 登录可能发放当日额度。「测试会话」和余额查询只使用已保存的会话。</p>}
         {site.kind === 'new-api' && Object.keys(site.today_retries ?? {}).length > 0 && <p className="inline-note">
@@ -205,11 +303,15 @@ export function SiteDetail({ site }: { site: SiteView }) {
         </p>}
         {!site.enabled && <div className="inline-note">站点已暂停，所属账号的签到计划已暂停执行。</div>}
         {site.accounts.length ? (
-          <div className="account-grid">
-            {site.accounts.slice(paging.offset, paging.offset + paging.pageSize).map((account) => (
-              <AccountCard key={account.account_id} {...{ site, account }} />
-            ))}
-          </div>
+          view === 'cards' ? (
+            <div className="account-grid">
+              {visibleAccounts.map((account) => (
+                <AccountCard key={account.account_id} site={site} account={account} reading={balances[account.account_id]} />
+              ))}
+            </div>
+          ) : (
+            <SiteAccountsTable site={site} accounts={visibleAccounts} balances={balances} />
+          )
         ) : (
           <Empty
             icon={UsersRound}

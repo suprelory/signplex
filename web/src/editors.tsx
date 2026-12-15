@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { KeyRound } from 'lucide-react'
-import { accountPath, api, dailyTime, planLabel, siteKindLabels, sitePath } from './api'
+import { accountPath, api, clock, dailyTime, planLabel, siteKindLabels, sitePath } from './api'
 import type { Account, Site, SiteView } from './api'
 import { Modal } from './ui'
 import { FormEnd, useSave } from '@/components/form'
+import { PasswordInput } from '@/components/password-input'
+import { previewCron } from '@/lib/cron'
 import { useProxies } from '@/stores/workspace'
 import { CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
 import { customHTTPConfig, CustomHTTPCredentials, CustomHTTPFields } from './custom-http'
@@ -15,20 +17,31 @@ import { Checkbox } from '@/components/ui/checkbox'
 
 type Saved = (text: string, newSite?: string) => void
 
+function browserTimezone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  } catch {
+    return ''
+  }
+}
+
 function PlanField({
   value,
   change,
   inherited,
   delayMinutes = 0,
+  zone = 'UTC',
 }: {
   value: string
   change: (expr: string) => void
   inherited?: string
   delayMinutes?: number
+  zone?: string
 }) {
   const [mode, setMode] = useState(!value && inherited ? 'inherit' : dailyTime(value) ? 'daily' : 'cron')
   const [time, setTime] = useState(dailyTime(value) || '08:00')
   const [custom, setCustom] = useState(value || inherited || '0 8 * * *')
+  const preview = mode === 'cron' ? previewCron(custom, zone) : null
   function expression(t: string) {
     const [h, m] = t.split(':')
     return t ? Number(m) + ' ' + Number(h) + ' * * *' : ''
@@ -80,19 +93,29 @@ function PlanField({
           />
         </label>
       ) : (
-        <label className="field">
-          Cron 表达式
-          <Input
-            className="font-mono"
-            required
-            value={custom}
-            onChange={(e) => {
-              setCustom(e.target.value)
-              change(e.target.value)
-            }}
-          />
-          <small>分　时　日　月　星期</small>
-        </label>
+        <div className="field">
+          <label className="field">
+            Cron 表达式
+            <Input
+              className="font-mono"
+              required
+              value={custom}
+              onChange={(e) => {
+                setCustom(e.target.value)
+                change(e.target.value)
+              }}
+            />
+            <small>分　时　日　月　星期</small>
+          </label>
+          {preview && (
+            <div className={preview.valid ? 'cron-preview' : 'cron-preview is-invalid'} aria-live="polite">
+              <strong>{preview.summary}</strong>
+              {preview.valid && preview.nextAt != null && (
+                <span>下次预计执行：{clock(preview.nextAt, zone, 'full')} · {zone}</span>
+              )}
+            </div>
+          )}
+        </div>
       )}
       {delayMinutes > 0 && <p className="hint">本站自动签到会随机延迟 0–{delayMinutes} 分钟。</p>}
     </fieldset>
@@ -128,6 +151,8 @@ export function SiteEditor({
   const [kind, setKind] = useState<Site['kind']>(site?.kind ?? 'new-api')
   const [rulesChanged, setRulesChanged] = useState(false)
   const [cron, setCron] = useState(site?.default_cron ?? '0 8 * * *')
+  const [zone, setZone] = useState(site?.timezone ?? 'Asia/Shanghai')
+  const localZone = browserTimezone()
   const locked = !!site?.accounts.length
   function submit(e: FormEvent<HTMLFormElement>) {
     const fields = new FormData(e.currentTarget)
@@ -137,7 +162,7 @@ export function SiteEditor({
         ...(kind === 'sub2api' && (rulesChanged || !site?.sub2api) ? { sub2api: checkinConfig(fields) } : {}),
         ...(kind === 'custom-http' ? { custom_http: customHTTPConfig(fields) } : {}),
         name: fields.get('name'),
-        timezone: fields.get('zone'),
+        timezone: zone.trim(),
         default_cron: cron,
         random_delay_minutes: Number(fields.get('random_delay_minutes')),
         ...(fields.get('proxy_id') !== (site?.proxy_id ?? '') ? { proxy_id: fields.get('proxy_id') } : {}),
@@ -196,16 +221,25 @@ export function SiteEditor({
           )}
           {kind === 'sub2api' && <CheckinFields config={site?.sub2api} changed={() => setRulesChanged(true)} />}
           {kind === 'custom-http' && <CustomHTTPFields config={site?.custom_http} />}
-          <label className="field">
-            站点时区
-            <Input name="zone" required list="zones" defaultValue={site?.timezone ?? 'Asia/Shanghai'} />
+          <div className="field">
+            <div className="field-head">
+              <label htmlFor="site-zone">站点时区</label>
+              {localZone && localZone !== zone && (
+                <Button type="button" variant="link" size="inline" onClick={() => setZone(localZone)}>
+                  使用当前时区（{localZone}）
+                </Button>
+              )}
+            </div>
+            <Input id="site-zone" name="zone" required list="zones" value={zone} onChange={e => setZone(e.target.value)} />
             <small>签到计划和业务日期均按此时区计算。{kind === 'new-api' && '请与 New API 服务器的换日时间保持一致。'}</small>
-          </label>
+          </div>
           <datalist id="zones">
             {[
               'Asia/Shanghai',
               'Asia/Hong_Kong',
+              'Asia/Taipei',
               'Asia/Tokyo',
+              'Asia/Singapore',
               'UTC',
               'Europe/London',
               'America/New_York',
@@ -215,7 +249,7 @@ export function SiteEditor({
             ))}
           </datalist>
           <ProxySelect value={site?.proxy_id} />
-          <PlanField value={cron} change={setCron} />
+          <PlanField value={cron} change={setCron} zone={zone} />
           <label className="field">
             随机延迟窗口（分钟）
             <Input
@@ -241,8 +275,7 @@ function TokenField({ rotate = false, anyRouter = false }: { rotate?: boolean; a
       {anyRouter ? (rotate ? '新的访问令牌（Access Token）' : '访问令牌（Access Token）') : (rotate ? '新的控制台访问令牌' : '控制台访问令牌')}
       <span className="input-icon">
         <KeyRound size={16} />
-        <Input
-          type="password"
+        <PasswordInput
           className="pl-9"
           name={anyRouter ? 'access_token' : 'token'}
           required
@@ -337,7 +370,7 @@ export function AccountEditor({
                 {rotate && <small>留空沿用原登录名。</small>}
               </label>
               <label className="field">{rotate ? '新密码' : '登录密码'}
-                <Input name="password" type="password" required autoComplete="new-password" />
+                <PasswordInput name="password" required autoComplete="new-password" />
                 <small>签到任务使用此密码登录站点。保存后可手动运行首次签到。</small>
               </label>
             </>
@@ -364,7 +397,7 @@ export function AccountEditor({
               {(account?.credential_version ?? 0) + 1}。
             </p>
           ) : (
-            <PlanField value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} />
+            <PlanField value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} zone={site.timezone} />
           )}
         </div>
         <FormEnd {...form} action={rotate ? '更新凭据' : account ? '保存设置' : '添加账号'} />
@@ -391,7 +424,7 @@ export function AccountPlanEditor({ site, account, close, saved }: {
     <Modal title="编辑签到计划" sub={`${site.name} / ${account.name} · ${site.timezone}`} close={form.close} busy={form.busy}>
       <form onSubmit={submit}>
         <div className="form-body">
-          <PlanField value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} />
+          <PlanField value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} zone={site.timezone} />
         </div>
         <FormEnd {...form} action="保存计划" />
       </form>

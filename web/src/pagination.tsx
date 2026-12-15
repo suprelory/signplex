@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { replaceRunParams } from '@/lib/route'
 
@@ -47,6 +48,7 @@ export function usePagination(total?: number, params?: URLSearchParams) {
 }
 
 export function Pagination({ total, page, pageCount, pageSize, setPage, setPageSize }: ReturnType<typeof usePagination>) {
+  const [jump, setJump] = useState('')
   if (total <= pageSizes[0]) return null
   return (
     <nav className="pager" aria-label="分页">
@@ -65,6 +67,27 @@ export function Pagination({ total, page, pageCount, pageSize, setPage, setPageS
         <Button type="button" variant="outline" size="sm" disabled={page === pageCount} onClick={() => setPage(page + 1)}>
           下一页<ChevronRight />
         </Button>
+        {pageCount > 2 && (
+          <form className="pager-jump" onSubmit={e => {
+            e.preventDefault()
+            const target = Number(jump)
+            if (Number.isInteger(target) && target >= 1 && target <= pageCount) {
+              setPage(target)
+              setJump('')
+            }
+          }}>
+            <Input
+              aria-label="跳转到页码"
+              type="number"
+              min={1}
+              max={pageCount}
+              placeholder="页码"
+              value={jump}
+              onChange={e => setJump(e.target.value)}
+            />
+            <Button type="submit" variant="ghost" size="sm">跳转</Button>
+          </form>
+        )}
       </div>
     </nav>
   )

@@ -11,18 +11,22 @@ import {
   LayoutDashboard,
   LockKeyhole,
   LogOut,
+  Monitor,
+  Moon,
   PanelsTopLeft,
   Radio,
   RefreshCw,
   Settings,
+  Sun,
   UsersRound,
 } from 'lucide-react'
 import { clock, message } from './api'
 import { Brand, Empty, Problem } from './ui'
 import './app.css'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { PasswordInput } from '@/components/password-input'
 import { Toaster } from '@/components/ui/sonner'
+import { useThemeMode, type ThemeMode } from '@/lib/theme'
 import { WorkspaceDialogs } from '@/components/workspace-dialogs'
 import { SidebarVersionAction, TopbarUpdateTrigger } from '@/components/system-update-trigger'
 import { useSessionStore } from '@/stores/session'
@@ -86,7 +90,7 @@ function Login() {
         <form onSubmit={submit}>
           <label className="field">
             管理令牌
-            <Input type="password" name="token" required autoFocus autoComplete="current-password" />
+            <PasswordInput name="token" required autoFocus autoComplete="current-password" />
           </label>
           {error && <Problem text={error} />}
           <Button type="submit" variant="default" disabled={busy}>
@@ -99,7 +103,10 @@ function Login() {
   )
 }
 
-function Workspace() {
+const themeCycle: Record<ThemeMode, ThemeMode> = { system: 'light', light: 'dark', dark: 'system' }
+const themeLabels: Record<ThemeMode, string> = { system: '跟随系统', light: '浅色模式', dark: '深色模式' }
+
+function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: ThemeMode) => void }) {
   const protectedSession = useSessionStore(state => state.session?.protected)
   const logout = useSessionStore(state => state.logout)
   const loggingOut = useSessionStore(state => state.loggingOut)
@@ -208,6 +215,14 @@ function Workspace() {
             <TopbarUpdateTrigger />
             <Button
               variant="outline" size="icon-sm"
+              aria-label={'主题：' + themeLabels[theme] + '，点击切换'}
+              title={'界面主题：' + themeLabels[theme] + '（点击切换）'}
+              onClick={() => setTheme(themeCycle[theme])}
+            >
+              {theme === 'light' ? <Sun size={16} /> : theme === 'dark' ? <Moon size={16} /> : <Monitor size={16} />}
+            </Button>
+            <Button
+              variant="outline" size="icon-sm"
               aria-label="刷新数据"
               title={data ? '上次更新 ' + clock(data.as_of) : '刷新数据'}
               disabled={loading}
@@ -265,12 +280,13 @@ function Workspace() {
         {links}
       </nav>
       <WorkspaceDialogs />
-      <Toaster />
+      <Toaster theme={theme} />
     </div>
   )
 }
 
 function App() {
+  const [theme, setTheme] = useThemeMode()
   useSessionActivity()
   const session = useSessionStore(state => state.session)
   const error = useSessionStore(state => state.error)
@@ -305,6 +321,6 @@ function App() {
     )
   // A different shared login needs its own initial poll, even when the
   // previous workspace was still mounted. Renewals keep the same deadline.
-  return session.authenticated ? <Workspace key={session.absolute_expires_at ?? String(session.protected)} /> : <Login />
+  return session.authenticated ? <Workspace key={session.absolute_expires_at ?? String(session.protected)} theme={theme} setTheme={setTheme} /> : <Login />
 }
 createRoot(document.getElementById('root')!).render(<App />)

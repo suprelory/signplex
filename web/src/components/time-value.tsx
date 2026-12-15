@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { clock } from '../api'
 
@@ -22,17 +22,39 @@ export function useVisibleNow() {
   return now
 }
 
+const supportsAnchorPosition = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('position-area', 'bottom')
+
 export function ValueDetails({ children, label, detail }: { children: ReactNode; label: string; detail: string }) {
   const id = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
+
   if (!('popover' in HTMLElement.prototype)) {
     return <details className="value-fallback"><summary className="value-trigger" aria-label={label} title={detail}>{children}</summary>
       <small>{detail}</small></details>
   }
+
+  function handleToggle(event: React.ToggleEvent<HTMLDivElement>) {
+    if (supportsAnchorPosition || event.newState !== 'open') return
+    const trigger = triggerRef.current
+    const pop = popoverRef.current
+    if (!trigger || !pop) return
+    const rect = trigger.getBoundingClientRect()
+    const popRect = pop.getBoundingClientRect()
+    const pad = 12
+    const left = Math.min(Math.max(pad, rect.left + rect.width / 2 - popRect.width / 2), window.innerWidth - popRect.width - pad)
+    const fitsBelow = rect.bottom + 6 + popRect.height <= window.innerHeight - pad
+    const top = fitsBelow ? rect.bottom + 6 : Math.max(pad, rect.top - popRect.height - 6)
+    pop.style.margin = '0'
+    pop.style.left = `${left}px`
+    pop.style.top = `${top}px`
+  }
+
   return <>
-    <button type="button" className="value-trigger" popoverTarget={id} title={detail} aria-label={label}>
+    <button ref={triggerRef} type="button" className="value-trigger" popoverTarget={id} title={detail} aria-label={label}>
       {children}
     </button>
-    <div id={id} popover="auto" className="value-details">{detail}</div>
+    <div ref={popoverRef} id={id} popover="auto" className="value-details" onToggle={handleToggle}>{detail}</div>
   </>
 }
 
