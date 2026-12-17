@@ -19,22 +19,13 @@ import { execute, runOperation } from '@/lib/site-actions'
 import { BalanceValue } from '@/components/balance-value'
 import { CopyButton } from '@/components/copy-button'
 import { ResourceMenu } from '@/components/resource-menu'
-import { Switch } from '@/components/ui/switch'
+import { ResourceSwitch } from '@/components/resource-switch'
 import { Pagination, usePagination } from './pagination'
-import { Empty, Enabled, PageHead, PanelHead, PauseIcon, SiteIcon, TodayStatus } from './ui'
+import { Empty, PageHead, PanelHead, SiteIcon, TodayStatus } from './ui'
 import { resourceBusy, useControls, type Controls } from '@/stores/ui'
 import { useBalances, useProxy } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-
-function toggle(ui: Controls, site: SiteView, account?: Account) {
-  const entity = account ?? site
-  const path = account ? accountPath(site, account) : sitePath(site)
-  ui.act(path, async () => {
-    await api(path, 'PATCH', { enabled: !entity.enabled })
-    ui.notify(entity.name + (entity.enabled ? ' 已暂停' : ' 已启用'))
-  })
-}
 
 function runAccountTest(ui: Controls, site: SiteView, account: Account, setDiag?: (diag: { text: string; error: boolean }) => void) {
   const path = accountPath(site, account)
@@ -67,15 +58,7 @@ function AccountCard({ site, account, reading }: { site: SiteView; account: Acco
           <h3>{account.name}</h3>
           <small>凭据 v{account.credential_version}</small>
         </div>
-        <div className="inline-switch ml-auto">
-          <Enabled on={account.enabled} />
-          <Switch
-            checked={account.enabled}
-            disabled={busy}
-            aria-label={(account.enabled ? '暂停' : '启用') + '账号 ' + account.name}
-            onCheckedChange={() => toggle(ui, site, account)}
-          />
-        </div>
+        <ResourceSwitch className="ml-auto" site={site} account={account} disabled={busy} />
       </div>
       <dl className="account-info">
         {site.kind === 'agentrouter' && <>
@@ -164,9 +147,7 @@ function AccountCard({ site, account, reading }: { site: SiteView; account: Acco
           <KeyRound />
           更换凭据
         </Button>
-        <ResourceMenu site={site} account={account} disabled={busy}
-          action={<><PauseIcon enabled={account.enabled} />{account.enabled ? '暂停账号' : '启用账号'}</>}
-          onAction={() => toggle(ui, site, account)} />
+        <ResourceMenu site={site} account={account} disabled={busy} />
       </div>
     </article>
   )
@@ -180,7 +161,7 @@ function SiteAccountsTable({ site, accounts, balances }: { site: SiteView; accou
         <TableHeader>
           <TableRow>
             <TableHead>账号名</TableHead>
-            <TableHead>状态</TableHead>
+            <TableHead>启用</TableHead>
             <TableHead>今日状态</TableHead>
             <TableHead>余额（USD）</TableHead>
             <TableHead>下次执行</TableHead>
@@ -199,16 +180,8 @@ function SiteAccountsTable({ site, accounts, balances }: { site: SiteView; accou
                   <strong>{account.name}</strong>
                   <small>凭据 v{account.credential_version}</small>
                 </TableCell>
-                <TableCell>
-                  <div className="inline-switch">
-                    <Switch
-                      checked={account.enabled}
-                      disabled={busy}
-                      aria-label={(account.enabled ? '暂停' : '启用') + '账号 ' + account.name}
-                      onCheckedChange={() => toggle(ui, site, account)}
-                    />
-                    <Enabled on={account.enabled} />
-                  </div>
+                <TableCell data-label="启用">
+                  <ResourceSwitch site={site} account={account} disabled={busy} />
                 </TableCell>
                 <TableCell><TodayStatus site={site} id={account.account_id} /></TableCell>
                 <TableCell><BalanceValue site={site} reading={balances[account.account_id]} /></TableCell>
@@ -227,9 +200,7 @@ function SiteAccountsTable({ site, accounts, balances }: { site: SiteView; accou
                       <KeyRound />
                       凭据
                     </Button>
-                    <ResourceMenu site={site} account={account} disabled={busy}
-                      action={<><PauseIcon enabled={account.enabled} />{account.enabled ? '暂停账号' : '启用账号'}</>}
-                      onAction={() => toggle(ui, site, account)} />
+                    <ResourceMenu site={site} account={account} disabled={busy} />
                   </div>
                 </TableCell>
               </TableRow>
@@ -278,9 +249,7 @@ export function SiteDetail({ site }: { site: SiteView }) {
           <Play />
           {ui.busy.get(path)?.kind === 'run' ? '签到中…' : '站点签到'}
         </Button>
-        <ResourceMenu site={site} disabled={busy}
-          action={<><PauseIcon enabled={site.enabled} />{site.enabled ? '暂停站点' : '启用站点'}</>}
-          onAction={() => toggle(ui, site)} />
+        <ResourceMenu site={site} disabled={busy} />
       </PageHead>
       <section className="site-strip">
         <div><span>代理配置</span><strong>{proxy?.name ?? '默认网络'}</strong></div>
@@ -297,16 +266,8 @@ export function SiteDetail({ site }: { site: SiteView }) {
           <strong>{planLabel(site.default_cron, site.random_delay_minutes)}</strong>
         </div>
         <div>
-          <span>站点状态</span>
-          <div className="inline-switch">
-            <Switch
-              checked={site.enabled}
-              disabled={busy}
-              aria-label={(site.enabled ? '暂停' : '启用') + '站点 ' + site.name}
-              onCheckedChange={() => toggle(ui, site)}
-            />
-            <Enabled on={site.enabled} />
-          </div>
+          <span>启用站点</span>
+          <ResourceSwitch site={site} disabled={busy} />
         </div>
       </section>
       <Card asChild><section className="panel">

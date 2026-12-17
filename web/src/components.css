@@ -24,7 +24,7 @@
 .notification-options .check { display: flex; grid-template-columns: none; }
 .card-foot { display: flex; flex-wrap: wrap; gap: 4px; }
 .side-bottom [data-slot='button'] { align-self: start; color: var(--sidebar-foreground); }
-.account-head [data-slot='badge'], .batch-list [data-slot='badge'] { margin-left: auto; }
+.batch-list [data-slot='badge'] { margin-left: auto; }
 [data-variant='success'] > .status-dot { background: var(--success-fill); }
 [data-variant='warning'] > .status-dot { background: var(--warning-fill); }
 [data-variant='failure'] > .status-dot { background: var(--destructive-fill); }

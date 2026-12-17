@@ -1,11 +1,11 @@
 import { ChevronRight, LoaderCircle, Play } from 'lucide-react'
-import { api, completed, eligible, planLabel, siteKindLabels, sitePath, siteRunning } from '../api'
+import { completed, eligible, planLabel, siteKindLabels, sitePath, siteRunning } from '../api'
 import type { SiteView } from '../api'
 import { execute, runOperation } from '../lib/site-actions'
 import { resourceBusy, useControls } from '../stores/ui'
-import { Enabled, SiteIcon } from '../ui'
+import { SiteIcon } from '../ui'
+import { ResourceSwitch } from './resource-switch'
 import { Button } from './ui/button'
-import { Switch } from './ui/switch'
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from './ui/table'
 
 export function SiteTable({ sites, showKind = false }: { sites: SiteView[]; showKind?: boolean }) {
@@ -15,7 +15,7 @@ export function SiteTable({ sites, showKind = false }: { sites: SiteView[]; show
       <TableHeader><TableRow>
         <TableHead>站点名称</TableHead>
         {showKind && <TableHead>站点类型</TableHead>}
-        <TableHead>状态</TableHead>
+        <TableHead>启用</TableHead>
         <TableHead>今日完成 / 启用账号</TableHead>
         <TableHead>默认计划</TableHead>
         <TableHead aria-label="操作" />
@@ -31,21 +31,8 @@ export function SiteTable({ sites, showKind = false }: { sites: SiteView[]; show
             <SiteIcon site={site} /><span><strong>{site.name}</strong><small>{site.base_url}</small></span>
           </a></TableCell>
           {showKind && <TableCell data-label="站点类型">{siteKindLabels[site.kind]}</TableCell>}
-          <TableCell data-label="状态">
-            <div className="inline-switch">
-              <Switch
-                checked={site.enabled}
-                disabled={busy}
-                aria-label={(site.enabled ? '暂停' : '启用') + '站点 ' + site.name}
-                onCheckedChange={() => {
-                  void ui.act(path, async () => {
-                    await api(path, 'PATCH', { enabled: !site.enabled })
-                    ui.notify(site.name + (site.enabled ? ' 已暂停' : ' 已启用'))
-                  })
-                }}
-              />
-              <Enabled on={site.enabled} />
-            </div>
+          <TableCell data-label="启用">
+            <ResourceSwitch site={site} disabled={busy} />
           </TableCell>
           <TableCell data-label="今日完成" className="numeric">{accounts.filter(a => completed(site.today[a.account_id])).length}{' '}<span className="muted">/ {accounts.length}</span></TableCell>
           <TableCell data-label="默认计划">{planLabel(site.default_cron, site.random_delay_minutes)}</TableCell>

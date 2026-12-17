@@ -1,14 +1,13 @@
 import { useRef } from 'react'
-import type { ReactNode } from 'react'
-import { Ellipsis, Trash2 } from 'lucide-react'
+import { Ellipsis, Pencil, Trash2 } from 'lucide-react'
 import type { Account, SiteView } from '../api'
 import { remove } from '../lib/site-actions'
 import { useControls } from '../stores/ui'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu'
 
-export function ResourceMenu({ site, account, disabled, action, onAction }: {
-  site: SiteView; account?: Account; disabled: boolean; action: ReactNode; onAction: () => void
+export function ResourceMenu({ site, account, disabled, onEditPlan }: {
+  site: SiteView; account?: Account; disabled: boolean; onEditPlan?: () => void
 }) {
   const ui = useControls()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -27,8 +26,12 @@ export function ResourceMenu({ site, account, disabled, action, onAction }: {
       trigger.current?.focus()
       run()
     }}>
-      <DropdownMenuItem disabled={disabled} onSelect={() => { afterClose.current = onAction }}>{action}</DropdownMenuItem>
-      <DropdownMenuSeparator />
+      {onEditPlan && <>
+        <DropdownMenuItem disabled={disabled} onSelect={() => { afterClose.current = onEditPlan }}>
+          <Pencil />编辑签到计划
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+      </>}
       <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={() => { afterClose.current = () => remove(ui, site, account) }}>
         <Trash2 />{account ? '删除账号' : '删除站点'}
       </DropdownMenuItem>

@@ -2,7 +2,7 @@ import { TableRow, TableCell, Table, TableHeader, TableHead, TableBody } from '@
 import { Card } from '@/components/ui/card'
 import { NativeSelect } from '@/components/ui/native-select'
 import { useEffect, useMemo, useState } from 'react'
-import { Check, LoaderCircle, Pencil, Play, UsersRound } from 'lucide-react'
+import { Check, LoaderCircle, Play, UsersRound } from 'lucide-react'
 import { accountPath, completed, needsAttention, planLabel, running, sitePath, todayState } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
 import { execute, runOperation } from '@/lib/site-actions'
@@ -86,8 +86,8 @@ function AccountListRow({ row, reading, now }: { row: AccountRow; reading?: Acco
             {working ? <LoaderCircle className="spin" /> : done ? <Check /> : <Play />}
             {working ? '签到中…' : done ? '已签到' : site.kind === 'agentrouter' ? '登录并签到' : '立即签到'}
           </Button>
-          <ResourceMenu site={site} account={account} disabled={busy} action={<><Pencil />编辑签到计划</>}
-            onAction={() => ui.open({ kind: 'plan', site, account })} />
+          <ResourceMenu site={site} account={account} disabled={busy}
+            onEditPlan={() => ui.open({ kind: 'plan', site, account })} />
         </div>
       </TableCell>
     </TableRow>

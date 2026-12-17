@@ -1102,11 +1102,6 @@ a.identity:hover strong {
   align-items: center;
   gap: 8px;
 }
-.inline-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
 .inline-copy {
   display: inline-flex;
   align-items: center;
@@ -1302,9 +1297,6 @@ a.identity:hover strong {
 .site-strip strong {
   font-size: var(--text-ui);
   font-weight: var(--font-weight-semibold);
-}
-.site-strip button {
-  margin-left: auto;
 }
 .account-grid {
   display: grid;
@@ -2144,9 +2136,6 @@ form > .problem,
   .site-strip {
     gap: 13px 22px;
     padding: 15px;
-  }
-  .site-strip button {
-    margin-left: 0;
   }
   .account-grid {
     padding: 12px;

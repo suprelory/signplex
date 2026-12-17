@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ArrowUpRight, Box, Check, CircleAlert, OctagonPause, Search, X } from 'lucide-react'
+import { ArrowUpRight, Box, CircleAlert, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { clock, completed, label, needsAttention, sitePath, todayState } from './api'
 import type { SiteView } from './api'
@@ -122,14 +122,6 @@ export function StateTag({ value, emptyLabel = '未执行' }: { value?: string; 
     </Badge>
   )
 }
-export function Enabled({ on }: { on: boolean }) {
-  return (
-    <Badge variant={on ? 'success' : 'neutral'}>
-      <i className="status-dot size-1.5 rounded-full" />
-      {on ? '已启用' : '已暂停'}
-    </Badge>
-  )
-}
 export function SiteIcon({ site }: { site: SiteView }) {
   const tone = (site.name.codePointAt(0) ?? 0) % 4
   const proxy = useProxy(site.proxy_id)
@@ -168,9 +160,6 @@ export function Problem({ text }: { text: string }) {
       <AlertDescription>{text}</AlertDescription>
     </Alert>
   )
-}
-export function PauseIcon({ enabled }: { enabled: boolean }) {
-  return enabled ? <OctagonPause size={15} /> : <Check size={15} />
 }
 function useDesktopDrawer(enabled: boolean) {
   const [wide, setWide] = useState(() =>

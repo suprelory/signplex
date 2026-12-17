@@ -45,7 +45,8 @@
 .platform-form { display: grid; gap: 20px; padding: 24px; }
 .platform-heading, .platform-connection, .platform-credential { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .platform-identity { display: flex; align-items: center; gap: 12px; }
-.platform-identity h3 { font-size: var(--text-base); margin-bottom: 4px; }
+.platform-identity h3 { font-size: var(--text-base); }
+.platform-identity small { display: block; margin-top: 4px; }
 .platform-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: var(--radius); background: var(--info); color: var(--primary); font-size: var(--text-lg); font-weight: var(--font-weight-semibold); }
 .platform-balance { display: grid; gap: 8px; padding: 20px; background: var(--background); border-radius: var(--control-radius); }
 .platform-balance > span, .platform-connection > span, .platform-credential > span { color: var(--muted-foreground); font-size: var(--text-ui); }

@@ -83,7 +83,10 @@ function PlatformForm({ platform: p, updated, reload }: {
   return (
     <Card asChild><form className="platform-form" onSubmit={save} aria-label={name}>
       <div className="platform-heading">
-        <div className="platform-identity"><span className="platform-icon" aria-hidden="true">{name[0]}</span><div><h3>{name}</h3><small>{enabled ? '已启用' : '未启用'}{enabledDraft !== null && enabled !== p.enabled ? ' · 待保存' : ''}</small></div></div>
+        <div className="platform-identity">
+          <span className="platform-icon" aria-hidden="true">{name[0]}</span>
+          <div><h3>{name}</h3>{enabled !== p.enabled && <small>待保存</small>}</div>
+        </div>
         <Switch aria-label={'启用 ' + name} checked={enabled} disabled={busy || testing} onCheckedChange={setEnabledDraft} />
       </div>
       <div className="platform-balance">
