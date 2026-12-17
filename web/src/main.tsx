@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  CalendarDays,
   ChevronRight,
   CircleAlert,
   ClipboardList,
@@ -245,15 +244,6 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
             <strong>{title}</strong>
           </div>
           <div className="tools">
-            <span className="date">
-              <CalendarDays size={15} />
-              {new Date((data?.as_of ?? Date.now() / 1000) * 1000).toLocaleDateString('zh-CN', {
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric',
-                weekday: 'short',
-              })}
-            </span>
             <TopbarUpdateTrigger />
             <Button
               variant="outline" size="icon-sm" className="tablet:hidden"

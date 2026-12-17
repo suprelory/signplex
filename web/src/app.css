@@ -19,6 +19,7 @@
     [data-slot='button']:not(:disabled):active { scale: .98; }
   }
   @media (max-width: 800px) {
+    .update-trigger .update-trigger-version, .update-trigger .update-trigger-badge { display: none; }
     input:not([type='checkbox']):not([type='radio']), select, textarea { font-size: var(--text-base); }
     select[data-slot], textarea[data-slot] { font-size: var(--text-base); }
   }

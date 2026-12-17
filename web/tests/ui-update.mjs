@@ -55,6 +55,26 @@ export async function checkSystemUpdate(browser, baseURL, adminToken) {
     await sidebarVersion.getByText('v0.3.6', { exact: true }).waitFor()
     await sidebarVersion.getByText('v0.4.0', { exact: true }).waitFor()
 
+    // Keep the brand and all four actions on one line even with an update available.
+    const topbar = page.locator('.topbar')
+    assert.doesNotMatch(await topbar.innerText(), /\d{4}年\d+月\d+日/)
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      assert.equal(await topbarTrigger.locator('.update-trigger-badge').isVisible(), false)
+      await topbarTrigger.locator('.update-trigger-dot').waitFor()
+      const brand = await topbar.locator('.mobile-brand').boundingBox()
+      const actions = await topbar.getByRole('button').all()
+      assert.equal(actions.length, 4)
+      let right = brand.x + brand.width
+      for (const action of actions) {
+        const box = await action.boundingBox()
+        assert.ok(box.x >= right && box.x + box.width <= width)
+        assert.ok(Math.abs(box.y + box.height / 2 - (brand.y + brand.height / 2)) < 1)
+        right = box.x + box.width
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 })
+
     // Open from sidebar version action.
     await sidebarVersion.click()
     const dialog = page.getByRole('dialog')

@@ -1,5 +1,56 @@
 import assert from 'node:assert/strict'
 
+async function checkDashboardMetrics(page, overview) {
+  const metrics = page.locator('.metrics')
+  const balance = metrics.locator('.metric').filter({ hasText: '账户总余额' })
+  const amount = balance.locator('.metric-value')
+  async function refresh(usd, expected) {
+    overview.balances.a.balance_usd = usd
+    await page.getByRole('button', { name: '刷新数据', exact: true }).tap()
+    await amount.getByText(expected, { exact: true }).waitFor()
+  }
+  async function checkLayout(width, expectedRows) {
+    await page.setViewportSize({ width, height: 844 })
+    const cards = await metrics.evaluate(async grid => {
+      await document.fonts.ready
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      return [...grid.children].map(card => {
+        const icon = card.querySelector('.metric-icon').getBoundingClientRect()
+        const value = card.querySelector('.metric-value')
+        const number = value.getBoundingClientRect()
+        const style = getComputedStyle(value)
+        const bounds = card.getBoundingClientRect()
+        return {
+          top: bounds.top,
+          width: bounds.width,
+          fits: icon.right <= bounds.right && (icon.bottom <= number.top || icon.left >= number.right) &&
+            value.scrollWidth <= value.clientWidth && parseFloat(style.fontSize) >= 16 &&
+            number.height <= parseFloat(style.lineHeight) + 1,
+        }
+      })
+    })
+    assert.equal(cards.length, 4)
+    assert.ok(cards.every(card => card.fits), JSON.stringify(cards))
+    assert.equal(new Set(cards.map(card => card.top)).size, expectedRows)
+    if (expectedRows === 3) {
+      assert.equal(cards[0].top, cards[1].top)
+      assert.ok(cards[2].width > cards[0].width && cards[3].width === cards[2].width)
+    }
+  }
+  await refresh('1234567.89', '$1,234,567.89')
+  await checkLayout(390, 2)
+  await checkLayout(320, 2)
+  await refresh('1234567890.12', '$1,234,567,890.12')
+  await checkLayout(320, 3)
+  await checkLayout(430, 2)
+  await checkLayout(1081, 1)
+  await checkLayout(320, 3)
+  await refresh('12.50', '$12.50')
+  await checkLayout(320, 2)
+  assert.equal(await amount.evaluate(el => getComputedStyle(el).fontSize), '24px')
+  await page.setViewportSize({ width: 390, height: 844 })
+}
+
 export async function checkLists(browser, baseURL) {
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })
   try {
@@ -135,6 +186,7 @@ export async function checkLists(browser, baseURL) {
       await touch.route('**/api/v1/**', serve)
       const phone = await touch.newPage()
       await phone.goto('/#/')
+      await checkDashboardMetrics(phone, overview)
       const first = phone.locator('.plot-column').first()
       await first.tap()
       await first.locator('.plot-tip').waitFor()

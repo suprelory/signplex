@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Card } from '@/components/ui/card'
 import {
   Activity,
@@ -28,6 +28,44 @@ import { useBalances, useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
 import { RelativeTime, useVisibleNow } from '@/components/time-value'
 
+function fitMetricValue(value: HTMLElement) {
+  for (const size of ['', 'var(--text-xl)', 'var(--text-lg)', 'var(--text-base)']) {
+    value.style.fontSize = size
+    if (value.scrollWidth <= value.clientWidth) return true
+  }
+  return false
+}
+
+function observeMetrics(grid: HTMLElement) {
+  // A long balance can take space from the other columns, so fit it first.
+  const values = Array.from(grid.querySelectorAll<HTMLElement>('.metric-value')).reverse()
+  function fit() {
+    // Try the original layout again after a resize, font load or balance change.
+    for (const value of values) {
+      value.removeAttribute('data-wide')
+      value.style.whiteSpace = ''
+    }
+    for (const value of values) {
+      if (fitMetricValue(value)) continue
+      value.setAttribute('data-wide', '')
+      if (!fitMetricValue(value)) value.style.whiteSpace = 'normal'
+    }
+  }
+  fit()
+  let width = grid.clientWidth
+  const observer = new ResizeObserver(() => {
+    if (width === grid.clientWidth) return
+    width = grid.clientWidth
+    fit()
+  })
+  observer.observe(grid)
+  document.fonts.addEventListener('loadingdone', fit)
+  return () => {
+    observer.disconnect()
+    document.fonts.removeEventListener('loadingdone', fit)
+  }
+}
+
 function Metric({
   icon: Icon,
   tone,
@@ -47,10 +85,8 @@ function Metric({
 }) {
   const inner = <>
     <div className="metric-head">
-      <div>
-        <h2>{title}</h2>
-        <div className="metric-value">{value}</div>
-      </div>
+      <h2>{title}</h2>
+      <div className="metric-value">{value}</div>
       <span className={'metric-icon ' + tone}>
         <Icon size={21} />
       </span>
@@ -199,6 +235,10 @@ export function Dashboard() {
   const balances = useBalances()
   const open = useUIStore(state => state.open)
   const now = useVisibleNow()
+  const metrics = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (metrics.current) return observeMetrics(metrics.current)
+  }, [data])
   if (!data) return null
   const { sites } = data
   const enabled = sites.flatMap(eligible)
@@ -229,7 +269,7 @@ export function Dashboard() {
           添加站点
         </Button>
       </PageHead>
-      <div className="metrics">
+      <div className="metrics" ref={metrics}>
         <Metric
           title="接入站点"
           value={number(sites.length)}
