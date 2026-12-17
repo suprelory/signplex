@@ -91,7 +91,7 @@ type InvalidInput string
 
 func (e InvalidInput) Error() string { return string(e) }
 
-var ErrSiteHasAccounts = errors.New("站点已绑定账号，更换地址或类型请建立新站点")
+var ErrSiteHasAccounts = errors.New("站点已绑定账号，无法更改站点类型")
 
 type SiteEdit struct {
 	CustomHTTP                *customhttp.Config
@@ -312,7 +312,7 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 		if e.Kind != nil {
 			s.Kind = *e.Kind
 		}
-		if old.Kind != s.Kind || old.BaseURL != s.BaseURL {
+		if old.Kind != s.Kind {
 			var exists bool
 			if x = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM accounts WHERE site_id=?)", id).Scan(&exists); x != nil {
 				return x
@@ -320,8 +320,6 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 			if exists {
 				return ErrSiteHasAccounts
 			}
-		}
-		if old.Kind != s.Kind {
 			s.Sub2API = nil
 			s.CustomHTTP = nil
 		}
@@ -361,6 +359,11 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 		if _, x = tx.ExecContext(ctx, "UPDATE sites SET name=?,base_url=?,timezone=?,default_cron=?,random_delay_minutes=?,enabled=?,proxy_id=NULLIF(?,''),kind=? WHERE id=?", s.Name, s.BaseURL, s.Timezone, s.Cron, s.RandomDelayMinutes, s.Enabled, s.ProxyID, s.Kind, id); x != nil {
 			return x
 		}
+		if s.BaseURL != old.BaseURL {
+			if x = s.invalidateAddressState(ctx, tx); x != nil {
+				return x
+			}
+		}
 		if s.ProxyID != old.ProxyID || s.Kind != old.Kind {
 			if _, x = tx.ExecContext(ctx, "UPDATE site_icons SET refresh_at=0 WHERE site_id=?", id); x != nil {
 				return x
@@ -385,6 +388,30 @@ func (c Config) EditSite(ctx context.Context, id string, e SiteEdit) (s Site, er
 		return nil
 	})
 	return
+}
+
+// Keep the last balance, but ignore late reads from the previous address.
+func (s Site) invalidateAddressState(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE accounts SET balance_revision=balance_revision+1 WHERE site_id=?", s.ID); err != nil {
+		return err
+	}
+	const accounts = ` WHERE account_id IN (SELECT id FROM accounts WHERE site_id=?)`
+	var err error
+	switch s.Kind {
+	case agentrouter.Kind:
+		// A login cookie or bearer belongs to one deployment. Keep the password and identity binding.
+		_, err = tx.ExecContext(ctx, `UPDATE agentrouter_sessions SET session_box=NULL,session_updated_at=NULL,
+ owner=NULL,lease_until=NULL,revision=revision+1,reason=CASE WHEN needs_credentials THEN reason
+ WHEN last_login_at IS NULL THEN 'session_missing' ELSE 'session_unavailable_after_login' END`+accounts, s.ID)
+	case anyrouter.Kind:
+		_, err = tx.ExecContext(ctx, `UPDATE anyrouter_sessions SET owner=NULL,lease_until=NULL,revision=revision+1,
+ reason=CASE WHEN needs_credentials THEN reason ELSE 'unverified' END`+accounts, s.ID)
+	case sub2api.Kind:
+		// A late profile or refresh response must not confirm identity for the new address.
+		_, err = tx.ExecContext(ctx, `UPDATE sub2api_sessions SET revision=revision+1,refresh_owner=NULL,
+ lease_until_ms=NULL,check_identity=(user_id IS NOT NULL)`+accounts, s.ID)
+	}
+	return err
 }
 
 func tokenOK(token string) error {

@@ -112,12 +112,9 @@ func (c Config) OpenAgentSession(ctx context.Context, site Site, a Account, rout
 	defer timer.Stop()
 	for {
 		err := c.Write(ctx, func(tx *sql.Tx) error {
-			current, err := AccountByID(ctx, tx, a.ID)
+			current, err := routerAccount(ctx, tx, site, a)
 			if err != nil {
 				return err
-			}
-			if current.Version != a.Version {
-				return sessionFailure("credential_changed")
 			}
 			now := c.Now().Unix()
 			var box []byte

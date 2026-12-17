@@ -156,6 +156,36 @@ func TestSiteBatchIsolatesAccountsAndDoesNotRecountRewards(t *testing.T) {
 	}
 }
 
+func TestSiteAddressChangesDuringBatch(t *testing.T) {
+	var f *fixture
+	var probes atomic.Int32
+	f = setup(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /prefix/api/status":
+			flags(w, true, false)
+		case "GET /prefix/api/user/checkin":
+			status(w, false)
+		case "POST /prefix/api/user/checkin":
+			// The original submission reached the server before the address changed.
+			if _, err := f.EditSite(t.Context(), f.site.ID, service.SiteEdit{URL: new(f.site.BaseURL + "/moved"), AllowHTTP: true}); err != nil {
+				t.Error(err)
+			}
+			receipt(w, today, 0)
+		case "GET /prefix/moved/api/status":
+			probes.Add(1)
+			flags(w, false, false)
+		default:
+			t.Error("unexpected request after site move", r.URL.Path)
+		}
+	})
+	f.account(t, "first", "one")
+	f.account(t, "second", "two")
+	batch, err := f.Execute(t.Context(), f.site.ID, "", false)
+	if err != nil || len(batch.Accounts) != 2 || batch.Accounts[0].State != "signed" || batch.Accounts[1].Reason != "feature_disabled" || probes.Load() != 1 {
+		t.Fatal("lost receipt or reused capabilities from the old address", batch, err)
+	}
+}
+
 func TestLegacyAccountRecoversAfterSettingUserID(t *testing.T) {
 	var posts atomic.Int32
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) {
@@ -486,7 +516,7 @@ func TestRateLimitAndMissingStatusFields(t *testing.T) {
 }
 
 func TestConfigurationAndLocalMidnightAreRecheckedAtSubmit(t *testing.T) {
-	for _, change := range []string{"rotate", "remote_user_id", "pause", "midnight"} {
+	for _, change := range []string{"rotate", "remote_user_id", "address", "pause", "midnight"} {
 		t.Run(change, func(t *testing.T) {
 			checked := make(chan struct{})
 			release := make(chan struct{})
@@ -536,6 +566,9 @@ func TestConfigurationAndLocalMidnightAreRecheckedAtSubmit(t *testing.T) {
 			case "remote_user_id":
 				userID := int64(123)
 				_, err = f.EditAccount(t.Context(), a.ID, service.AccountEdit{RemoteUserID: &userID})
+			case "address":
+				_, err = f.EditSite(t.Context(), f.site.ID, service.SiteEdit{URL: new("https://moved.invalid")})
+				wantReason = "config_changed"
 			case "pause":
 				enabled := false
 				_, err = f.EditSite(t.Context(), f.site.ID, service.SiteEdit{Enabled: &enabled})

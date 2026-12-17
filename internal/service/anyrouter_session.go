@@ -76,12 +76,9 @@ func (c Config) OpenAnyRouterSession(ctx context.Context, site Site, a Account, 
 	for {
 		var credential anyrouter.Credential
 		err := c.Write(ctx, func(tx *sql.Tx) error {
-			current, err := AccountByID(ctx, tx, a.ID)
+			current, err := routerAccount(ctx, tx, site, a)
 			if err != nil {
 				return err
-			}
-			if current.Version != a.Version {
-				return sessionFailure("credential_changed")
 			}
 			if current.RemoteUserID <= 0 {
 				return sessionFailure("remote_user_id_required")

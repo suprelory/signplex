@@ -230,6 +230,47 @@ func TestBackgroundRefreshBackoffAndTerminalResult(t *testing.T) {
 	}
 }
 
+func TestPanelAddressChangeRechecksKnownIdentity(t *testing.T) {
+	f := sessionFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/panel/api/v1/auth/me":
+			fmt.Fprint(w, `{"code":0,"data":{"id":7,"balance":0}}`)
+		case "/panel/moved/api/v1/auth/me":
+			fmt.Fprint(w, `{"code":0,"data":{"id":8,"balance":0}}`)
+		default:
+			t.Error("queried status before confirming identity at the new address")
+		}
+	})
+	a := f.account(t, "one", AccountTokens{AuthToken: "one", Refresh: "one-refresh"})
+	old := f.Panel(f.site, a, outbound.Route{})
+	if _, failure := old.Balance(t.Context()); failure != nil {
+		t.Fatal(failure)
+	}
+	// A profile read begun before the move must not clear the new identity check.
+	pending, failure := old.state(t.Context())
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	profile, failure := old.client.Request(t.Context(), "GET", profilePath, "one", nil)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	moved, err := f.EditSite(t.Context(), f.site.ID, SiteEdit{URL: new(f.site.BaseURL + "/moved"), AllowHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, failure := old.Balance(t.Context()); failure == nil || failure.Code != "config_changed" {
+		t.Fatal("old client could still access the session", failure)
+	}
+	if failure := old.identify(t.Context(), pending, profile); failure == nil {
+		t.Fatal("accepted a profile read from the old address")
+	}
+	_, failure = f.Panel(moved, a, outbound.Route{}).Status(t.Context(), *moved.Sub2API, "2026-11-28", time.UTC)
+	if failure == nil || failure.Code != "identity_changed" {
+		t.Fatal("missed identity change", failure)
+	}
+}
+
 func TestKnownIdentityRevalidatedBeforeCheckin(t *testing.T) {
 	var profileID atomic.Int64
 	profileID.Store(7)

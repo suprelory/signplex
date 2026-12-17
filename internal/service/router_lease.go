@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
@@ -28,6 +29,19 @@ func sessionError(err error) *outbound.Failure {
 		return f
 	}
 	return sessionFailure("session_unavailable")
+}
+
+// Recheck the address in the lease transaction, including after waiting for another session.
+func routerAccount(ctx context.Context, tx *sql.Tx, site Site, a Account) (Account, error) {
+	current, err := scanAccount(tx.QueryRowContext(ctx, accountSelect+`
+ WHERE id=? AND site_id=(SELECT id FROM sites WHERE id=? AND base_url=?)`, a.ID, site.ID, site.BaseURL))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Account{}, sessionFailure("config_changed")
+	}
+	if err == nil && current.Version != a.Version {
+		return Account{}, sessionFailure("credential_changed")
+	}
+	return current, err
 }
 
 const sessionLeaseSeconds = 45

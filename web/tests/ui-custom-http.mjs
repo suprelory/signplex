@@ -25,8 +25,8 @@ export async function checkCustomHTTP(browser, baseURL, adminToken) {
   try {
     await context.request.post('/api/v1/session', { data: { token: adminToken } })
     const created = await context.request.post('/api/v1/sites', { data: {
-      name: 'HTTP 失败重试回归', kind: 'custom-http', base_url: `http://127.0.0.1:${upstream.address().port}`,
-      timezone: 'Asia/Shanghai', default_cron: '0 0 1 1 *', allow_http: true,
+      name: 'HTTP 失败重试回归', kind: 'custom-http', base_url: 'https://original.invalid',
+      timezone: 'Asia/Shanghai', default_cron: '0 0 1 1 *',
       custom_http: { credential_fields: [], status: { request: { path: '/status' }, success: { field: 'success', value: true }, rule: { field: 'can_spin', signed_value: false, unsigned_value: true } }, submit: { request: { path: '/spin' }, success: { field: 'success', value: true }, reward_field: 'quota' }, reward: { unit: 'raw' } },
     } })
     assert.ok(created.ok(), await created.text())
@@ -35,6 +35,21 @@ export async function checkCustomHTTP(browser, baseURL, adminToken) {
     const added = await context.request.post(accounts, { data: { name: '重试账号', custom_credentials: {} } })
     assert.ok(added.ok())
     const account = await added.json()
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', error => errors.push(String(error)))
+    await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
+    const dialog = page.getByRole('dialog')
+    // Changing only the address must leave a headerless template intact.
+    await page.goto(`/#/sites/${siteID}`)
+    await page.getByRole('button', { name: '编辑站点', exact: true }).click()
+    const address = `http://127.0.0.1:${upstream.address().port}`
+    await dialog.getByLabel('站点地址', { exact: true }).fill(address)
+    assert.equal(await dialog.getByLabel('公共请求头名称').count(), 0)
+    await dialog.getByRole('checkbox', { name: '允许通过明文 HTTP 发送账号凭据' }).check()
+    await dialog.getByRole('button', { name: '保存设置', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByText(address, { exact: true }).waitFor()
     const started = await context.request.post(`${accounts}/${account.account_id}/runs`)
     assert.ok(started.ok())
     let batch = await started.json()
@@ -46,13 +61,8 @@ export async function checkCustomHTTP(browser, baseURL, adminToken) {
     const run = batch.accounts[0]
     assert.equal(run.state, 'failed')
     assert.ok(run.next_try_at)
-    const page = await context.newPage()
-    const errors = []
-    page.on('pageerror', error => errors.push(String(error)))
-    await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
     await page.goto(`/#/runs?account=${account.account_id}`)
     await page.getByRole('button', { name: '详情', exact: true }).click()
-    const dialog = page.getByRole('dialog')
     await dialog.getByText('等待重试', { exact: true }).waitFor()
     const before = { reads, submissions }
     await dialog.getByRole('button', { name: '只读核对', exact: true }).click()

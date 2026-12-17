@@ -84,6 +84,37 @@ func TestAnyRouterReplacementFencesInFlightRequest(t *testing.T) {
 	}
 }
 
+func TestAnyRouterAddressChange(t *testing.T) {
+	f := routerFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/prefix/api/user/self", "/prefix/moved/api/user/self":
+			fmt.Fprint(w, `{"success":true,"data":{"id":71}}`)
+		case "/prefix/api/user/checkin", "/prefix/moved/api/user/checkin":
+			status(w, false)
+		default:
+			t.Error("unexpected endpoint", r.URL.Path)
+		}
+	})
+	ctx := t.Context()
+	a := f.tokenAccount(t)
+	if check, err := f.TestAccount(ctx, a.ID); err != nil || check.Status != "ready" {
+		t.Fatal(check, err)
+	}
+	if _, err := f.EditSite(ctx, f.site.ID, service.SiteEdit{URL: new(f.site.BaseURL + "/moved"), AllowHTTP: true}); err != nil {
+		t.Fatal(err)
+	}
+	if check, err := f.testAccount(ctx, f.site, a); err != nil || check.Status != "config_changed" {
+		t.Fatal("old address could still acquire a session", check, err)
+	}
+	stored, err := service.AccountByID(ctx, f.DB, a.ID)
+	if err != nil || stored.SessionStatus != "unverified" || stored.VerifiedUserID != 71 || stored.Version != a.Version {
+		t.Fatal("unexpected identity after address change", stored.SessionStatus, err)
+	}
+	if check, err := f.TestAccount(ctx, a.ID); err != nil || check.Status != "ready" || check.VerifiedUserID != 71 {
+		t.Fatal(check, err)
+	}
+}
+
 func TestAnyRouterIdentityBindingAndInvalidToken(t *testing.T) {
 	var posts atomic.Int32
 	f := routerFixture(t, func(w http.ResponseWriter, r *http.Request) {

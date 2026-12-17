@@ -56,7 +56,8 @@ func (w Runner) verificationFence(ctx context.Context, j *claim, provider string
 			return errors.New("verification configuration changed")
 		}
 		if err := requireChange(tx.ExecContext(ctx, `UPDATE runs SET lease_until=? WHERE id=? AND lease_id=? AND lease_until>?
- AND EXISTS(SELECT 1 FROM accounts a JOIN sites s ON s.id=a.site_id WHERE a.id=runs.account_id AND a.enabled=1 AND s.enabled=1 AND a.credential_version=?)`, w.Now().Add(90*time.Second).Unix(), j.ID, j.lease, w.Now().Unix(), j.account.Version)); err != nil {
+ AND EXISTS(SELECT 1 FROM accounts a JOIN sites s ON s.id=a.site_id WHERE a.id=runs.account_id AND a.enabled=1 AND s.enabled=1 AND a.credential_version=? AND s.base_url=?)`,
+			w.Now().Add(90*time.Second).Unix(), j.ID, j.lease, w.Now().Unix(), j.account.Version, j.site.BaseURL)); err != nil {
 			return err
 		}
 		if j.anyRouterSession != nil {

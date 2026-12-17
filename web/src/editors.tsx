@@ -154,7 +154,9 @@ export function SiteEditor({
   const [cron, setCron] = useState(site?.default_cron ?? '0 8 * * *')
   const [zone, setZone] = useState(site?.timezone ?? 'Asia/Shanghai')
   const localZone = browserTimezone()
-  const locked = !!site?.accounts.length
+  const hasAccounts = !!site?.accounts.length
+  const baseURL = url.trim()
+  const addressChanged = baseURL !== site?.base_url
   function submit(e: FormEvent<HTMLFormElement>) {
     const fields = new FormData(e.currentTarget)
     void form.submit(e, async () => {
@@ -167,7 +169,7 @@ export function SiteEditor({
         default_cron: cron,
         random_delay_minutes: Number(fields.get('random_delay_minutes')),
         ...(fields.get('proxy_id') !== (site?.proxy_id ?? '') ? { proxy_id: fields.get('proxy_id') } : {}),
-        ...(url !== site?.base_url ? { base_url: url.trim() } : {}),
+        ...(addressChanged ? { base_url: baseURL } : {}),
         allow_http: fields.has('allow'),
       }
       const result = await api<Site>(site ? sitePath(site) : '/sites', site ? 'PATCH' : 'POST', data)
@@ -180,7 +182,7 @@ export function SiteEditor({
         <div className="form-body">
           <div className="field">
             <label htmlFor="site-kind">站点类型</label>
-            <NativeSelect id="site-kind" aria-describedby="site-kind-hint" autoFocus={!locked} value={kind} disabled={locked} onChange={e => setKind(e.target.value as Site['kind'])}>
+            <NativeSelect id="site-kind" aria-describedby="site-kind-hint" autoFocus={!hasAccounts} value={kind} disabled={hasAccounts} onChange={e => setKind(e.target.value as Site['kind'])}>
               {Object.entries(siteKindLabels).map(([value, name]) => (
                 <option key={value} value={value}>{name}</option>
               ))}
@@ -195,28 +197,30 @@ export function SiteEditor({
               maxLength={120}
               defaultValue={site?.name}
               placeholder="例如：我的主站"
-              autoFocus={locked}
+              autoFocus={hasAccounts}
             />
           </label>
-          <label className="field">
-            站点地址
+          <div className="field">
+            <label htmlFor="site-url">站点地址</label>
             <Input
+              id="site-url"
               type="url"
               required
               value={url}
-              readOnly={locked}
+              aria-describedby={hasAccounts && addressChanged ? 'site-url-hint' : undefined}
               onChange={(e) => setURL(e.target.value)}
               placeholder="https://example.com"
             />
-            {locked && <small>此地址已绑定账号。迁移时请创建新的站点。</small>}
-          </label>
-          {!locked && url.trim().toLowerCase().startsWith('http://') && (
+            {hasAccounts && addressChanged && (
+              <small id="site-url-hint" role="status">
+                本站的 {site.accounts.length} 个账号都将向新地址发送凭据，请确认新地址属于原站点。
+                {kind === 'agentrouter' && '旧会话将清除，下次签到时重新登录。'}
+              </small>
+            )}
+          </div>
+          {addressChanged && baseURL.toLowerCase().startsWith('http://') && (
             <label className="check-field">
-              <Checkbox
-                name="allow"
-                required
-                defaultChecked={site?.base_url.startsWith('http://')}
-              />
+              <Checkbox key={baseURL} name="allow" required />
               允许通过明文 HTTP 发送账号凭据
             </label>
           )}

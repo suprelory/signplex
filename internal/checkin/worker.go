@@ -20,7 +20,7 @@ import (
 )
 
 type probeCache struct {
-	loaded   bool
+	baseURL  string
 	routeKey string
 	flags    newapi.Flags
 	failure  *newapi.Failure
@@ -30,10 +30,9 @@ const missingTodayRecord = "原站显示今日已签，但月度记录缺少目�
 const missingTodayFlag = "月度记录已有目标日签到，但原站显示今日未签。请核对站点时区与原站换日时间。"
 
 func (c *probeCache) read(ctx context.Context, client *newapi.Client, url, routeKey string) (newapi.Flags, *newapi.Failure) {
-	if !c.loaded || c.routeKey != routeKey {
+	if c.baseURL != url || c.routeKey != routeKey {
 		c.flags, c.failure = client.Capabilities(ctx, url)
-		c.loaded = true
-		c.routeKey = routeKey
+		c.baseURL, c.routeKey = url, routeKey
 	}
 	return c.flags, c.failure
 }
@@ -323,8 +322,9 @@ endpoint=COALESCE(NULLIF(?,''),endpoint),response_detail=NULLIF(?,''),network_ca
 	}
 	r, x := get(ctx, w.DB, j.ID)
 	r.NewlySigned = err == nil && o.state == "signed"
+	// Keep the receipt, but skip follow-up requests if the site moved during submission.
 	r.justSucceeded = (o.state == "signed" || o.state == "confirmed") && err == nil && x == nil && r.State == o.state &&
-		r.version != nil && *r.version == j.account.Version
+		r.version != nil && *r.version == j.account.Version && r.rewardLocation.baseURL == j.site.BaseURL
 	if err == nil {
 		logged := o
 		if logged.attemptReason != "" {
@@ -405,6 +405,10 @@ func (w Runner) beginSubmitAt(ctx context.Context, j *claim, statusHTTP int, end
 		}
 		if !s.Enabled || !a.Enabled {
 			blocked = result{state: "needs_action", reason: "paused"}
+			return nil
+		}
+		if s.BaseURL != j.site.BaseURL {
+			blocked = result{state: "needs_action", reason: "config_changed"}
 			return nil
 		}
 		if a.Version != j.account.Version {
@@ -632,7 +636,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 			}
 		}
 		var rate *newapi.QuotaRate
-		if cache.loaded && cache.routeKey == j.route.Key {
+		if cache.baseURL == j.site.BaseURL && cache.routeKey == j.route.Key {
 			rate = &cache.flags.QuotaRate
 		}
 		return w.finishQuota(ctx, j, state, status.HTTP, status.Match, rate, client, credentials)

@@ -200,6 +200,28 @@ func TestAgentRouterMultiAccountSessionsAndDailyLogin(t *testing.T) {
 	if err != nil || len(balances) != 1 || bal.USD == nil || *bal.USD != "0.750000" || bal.RateSource != "site" {
 		t.Fatal("only the newly confirmed login should update its balance", balances, err)
 	}
+	// Moving the site keeps both accounts and today's receipts, but neither the cookie nor the bearer.
+	if _, err = f.EditSite(t.Context(), f.site.ID, service.SiteEdit{URL: new(f.site.BaseURL + "/moved"), AllowHTTP: true}); err != nil {
+		t.Fatal(err)
+	}
+	if check, err := f.testAccount(t.Context(), f.site, a); err != nil || check.Status != "config_changed" {
+		t.Fatal("old address could still acquire a session", check, err)
+	}
+	for _, account := range []service.Account{a, b} {
+		stored, err := service.AccountInSite(t.Context(), f.DB, f.site.ID, account.ID)
+		if err != nil || stored.VerifiedUserID == 0 || stored.Version != account.Version || stored.NextDue == nil || *stored.NextDue != *account.NextDue {
+			t.Fatal("address change lost account identity or schedule", err)
+		}
+		if check, err := f.TestAccount(t.Context(), account.ID); err != nil || check.Status != "session_unavailable_after_login" {
+			t.Fatal("old session survived the move", check, err)
+		}
+		if !runOne(t, f.Runner, account).Complete() || posts.Load() != 2 {
+			t.Fatal("address change replayed a completed login")
+		}
+	}
+	if _, err = f.EditSite(t.Context(), f.site.ID, service.SiteEdit{URL: &f.site.BaseURL, AllowHTTP: true}); err != nil {
+		t.Fatal(err)
+	}
 	dayTwo.Store(true)
 	f.clock.Add(86400)
 	batch, err = f.Execute(t.Context(), f.site.ID, "", false)

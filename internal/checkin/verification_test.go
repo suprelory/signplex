@@ -134,7 +134,7 @@ func TestVerificationSkippedWhenAlreadySignedOrReadOnly(t *testing.T) {
 }
 
 func TestVerificationLeaseConfigurationAndDayFences(t *testing.T) {
-	for _, mode := range []string{"long task", "disabled", "disabled failure", "key rotated", "midnight", "concurrent claim"} {
+	for _, mode := range []string{"long task", "disabled", "disabled failure", "key rotated", "address", "midnight", "concurrent claim"} {
 		t.Run(mode, func(t *testing.T) {
 			var posts atomic.Int32
 			f := setup(t, func(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +164,10 @@ func TestVerificationLeaseConfigurationAndDayFences(t *testing.T) {
 					if _, err := f.UpdateVerificationPlatform(t.Context(), "pigeonw", nil, new("changed-secret")); err != nil {
 						t.Fatal(err)
 					}
+				case "address":
+					if _, err := f.EditSite(t.Context(), f.site.ID, service.SiteEdit{URL: new("https://moved.invalid")}); err != nil {
+						t.Fatal(err)
+					}
 				case "midnight":
 					f.clock.Add(15)
 				case "long task":
@@ -182,6 +186,9 @@ func TestVerificationLeaseConfigurationAndDayFences(t *testing.T) {
 				}
 			} else if posts.Load() != 0 || r.Complete() {
 				t.Fatal("submitted after changed configuration/date", r)
+			}
+			if mode == "address" && r.Reason != "verification_config_changed" {
+				t.Fatal("continued verification for the old site address", r)
 			}
 			if mode == "midnight" && r.State != "expired" {
 				t.Fatal("midnight did not expire the task", r)

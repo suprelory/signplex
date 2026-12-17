@@ -44,9 +44,12 @@ func (p *PanelSession) state(ctx context.Context) (s sessionState, f *outbound.F
 	err := p.config.DB.QueryRowContext(ctx, `SELECT a.token_box,s.refresh_box,a.credential_version,s.revision,s.failures,
  COALESCE(s.expires_at_ms,0),COALESCE(s.refresh_due_ms,0),COALESCE(s.lease_until_ms,0),c.refresh_not_before_ms,
  COALESCE(s.user_id,0),s.needs_credentials,s.check_identity,s.refresh_result
- FROM accounts a JOIN sub2api_sessions s ON s.account_id=a.id JOIN sub2api_checkin_configs c ON c.site_id=a.site_id WHERE a.id=?`, p.account.ID).
+ FROM accounts a JOIN sub2api_sessions s ON s.account_id=a.id JOIN sub2api_checkin_configs c ON c.site_id=a.site_id
+ JOIN sites t ON t.id=a.site_id WHERE a.id=? AND t.base_url=?`, p.account.ID, p.site.BaseURL).
 		Scan(&s.accessBox, &s.refreshBox, &s.version, &s.revision, &s.failures, &s.expires, &s.due, &s.lease, &s.siteDelay, &s.userID, &s.terminal, &s.checkID, &s.result)
 	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return s, &outbound.Failure{Code: "config_changed"}
 	case err != nil:
 		return s, &outbound.Failure{Code: "settings_unavailable"}
 	case s.version != p.account.Version:

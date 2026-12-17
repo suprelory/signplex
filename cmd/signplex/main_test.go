@@ -152,13 +152,19 @@ func TestWebProcessesShareOneDailyRunAndRecoverKey(t *testing.T) {
 	}
 
 	var site service.Site
-	call("POST", "/sites", map[string]any{"name": "主站", "base_url": remote.URL, "timezone": "UTC", "default_cron": "* * * * *", "allow_http": true}, 201, &site)
+	call("POST", "/sites", map[string]any{"name": "主站", "base_url": "https://original.invalid", "timezone": "UTC", "default_cron": "* * * * *"}, 201, &site)
 	accounts := "/sites/" + site.ID + "/accounts"
 	var account service.Account
 	payload := map[string]any{"name": "工作", "token": token, "remote_user_id": remoteID}
 	call("POST", accounts, payload, 201, &account)
 	payload["name"] = "重复"
 	call("POST", accounts, payload, 409, nil)
+	var moved service.Site
+	call("PATCH", "/sites/"+site.ID, map[string]string{"base_url": remote.URL}, 400, nil)
+	call("PATCH", "/sites/"+site.ID, map[string]any{"base_url": remote.URL + "/", "allow_http": true}, 200, &moved)
+	if moved.ID != site.ID || moved.BaseURL != remote.URL || moved.Kind != site.Kind {
+		t.Fatal("moving the site changed its identity or lost the new address")
+	}
 	path := accounts + "/" + account.ID
 	var test checkin.AccountTest
 	call("POST", path+"/test", nil, 200, &test)
@@ -170,7 +176,7 @@ func TestWebProcessesShareOneDailyRunAndRecoverKey(t *testing.T) {
 	expectedAgent.Store(customAgent)
 	call("POST", path+"/test", nil, 200, &test)
 	call("GET", "/overview", nil, 200, nil)
-	call("PATCH", "/sites/"+site.ID, map[string]string{"base_url": "https://other.invalid"}, 409, nil)
+	call("PATCH", "/sites/"+site.ID, map[string]string{"kind": "anyrouter"}, 409, nil)
 	call("POST", "/sites/other/accounts/"+account.ID+"/runs", nil, 404, nil)
 
 	db, err := store.Open(t.Context(), dir, "", false)

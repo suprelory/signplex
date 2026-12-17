@@ -129,7 +129,7 @@ const presets: Record<string, { fields: CustomHTTPConfig['credential_fields']; h
 }
 export function CustomHTTPFields({ config }: { config?: CustomHTTPConfig }) {
   const [fields, setFields] = useState(config?.credential_fields ?? presets.cookie.fields)
-  const [headers, setHeaders] = useState(config?.headers ?? presets.cookie.headers)
+  const [headers, setHeaders] = useState(config ? config.headers : presets.cookie.headers)
   const [headerRevision, setHeaderRevision] = useState(0)
   const [status, setStatus] = useState(config ? !!config.status : true)
   const [balance, setBalance] = useState(!!config?.balance)

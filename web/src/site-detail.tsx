@@ -337,7 +337,7 @@ export function SiteDetail({ site }: { site: SiteView }) {
           view === 'cards' ? (
             <div className="account-grid">
               {visibleAccounts.map((account) => (
-                <AccountCard key={account.account_id} site={site} account={account} reading={balances[account.account_id]} />
+                <AccountCard key={account.account_id + ':' + site.base_url} site={site} account={account} reading={balances[account.account_id]} />
               ))}
             </div>
           ) : (
