@@ -175,7 +175,7 @@ func (c TaskClient) request(ctx context.Context, provider, key, method, endpoint
 	}
 	defer resp.Body.Close()
 	o := Outcome{Code: "ok", HTTP: resp.StatusCode}
-	if resp.StatusCode/100 == 3 || resp.StatusCode == 429 {
+	if resp.StatusCode/100 == 3 {
 		o = responseFailure(provider, resp.StatusCode, "")
 		return reply, o
 	}
@@ -192,15 +192,41 @@ func (c TaskClient) request(ctx context.Context, provider, key, method, endpoint
 		return reply, o
 	}
 	if resp.StatusCode/100 != 2 || reply.ErrorID != nil && *reply.ErrorID != 0 || reply.ErrorCode != "" {
-		o = responseFailure(provider, resp.StatusCode, reply.ErrorCode)
-		switch reply.ErrorCode {
-		case "ERROR_CAPTCHA_UNSOLVABLE":
-			o.Code, o.UpstreamCode = "unsolvable", reply.ErrorCode
-		case "ERROR_WRONG_CAPTCHA_ID", "ERROR_TASK_NOT_FOUND":
-			o.Code, o.UpstreamCode = "task_expired", reply.ErrorCode
-		case "ERROR_INVALID_TASK_DATA", "ERROR_TASK_NOT_SUPPORTED":
-			o.Code, o.UpstreamCode = "invalid_task", reply.ErrorCode
-		}
+		o = taskFailure(provider, resp.StatusCode, reply.ErrorCode)
 	}
 	return reply, o
+}
+
+var pigeonWTaskErrors = map[string]string{
+	"ERROR_WRONG_PAGEURL":       "invalid_task",
+	"ERROR_WRONG_CAPTCHA_ID":    "task_not_found",
+	"ERROR_PROXY_REQUIRED":      "proxy_required",
+	"ERROR_CF_CLEARANCE_FAILED": "clearance_failed",
+	"ERROR_TIMEOUT":             "platform_timeout",
+}
+
+func taskFailure(provider string, status int, code string) Outcome {
+	if status == http.StatusTooManyRequests {
+		return responseFailure(provider, status, code)
+	}
+	if provider == SolverQ && status == http.StatusOK && code == "ERROR_TASKID_INVALID" {
+		return Outcome{Code: "task_expired", HTTP: status, UpstreamCode: code}
+	}
+	if provider == PigeonW && status == http.StatusOK {
+		if result, ok := pigeonWTaskErrors[code]; ok {
+			return Outcome{Code: result, HTTP: status, UpstreamCode: code}
+		}
+	}
+	o := Outcome{HTTP: status, UpstreamCode: code}
+	switch code {
+	case "ERROR_CAPTCHA_UNSOLVABLE":
+		o.Code = "unsolvable"
+	case "ERROR_WRONG_CAPTCHA_ID", "ERROR_TASK_NOT_FOUND":
+		o.Code = "task_expired"
+	case "ERROR_INVALID_TASK_DATA", "ERROR_TASK_NOT_SUPPORTED":
+		o.Code = "invalid_task"
+	default:
+		return responseFailure(provider, status, code)
+	}
+	return o
 }

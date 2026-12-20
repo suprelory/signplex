@@ -94,7 +94,13 @@ function PlatformForm({ platform: p, updated, reload }: {
         <strong className="numeric">{snapshot?.balance ?? '尚无读数'}</strong>
         <small>{p.observed_at != null ? '更新于 ' + clock(p.observed_at, undefined, 'full') : '测试连接后获取最新额度'}</small>
       </div>
-      <div className="platform-connection"><span>最近测试</span><Badge variant={p.last_result === 'ok' ? 'success' : p.last_result ? 'warning' : 'neutral'}>{p.last_result ? verificationResults[p.last_result] ?? label(p.last_result) : '尚未测试'}</Badge></div>
+      <div className="platform-connection">
+        <span className="shrink-0">最近测试</span>
+        <Badge variant={p.last_result === 'ok' ? 'success' : p.last_result ? 'warning' : 'neutral'}
+          className="shrink whitespace-normal text-center text-balance">
+          {p.last_result ? verificationResults[p.last_result] ?? label(p.last_result) : '尚未测试'}
+        </Badge>
+      </div>
       {p.has_api_key && <div className="platform-credential"><span><KeyRound size={16} />密钥已配置</span><Button variant="link" size="inline" onClick={() => setConfiguring(v => !v)}>{configuring ? '收起' : '更换密钥'}</Button></div>}
       {(configuring || !p.has_api_key) && <label className="field">
         API Key

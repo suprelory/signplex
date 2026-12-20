@@ -49,7 +49,7 @@ func ReadBalance(ctx context.Context, provider, key string, transport http.Round
 		return nil, Outcome{Code: f.Code, HTTP: f.HTTP, NetworkCause: f.Network.Cause}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode/100 == 3 {
+	if resp.StatusCode/100 == 3 {
 		return nil, responseFailure(provider, resp.StatusCode, "")
 	}
 	const limit = 32 << 10
@@ -101,9 +101,23 @@ func decimal(value any) (string, bool) {
 }
 
 func responseFailure(provider string, status int, code string) Outcome {
+	// SolverQ documents this site-specific limit as both a task error (200) and a 429.
+	if provider == SolverQ && code == "ERROR_TOO_MUCH_REQUESTS" && (status == http.StatusOK || status == http.StatusTooManyRequests) {
+		return Outcome{Code: "site_failure_limit", HTTP: status, UpstreamCode: code}
+	}
 	o := Outcome{HTTP: status}
 	if status == http.StatusTooManyRequests {
 		o.Code = "rate_limit"
+		if provider == PigeonW {
+			switch code {
+			case "ERROR_DAILY_LIMIT":
+				o.Code, o.UpstreamCode = "daily_limit", code
+			case "ERROR_RATE_LIMIT":
+				o.Code, o.UpstreamCode = "rpm_limit", code
+			case "ERROR_CONCURRENCY_LIMIT":
+				o.Code, o.UpstreamCode = "concurrency_limit", code
+			}
+		}
 		return o
 	}
 	if status/100 == 3 {

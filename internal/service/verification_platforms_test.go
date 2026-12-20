@@ -75,6 +75,18 @@ func TestPlatformBalanceContractsAndSnapshots(t *testing.T) {
 		{verification.PigeonW, 403, `{"errorCode":"ERROR_KEY_DENIED_ACCESS"}`, "account_disabled", "0"},
 		{verification.PigeonW, 503, `{"errorCode":"ERROR_NO_SLOT_AVAILABLE"}`, "platform_busy", "0"},
 		{verification.PigeonW, 503, `{"errorCode":"ERROR_SERVICE_UNAVAILABLE"}`, "platform_unavailable", "0"},
+		{verification.PigeonW, 429, `{"errorId":1,"errorCode":"ERROR_DAILY_LIMIT","errorDescription":"private","balance":99}`, "daily_limit", "0"},
+		{verification.PigeonW, 429, `{"errorId":1,"errorCode":"ERROR_RATE_LIMIT"}`, "rpm_limit", "0"},
+		{verification.PigeonW, 429, `{"errorId":1,"errorCode":"ERROR_CONCURRENCY_LIMIT"}`, "concurrency_limit", "0"},
+		{verification.PigeonW, 429, `{"errorCode":"private","errorDescription":"pigeon-test-key"}`, "rate_limit", "0"},
+		{verification.PigeonW, 429, `{"errorCode":"ERROR_RATE_LIMIT"`, "rate_limit", "0"},
+		{verification.PigeonW, 429, `{"errorCode":"ERROR_DAILY_LIMIT"}` + strings.Repeat(" ", 32<<10), "rate_limit", "0"},
+		{verification.SolverQ, 200, `{"errorId":1,"errorCode":"ERROR_TOO_MUCH_REQUESTS","errorDescription":"private","balance":99}`, "site_failure_limit", "27.25"},
+		{verification.SolverQ, 429, `{"errorCode":"ERROR_TOO_MUCH_REQUESTS","errorDescription":"solver-test-key"}`, "site_failure_limit", "27.25"},
+		{verification.SolverQ, 429, `{"errorCode":"ERROR_TOO_MUCH_REQUESTS"`, "rate_limit", "27.25"},
+		{verification.SolverQ, 429, `{"errorCode":"ERROR_TOO_MUCH_REQUESTS"}` + strings.Repeat(" ", 32<<10), "rate_limit", "27.25"},
+		{verification.SolverQ, 429, `{"errorCode":"private","errorDescription":"solver-test-key"}`, "rate_limit", "27.25"},
+		{verification.SolverQ, 429, `{"errorCode":"ERROR_DAILY_LIMIT"}`, "rate_limit", "27.25"},
 		{verification.SolverQ, 200, `{"errorId":1,"errorCode":"ERROR_SERVICE_UNAVALIABLE"}`, "platform_unavailable", "27.25"},
 		{verification.SolverQ, 200, `{"errorId":1,"errorCode":"ERROR_ZERO_BALANCE","balance":0}`, "insufficient_balance", "27.25"},
 		{verification.PigeonW, 401, `{"errorId":0,"balance":99}`, "key_invalid", "0"},
@@ -113,6 +125,17 @@ func TestPlatformBalanceContractsAndSnapshots(t *testing.T) {
 		if strings.Contains(logs.String(), "test-key") || strings.Contains(logs.String(), "private") ||
 			json.Unmarshal(logs.Bytes(), &entry) != nil || entry["phase"] != "balance" || entry["result"] != tc.result {
 			t.Fatal("missing or unsanitized balance log", tc.id, tc.result)
+		}
+		if tc.status == 429 || tc.result == "site_failure_limit" {
+			want := map[string]any{
+				"daily_limit":        "ERROR_DAILY_LIMIT",
+				"rpm_limit":          "ERROR_RATE_LIMIT",
+				"concurrency_limit":  "ERROR_CONCURRENCY_LIMIT",
+				"site_failure_limit": "ERROR_TOO_MUCH_REQUESTS",
+			}
+			if entry["upstream_code"] != want[tc.result] {
+				t.Fatal("incorrect or unsafe limit code in log", tc.id, tc.result)
+			}
 		}
 		logs.Reset()
 		if err != nil || reads-before != 1 || p.LastResult != tc.result || p.LastHTTP != tc.status || p.Snapshot == nil ||

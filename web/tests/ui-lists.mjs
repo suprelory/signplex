@@ -139,9 +139,14 @@ export async function checkLists(browser, baseURL) {
     await page.goto('/#/')
     const attention = page.locator('.attention-panel')
     await attention.getByText(account.name, { exact: true }).waitFor()
+    runs[10].verification_tasks = [
+      { provider: 'solverq', result_code: 'site_failure_limit', http_status: 200, started_at: now - 6, finished_at: now },
+    ]
     await attention.getByRole('button', { name: '查看记录' }).click()
     await page.getByRole('dialog').getByRole('heading', { name: '任务 #11' }).waitFor()
+    await page.getByRole('dialog').getByText('该站点当日验证失败次数过多，北京时间次日 00:00 恢复', { exact: true }).waitFor()
     await page.keyboard.press('Escape')
+    delete runs[10].verification_tasks
     await attention.getByRole('button', { name: '更换凭据' }).click()
     await page.getByRole('dialog').getByRole('button', { name: '更新凭据' }).waitFor()
     await page.keyboard.press('Escape')
@@ -216,9 +221,17 @@ export async function checkLists(browser, baseURL) {
     const detail = page.getByRole('table', { name: '签到记录' }).getByRole('button', { name: '详情' }).first()
     const box = await detail.boundingBox()
     assert.ok(box.x >= 0 && box.x + box.width <= 390)
+    runs[10].verification_tasks = [
+      { provider: 'pigeonw', result_code: 'task_not_found', http_status: 200, started_at: now - 10, finished_at: now - 6 },
+      { provider: 'solverq', result_code: 'task_expired', http_status: 200, started_at: now - 6, finished_at: now },
+    ]
     await detail.click()
-    await page.getByRole('dialog').getByRole('heading', { name: '任务 #11' }).waitFor()
+    const historyDetail = page.getByRole('dialog', { name: '任务 #11' })
+    await historyDetail.getByText('验证任务不存在或不属于当前平台账号', { exact: true }).waitFor()
+    await historyDetail.getByText('验证任务不存在或已过期', { exact: true }).waitFor()
+    assert.ok(await historyDetail.evaluate(el => el.scrollWidth <= el.clientWidth))
     await page.keyboard.press('Escape')
+    delete runs[10].verification_tasks
     await page.getByRole('button', { name: '筛选（0）' }).click()
     const sheet = page.getByRole('dialog', { name: '筛选执行记录' })
     const bounds = await sheet.boundingBox()

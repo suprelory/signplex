@@ -22,6 +22,7 @@ export async function checkSettings(browser, baseURL, adminToken) {
     page.on('pageerror', error => errors.push(String(error)))
     page.on('console', event => { if (event.type() === 'warning') errors.push(event.text()) })
     let platform = { provider: 'pigeonw', enabled: false, has_api_key: false, snapshot: null }
+    const solver = { provider: 'solverq', enabled: true, has_api_key: true, snapshot: { balance: '27.25' }, last_result: 'site_failure_limit', last_http: 429 }
     let platformWrite, channelWrite
     const longLabel = 'notificationservice'.repeat(3)
     let channel = { id: 'settings-test', kind: 'webhook', name: '界面回归通知 ' + longLabel, enabled: true, revision: 1, proxy_id: '', site_scope: 'all', site_ids: [], triggers: ['manual', 'scheduled'], events: ['batch.summary', 'run.alert'], target_summary: 'https://' + longLabel + '.example/signplex', has_url: true, has_secret: false, has_bearer: false, last_success_at: null, last_error_code: '' }
@@ -35,8 +36,10 @@ export async function checkSettings(browser, baseURL, adminToken) {
       if (route.request().method() === 'PATCH') {
         platformWrite = route.request().postDataJSON()
         platform = { ...platform, enabled: platformWrite.enabled ?? platform.enabled, has_api_key: !!platformWrite.api_key || platform.has_api_key }
+      } else if (route.request().url().endsWith('/balance/refresh')) {
+        platform = { ...platform, last_result: 'rpm_limit', last_http: 429 }
       }
-      await route.fulfill({ json: new URL(route.request().url()).pathname.endsWith('/verification-platforms') ? [platform] : platform })
+      await route.fulfill({ json: new URL(route.request().url()).pathname.endsWith('/verification-platforms') ? [platform, solver] : platform })
     })
     await page.route('**/api/v1/notification-channels**', async route => {
       if (route.request().method() === 'PATCH') {
@@ -111,6 +114,8 @@ export async function checkSettings(browser, baseURL, adminToken) {
     assert.doesNotMatch(await platformHeading.innerText(), /未启用|已启用|待保存/)
     await platformForm.getByText('尚未测试', { exact: true }).waitFor()
     assert.deepEqual(platformWrite, { enabled: true, api_key: 'fictional-settings-key' })
+    await platformForm.getByRole('button', { name: '测试并查询额度', exact: true }).click()
+    await platformForm.getByText('已达到每分钟请求上限', { exact: true }).waitFor()
     await platformForm.getByRole('button', { name: '更换密钥', exact: true }).click()
     assert.equal(await platformForm.getByLabel('API Key', { exact: true }).inputValue(), '')
     await platformForm.getByLabel('API Key', { exact: true }).fill('discarded-draft')
@@ -160,6 +165,12 @@ export async function checkSettings(browser, baseURL, adminToken) {
     for (const label of ['网络设置', '记录清理', '验证平台', '消息通知']) {
       await page.getByRole('tab', { name: label, exact: true }).click()
       if (label === '网络设置') await checkTableWrapping(proxyTable)
+      if (label === '验证平台') {
+        const solverForm = page.getByRole('form', { name: 'SolverQ', exact: true })
+        await solverForm.getByText('27.25', { exact: true }).waitFor()
+        const limit = solverForm.getByText('该站点当日验证失败次数过多，北京时间次日 00:00 恢复', { exact: true })
+        assert.ok(await limit.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight))
+      }
       assert.equal(await page.getByRole('tabpanel').count(), 1)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     }

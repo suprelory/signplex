@@ -1,6 +1,6 @@
 # PigeonW 与 SolverQ 平台 API 参考
 
-接口、计费和错误码的核对日期为 2026-11-28。示例金额来自平台文档。SignPlex 使用其中的余额查询和异步 Turnstile 任务接口。[PigeonW 接口文档](https://cloudflare.pigeonw.com/#/docs) · [SolverQ 使用文档](https://solver.000.moe/#docs)
+SignPlex 使用两家平台的余额查询和异步 Turnstile 任务接口。本文于 2026-12-20 对照 [PigeonW 接口文档](https://cloudflare.pigeonw.com/docs) 和 [SolverQ 使用文档](https://solver.000.moe/#docs) 核对。示例金额来自平台文档。
 
 ## 能力对照
 
@@ -18,15 +18,15 @@
 
 | 项目 | PigeonW | SolverQ |
 | --- | --- | --- |
-| 额度单位 | 平台额度。进行中的任务会预占额度 | 积分。文档标价为 Turnstile 成功一次 1 积分，查询余额免费 |
-| 结算 | 组合成功时，结果中的 `billing_units` 表示实际扣费单位。组合失败不交付部分结果，也不扣费 | 失败、超时或 10 分钟内未领取结果的任务自动退还积分 |
-| 结果保留 | 文档给出的默认保留时间为任务结束后 10 分钟 | 结果在服务端保留 5 分钟 |
+| 额度单位 | 平台额度。进行中的任务会预占额度 | 积分。核对时 Turnstile 成功一次 1 积分，查询余额和任务结果均免费 |
+| 结算 | 普通任务成功扣 1 次，包含前置 Cloudflare 验证的组合任务成功扣 2 次。平台判定失败或超时不扣费 | 失败、超时或 10 分钟内未领取结果的任务自动退还积分 |
+| 结果保留 | 当前接口文档未注明保留时长 | 结果在服务端保留 5 分钟 |
 
-SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出现在未领取结果的退费规则中。PigeonW 的 `billing_units` 描述一次操作的消耗，账户剩余额度由余额接口的 `balance` 表示。金额和期限以平台当期文档为准。
+SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出现在未领取结果的退费规则中。PigeonW 的 `billing_units` 描述一次操作的消耗。SignPlex 仅从余额接口读取剩余额度 `balance`，未按单次消耗推算余额。金额和期限以平台当期文档为准。
 
 ## 余额查询的鉴权
 
-PigeonW 的余额接口通过请求头传递平台令牌，SolverQ 通过 JSON 请求体传递。
+SignPlex 查询 PigeonW 余额时通过请求头传递平台令牌，查询 SolverQ 积分时通过 JSON 请求体传递。
 
 ### PigeonW 余额与限额
 
@@ -96,7 +96,7 @@ SignPlex 在服务端创建任务并查询结果。请求与响应字段可对�
 
 ### PigeonW 创建与查询
 
-创建任务：`GET https://cloudflare.pigeonw.com/turnstile`，使用请求头 `Authorization: Bearer <API Key>`。
+PigeonW 的余额、创建和结果接口均支持 GET 查询参数或 POST JSON。SignPlex 沿用 GET 和 `Authorization: Bearer <API Key>` 请求头，平台密钥不会进入 URL。下表列出项目向 `GET https://cloudflare.pigeonw.com/turnstile` 发送的参数。
 
 | 查询参数 | 含义 |
 | --- | --- |
@@ -109,17 +109,19 @@ SignPlex 在服务端创建任务并查询结果。请求与响应字段可对�
 {"errorId":0,"taskId":"task-id"}
 ```
 
-查询任务：`GET https://cloudflare.pigeonw.com/result?id=<taskId>`，使用相同 Bearer 鉴权，建议间隔 1 秒。
+SignPlex 每隔 1 秒调用 `GET https://cloudflare.pigeonw.com/result?id=<taskId>`，使用相同 Bearer 鉴权。平台也接受 `taskId` 作为查询参数名。
 
 ```json
 {"status":"processing"}
 ```
 
 ```json
-{"errorId":0,"status":"ready","solution":{"token":"0.example-token"}}
+{"errorId":0,"status":"ready","solution":{"token":"0.example-token"},"elapsed_time":7.12,"billing_units":1}
 ```
 
-处理中可没有 `errorId`；失败时可没有 `status`，应先判断错误码。成功结果不包含 User-Agent。
+处理中可没有 `errorId`。失败时可没有 `status`，应先判断错误码。普通 Turnstile 成功示例没有 User-Agent。SignPlex 忽略 `elapsed_time` 和 `billing_units`，执行记录展示本地测得的耗时。
+
+平台可选参数 `timeout` 范围为 10–180 秒，文档未注明默认值。官方 Python 示例在客户端最多等待约 210 秒。SignPlex 不传 `timeout`，每个平台本地最多等待 90 秒。平台明确返回 `ERROR_TIMEOUT` 时不扣费。本地停止等待时，上游任务可能仍在执行，最终扣费以平台结算为准。
 
 ### SolverQ 创建与查询
 
@@ -167,18 +169,31 @@ token 在目标站点中的提交位置由该站点协议决定。New API 读取
 {"errorId":1,"errorCode":"ERROR_CAPTCHA_UNSOLVABLE","errorDescription":"Workers could not solve the Captcha"}
 ```
 
-| 错误码 | 处理 |
-| --- | --- |
-| `ERROR_CAPTCHA_UNSOLVABLE` | 本平台验证失败，可尝试另一家已启用的平台 |
-| `ERROR_WRONG_CAPTCHA_ID` | 任务不存在或结果已过期 |
-| `ERROR_INVALID_TASK_DATA` | 检查页面 URL、Site Key 及可选参数 |
-| `ERROR_TASK_NOT_SUPPORTED` | 任务类型不受支持 |
+PigeonW 下列任务错误随 HTTP 200 返回。执行记录中的 `verification_tasks[].result_code` 保留具体原因。
+
+| PigeonW 错误码 | 结果码 | 含义 |
+| --- | --- | --- |
+| `ERROR_WRONG_PAGEURL` | `invalid_task` | 请求参数缺失或格式无效 |
+| `ERROR_WRONG_CAPTCHA_ID` | `task_not_found` | 任务不存在或不属于当前平台账号 |
+| `ERROR_PROXY_REQUIRED` | `proxy_required` | 目标站点触发整页 Cloudflare 验证，超出当前支持范围 |
+| `ERROR_CF_CLEARANCE_FAILED` | `clearance_failed` | 前置 Cloudflare 验证失败 |
+| `ERROR_TIMEOUT` | `platform_timeout` | 平台报告任务超时。本地等待超时记为 `timeout` |
+| `ERROR_CAPTCHA_UNSOLVABLE` | `unsolvable` | 平台未能完成验证 |
+
+| SolverQ 错误码 | 结果码 | 含义 |
+| --- | --- | --- |
+| `ERROR_CAPTCHA_UNSOLVABLE` | `unsolvable` | 平台未能完成验证 |
+| `ERROR_TASKID_INVALID` | `task_expired` | 验证任务不存在或已过期 |
+| `ERROR_INVALID_TASK_DATA` | `invalid_task` | 请求参数缺失或格式无效 |
+| `ERROR_TASK_NOT_SUPPORTED` | `invalid_task` | 任务类型不受支持 |
+
+SignPlex 继续将 SolverQ 的旧错误码 `ERROR_WRONG_CAPTCHA_ID`、`ERROR_TASK_NOT_FOUND` 归为 `task_expired`。PigeonW 返回 `ERROR_WRONG_CAPTCHA_ID` 时仍按该平台的任务归属规则解释。
 
 下面的公共错误码也适用于任务调用。不要将 `errorDescription` 或未知错误码原样写入日志，它们可能回显请求参数。
 
 ## 平台错误码
 
-以下摘自两家文档的公共错误表。PigeonW 在表中给出了 HTTP 状态与业务码的对应关系。SolverQ 将通用业务码和同步服务的 HTTP 状态分表说明，未说明余额接口会返回同步服务表中的全部状态。
+PigeonW 给出了 HTTP 状态与业务码的对应关系。SolverQ 文档说明 `createTask`、`getTaskResult` 和 `getBalance` 通常以 HTTP 200 返回 `errorId` 和 `errorCode`，另在限流说明中列出 HTTP 429。同步接口 `/solve` 有单独的错误格式，SignPlex 未使用该接口。
 
 | 含义 | PigeonW 文档 | SolverQ 文档 |
 | --- | --- | --- |
@@ -188,6 +203,30 @@ token 在目标站点中的提交位置由该站点协议决定。New API 读取
 | 平台繁忙 | HTTP 503，`ERROR_NO_SLOT_AVAILABLE` | `ERROR_NO_SLOT_AVAILABLE` |
 | 平台维护或不可用 | HTTP 503，`ERROR_SERVICE_UNAVAILABLE` | `ERROR_SERVICE_UNAVALIABLE`，按文档原拼写 |
 
-读余额时，同时检查 HTTP 状态、业务结果及数值字段。成功响应中的 `balance: 0` 是有效读数。收到 `ERROR_ZERO_BALANCE` 是一次业务失败，缺少新的余额读数，应保留上次成功快照。PigeonW 的两类 503 可依据业务码区分。SolverQ 的服务不可用错误码和 PigeonW 拼写不同，适配器应分别识别。
+### 限流
+
+余额查询、创建任务和轮询结果使用同一套分类。两家平台的 HTTP 429 响应中，只有下表对应平台的错误码可以细分原因。响应缺失、格式异常、超出大小限制或错误码无法识别时，统一记为 `rate_limit`。日志仅记录已识别的上游错误码。
+
+| 平台 | 错误码 | 结果码 | 含义 |
+| --- | --- | --- | --- |
+| PigeonW | `ERROR_DAILY_LIMIT` | `daily_limit` | 已达到每日额度上限 |
+| PigeonW | `ERROR_RATE_LIMIT` | `rpm_limit` | 已达到每分钟请求上限 |
+| PigeonW | `ERROR_CONCURRENCY_LIMIT` | `concurrency_limit` | 已达到并发任务上限 |
+| SolverQ | `ERROR_TOO_MUCH_REQUESTS` | `site_failure_limit` | 同一站点当日验证失败次数过多，北京时间次日 00:00 恢复 |
+
+SolverQ 返回 HTTP 200 或 429 且 `errorCode` 为 `ERROR_TOO_MUCH_REQUESTS` 时，SignPlex 都会显示站点限制和恢复时间。恢复时间由 SolverQ 按北京时间计算，SignPlex 不会据此安排自动重试。
+
+### 余额与日志
+
+读余额时，同时检查 HTTP 状态、业务结果及数值字段。成功响应中的 `balance: 0` 是有效读数。额度不足、限流等查询失败时保留上次成功快照及其采集时间，最近测试结果单独更新。PigeonW 的两类 503 可依据业务码区分。SolverQ 的服务不可用错误码和 PigeonW 拼写不同，适配器应分别识别。
 
 平台额度、目标站点的账号余额和签到奖励是三种独立的数据。SignPlex 中的展示和核对流程见[验证平台接入设计](verification-platforms-design.md)。
+
+## PigeonW 用量与服务状态
+
+以下接口仅供参考，SignPlex 当前不会调用。
+
+| 接口 | 范围与限制 |
+| --- | --- |
+| `GET /api/v1/usage?days=7` | Bearer 鉴权，返回当前平台账号的汇总用量。支持 1、7、14、30 天，默认 7 天。每账号每分钟最多 60 次，查询免费，成功请求会计入调用记录 |
+| `GET /api/public/live`、`GET /api/public/status` | 公开的全站与各服务汇总数据，无需登录 |
