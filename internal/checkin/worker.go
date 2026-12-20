@@ -381,7 +381,7 @@ func (w Runner) readFailure(j claim, f *newapi.Failure) result {
 }
 
 // Register each submission before network I/O. Most adapters then recover by
-// querying; custom HTTP can start a new execution after recording failure.
+// querying. Custom sites can start a new execution after recording failure.
 func (w Runner) beginSubmit(ctx context.Context, j *claim, statusHTTP int) (blocked result, err error) {
 	return w.beginSubmitAt(ctx, j, statusHTTP, "")
 }

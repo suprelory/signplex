@@ -23,7 +23,7 @@ SignPlex 支持在签到执行器中调用 PigeonW 和 SolverQ 求解应用级 T
 | AnyRouter | 遇明确 Turnstile 拒绝时从 `/api/status` 取 Site Key，携带 `turnstile` 查询参数重试该步骤一次 |
 | AgentRouter | 登录被明确 Turnstile 拒绝且未签发 Cookie 时，携带 `turnstile` 查询参数重试登录一次 |
 | Sub2API 二开 | 需在站点 `sub2api.turnstile` 中显式配置（见下例），求解后复查状态再提交 |
-| 自定义 HTTP | 需在站点模板中显式配置，支持查询参数、JSON 或表单，见 [自定义 HTTP](custom-http.md#turnstile) |
+| Custom | 需在站点模板中显式配置，支持查询参数、JSON 或表单，见 [Custom](custom-http.md#turnstile) |
 
 Sub2API 配置示例（`token_location` 支持 `json` 或 `query`，默认 `json` / `turnstile_token`）：
 

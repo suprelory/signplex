@@ -20,7 +20,7 @@ SignPlex 是自托管的 HTTP 自动签到面板。单实例可管理多个站�
 | Sub2API 二开 | `auth_token`；自动续期需同次登录的 `refresh_token`，可选毫秒时间戳 `token_expires_at` | [配置示例](docs/sub2api-design.md) |
 | AnyRouter | 个人设置中的 Access Token 和数字用户 ID（固定使用 `/api/user/checkin`） | [账号配置](docs/anyrouter-design.md) |
 | AgentRouter | 用户名或邮箱、密码（登录可能直接发放当日额度） | [登录与结果核对](docs/agentrouter-design.md) |
-| 自定义 HTTP | 按站点模板填写静态凭据（Cookie、Bearer Token、API Key、CSRF Token 等） | [请求模板与示例](docs/custom-http.md) |
+| Custom | 按站点模板填写静态凭据（Cookie、Bearer Token、API Key、CSRF Token 等） | [请求模板与示例](docs/custom-http.md) |
 
 ### 主要功能与文档
 

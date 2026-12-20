@@ -16,7 +16,7 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [自定义 HTTP](custom-http.md) | 请求模板、静态凭据、响应判定、重试恢复与管理 API 示例 |
+| [Custom](custom-http.md) | 请求模板、静态凭据、响应判定、重试恢复与管理 API 示例 |
 | [Sub2API 二开](sub2api-design.md) | 二开签到接口配置、面板会话与令牌自动刷新 |
 | [AnyRouter](anyrouter-design.md) | Access Token 配置、月记录核验、ACW 防护与 USD 奖励 |
 | [AgentRouter](agentrouter-design.md) | 密码登录签到、会话隔离、日志核对与余额换算 |

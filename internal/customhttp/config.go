@@ -81,7 +81,7 @@ func (c *Config) Validate() error {
 	}
 	raw, _ := json.Marshal(c)
 	if len(raw) > 24<<10 || len(c.CredentialFields) > 32 {
-		return errors.New("自定义 HTTP 配置过长")
+		return errors.New("Custom 配置过长")
 	}
 	names := map[string]bool{}
 	for _, f := range c.CredentialFields {

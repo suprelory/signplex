@@ -13,7 +13,7 @@ import (
 
 func (s *Site) validateKind() error {
 	if s.Kind != customhttp.Kind && s.CustomHTTP != nil {
-		return InvalidInput("此类型站点不使用自定义 HTTP 配置")
+		return InvalidInput("此类型站点不使用 Custom 配置")
 	}
 	if s.Kind != sub2api.Kind && s.Sub2API != nil {
 		return InvalidInput("此类型站点不使用 Sub2API 签到配置")
@@ -21,7 +21,7 @@ func (s *Site) validateKind() error {
 	switch s.Kind {
 	case customhttp.Kind:
 		if s.CustomHTTP == nil {
-			return InvalidInput("请填写自定义 HTTP 签到配置")
+			return InvalidInput("请填写 Custom 签到配置")
 		}
 		if err := s.CustomHTTP.Validate(); err != nil {
 			return InvalidInput(err.Error())

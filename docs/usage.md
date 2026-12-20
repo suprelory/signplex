@@ -67,7 +67,7 @@ New API 的余额与奖励按站点 `quota_per_unit` 换算（如 500,000 quota/
 
 「全局设置 → 网络设置」的 `User-Agent` 用于普通站点请求（默认桌面 Chrome UA），清空保存可恢复默认。代理可在站点设置，账号可继承或单独覆盖。[代理配置](proxy-management-design.md) · [验证请求的 UA 规则](verification-platforms-design.md)
 
-首次显示站点时面板匿名拉取图标：AnyRouter/AgentRouter 优先读取 `/logo.png`，New API/Sub2API 查公开接口，自定义 HTTP 查公开首页并回退常用路径。图标在 SQLite 缓存 24 小时，失败后 15 分钟重试。
+首次显示站点时面板匿名拉取图标：AnyRouter/AgentRouter 优先读取 `/logo.png`，New API/Sub2API 查公开接口，Custom 查公开首页并回退常用路径。图标在 SQLite 缓存 24 小时，失败后 15 分钟重试。
 
 ## 会话、日志与运维
 

@@ -261,7 +261,8 @@ try {
     await trigger.click()
     await dialog.waitFor()
     if (route === '/sites') {
-      await dialog.getByLabel('站点类型', { exact: true }).selectOption('custom-http')
+      const kind = dialog.getByLabel('站点类型', { exact: true })
+      assert.deepEqual(await kind.selectOption({ label: 'Custom' }), ['custom-http'])
       const submit = dialog.getByRole('button', { name: '创建站点', exact: true })
       for (const scrollTop of [0, 300]) {
         await dialog.evaluate((el, offset) => { el.scrollTop = offset }, scrollTop)

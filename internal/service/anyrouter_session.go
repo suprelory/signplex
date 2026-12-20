@@ -19,7 +19,7 @@ func (c Config) sealCredentials(site Site, a *Account, input AccountTokens) (box
 		return c.sealCustomCredentials(site, a, input)
 	}
 	if input.CustomCredentials != nil {
-		return nil, nil, InvalidInput("自定义凭据仅用于自定义 HTTP 账号")
+		return nil, nil, InvalidInput("自定义凭据仅用于 Custom 账号")
 	}
 	if input.AccessToken != nil && site.Kind != anyrouter.Kind {
 		return nil, nil, InvalidInput("access_token 字段仅用于 AnyRouter")

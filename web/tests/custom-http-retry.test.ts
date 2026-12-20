@@ -3,7 +3,7 @@ import { canRetry, retrying, type Run } from '../src/api'
 
 const run = { site_kind: 'custom-http', state: 'failed', target_day: '2026-12-02', timezone: 'Asia/Shanghai', next_try_at: 1796228700 } as Run
 
-describe('custom HTTP retry availability', () => {
+describe('retry availability for Custom sites', () => {
   it('offers retry only for an unfinished task on its business day', () => {
     expect(canRetry(run, Date.parse('2026-12-02T15:59:59Z'))).toBe(true)
     expect(canRetry(run, Date.parse('2026-12-02T16:00:00Z'))).toBe(false)

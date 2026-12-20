@@ -187,7 +187,7 @@ export function SiteEditor({
                 <option key={value} value={value}>{name}</option>
               ))}
             </NativeSelect>
-            <small id="site-kind-hint">{{ 'new-api': '使用标准 New API 签到接口。', sub2api: '按二开站点配置查询与提交规则。', anyrouter: '使用 Access Token 和站点用户 ID。', agentrouter: '通过账号登录领取当日额度。', 'custom-http': '自定义请求、凭据字段与签到回执。' }[kind]}</small>
+            <small id="site-kind-hint">{{ 'new-api': '使用标准 New API 签到接口。', sub2api: '按二开站点配置查询与提交规则。', anyrouter: '使用 Access Token 和站点用户 ID。', agentrouter: '通过账号登录领取当日额度。', 'custom-http': '配置 HTTP 请求、凭据字段与签到回执。' }[kind]}</small>
           </div>
           <label className="field">
             站点名称

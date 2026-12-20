@@ -35,7 +35,7 @@ export const siteKindLabels = {
   sub2api: 'Sub2API',
   anyrouter: 'AnyRouter',
   agentrouter: 'AgentRouter',
-  'custom-http': '自定义 HTTP',
+  'custom-http': 'Custom',
 } as const
 
 export interface Site {

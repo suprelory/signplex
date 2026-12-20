@@ -10,7 +10,7 @@ import (
 
 func (c Config) sealCustomCredentials(site Site, a *Account, input AccountTokens) ([]byte, []byte, error) {
 	if input.CustomCredentials == nil || input.Token != "" || input.AuthToken != "" || input.Refresh != "" || input.ExpiresAt != nil || input.AccessToken != nil || input.Username != nil || input.Password != nil {
-		return nil, nil, InvalidInput("自定义 HTTP 账号请填写 custom_credentials")
+		return nil, nil, InvalidInput("Custom 账号请填写 custom_credentials")
 	}
 	if err := site.CustomHTTP.ValidateCredentials(input.CustomCredentials, true); err != nil {
 		return nil, nil, InvalidInput(err.Error())

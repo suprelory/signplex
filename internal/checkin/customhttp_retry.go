@@ -20,7 +20,7 @@ func (w Runner) Retry(ctx context.Context, id int64) (Run, error) {
 		return r, err
 	}
 	if r.SiteKind != customhttp.Kind {
-		return r, service.InvalidInput("仅自定义 HTTP 任务支持重新签到")
+		return r, service.InvalidInput("仅 Custom 任务支持重新签到")
 	}
 	return w.process(ctx, id, "manual", nil, nil)
 }
