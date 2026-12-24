@@ -25,6 +25,9 @@
   }
 }
 
+/* The sidebar is hidden through 800px, including the breakpoint itself. */
+@custom-variant with-sidebar (@media (width > 800px));
+
 /* Same condition as the dark tokens in theme.css. */
 @custom-variant dark (@media (prefers-color-scheme: dark));
 

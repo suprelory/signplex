@@ -71,7 +71,15 @@ function DaysInput({ value, change, disabled }: { value: string; change: (value:
   return <div className="field">
     <label htmlFor="cleanup-days">清理多少天前的记录</label>
     <Input id="cleanup-days" type="number" min="1" max="36500" step="1" required value={value} disabled={disabled} onChange={e => change(e.target.value)} />
-    <div className="head-actions cleanup-presets">{[7, 30, 90, 180].map(days => <Button key={days} type="button" variant="outline" size="sm" disabled={disabled} aria-pressed={value === String(days)} onClick={() => change(String(days))}>{days} 天</Button>)}</div>
+    <div className="head-actions cleanup-presets">
+      {[7, 30, 90, 180].map(days => (
+        <Button key={days} type="button" variant="outline" size="sm" disabled={disabled}
+          className="aria-pressed:border-ring aria-pressed:bg-muted"
+          aria-pressed={value === String(days)} onClick={() => change(String(days))}>
+          {days} 天
+        </Button>
+      ))}
+    </div>
   </div>
 }
 

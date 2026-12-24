@@ -106,8 +106,8 @@ function Login() {
 
 const themeCycle: Record<ThemeMode, ThemeMode> = { system: 'light', light: 'dark', dark: 'system' }
 const themeLabels: Record<ThemeMode, string> = { system: '跟随系统', light: '浅色模式', dark: '深色模式' }
-const themeOptions: { mode: ThemeMode; label: string; icon: typeof Monitor }[] = [
-  { mode: 'system', label: '跟随系统', icon: Monitor },
+const themeOptions: { mode: ThemeMode; label: string; short?: string; icon: typeof Monitor }[] = [
+  { mode: 'system', label: '跟随系统', short: '系统', icon: Monitor },
   { mode: 'light', label: '浅色', icon: Sun },
   { mode: 'dark', label: '深色', icon: Moon },
 ]
@@ -202,7 +202,7 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
           </div>
           <SidebarVersionAction />
           <div className="sidebar-theme" role="radiogroup" aria-label="界面主题">
-            {themeOptions.map(({ mode, label, icon: Icon }) => (
+            {themeOptions.map(({ mode, label, short, icon: Icon }) => (
               <button
                 key={mode}
                 type="button"
@@ -214,7 +214,7 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
                 onClick={() => setTheme(mode)}
               >
                 <Icon size={14} aria-hidden="true" />
-                <span>{label}</span>
+                <span>{short ?? label}</span>
               </button>
             ))}
           </div>
@@ -246,7 +246,7 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
           <div className="tools">
             <TopbarUpdateTrigger />
             <Button
-              variant="outline" size="icon-sm" className="tablet:hidden"
+              variant="outline" size="icon-sm" className="with-sidebar:hidden"
               aria-label={'主题：' + themeLabels[theme] + '，点击切换'}
               title={'界面主题：' + themeLabels[theme] + '（点击切换）'}
               onClick={() => setTheme(themeCycle[theme])}
@@ -264,7 +264,7 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
             </Button>
             {protectedSession && (
               <Button
-                variant="ghost" size="icon-sm" className="tablet:hidden"
+              variant="ghost" size="icon-sm" className="with-sidebar:hidden"
                 aria-label="退出登录"
                 data-session-logout
                 disabled={loggingOut}

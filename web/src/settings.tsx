@@ -32,8 +32,8 @@ export function GlobalSettings({ section = 'network' }: { section?: string }) {
   return <div className="settings-page">
     <PageHead title="全局设置" sub="配置请求网络、自动清理、验证服务与消息通知" />
     <Tabs value={selected} onValueChange={value => { window.location.hash = '/settings/' + value }}>
-      <TabsList className="settings-tabs grid w-full grid-cols-4 border border-solid border-border bg-card p-1.5" aria-label="设置分类">
-        {sections.map(({ id, label, short, icon: Icon }) => <TabsTrigger key={id} value={id} aria-label={label} className="data-[state=active]:bg-accent data-[state=active]:shadow-none">
+      <TabsList className="settings-tabs grid w-full grid-cols-4 border border-solid border-border p-1.5" aria-label="设置分类">
+        {sections.map(({ id, label, short, icon: Icon }) => <TabsTrigger key={id} value={id} aria-label={label} className="data-[state=active]:shadow-xs">
           <Icon /><span className="settings-tab-label">{label}</span><span className="settings-tab-short">{short}</span>
         </TabsTrigger>)}
       </TabsList>

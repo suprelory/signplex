@@ -28,6 +28,16 @@ function contrastReport(control) {
   }
   if (control) {
     const style = getComputedStyle(control)
+    if (control.matches('[role="switch"]')) {
+      const track = parse(style.backgroundColor)
+      const thumb = parse(getComputedStyle(control.querySelector('[data-slot="switch-thumb"]')).backgroundColor)
+      return Math.min(ratio(track, background(control.parentElement)), ratio(thumb, track))
+    }
+    if (control.matches('[aria-current="page"]')) {
+      const marker = getComputedStyle(control, '::before')
+      if (marker.content === 'none' || !(parseFloat(marker.width) > 0 && parseFloat(marker.height) > 0)) return 0
+      return ratio(parse(marker.backgroundColor), background(control))
+    }
     const color = control.matches(':focus-visible')
       ? style.boxShadow.match(/([\w-]+\([^()]*\)) 0px 0px 0px 3px/)?.[1]
       : style.borderLeftColor
@@ -49,6 +59,96 @@ function contrastReport(control) {
   return failures
 }
 
+async function checkTheme(page, mode, scheme) {
+  const actual = await page.evaluate(() => {
+    const root = document.documentElement
+    const colors = [...document.querySelectorAll('meta[name="theme-color"]')]
+    return {
+      mode: root.dataset.theme ?? null,
+      saved: localStorage.getItem('signplex:theme'),
+      scheme: getComputedStyle(root).colorScheme,
+      canvas: getComputedStyle(root).backgroundColor,
+      chrome: colors.filter(tag => matchMedia(tag.media).matches).map(tag => tag.content),
+    }
+  })
+  assert.deepEqual(actual, {
+    mode, saved: mode, scheme: mode ?? 'light dark',
+    canvas: scheme === 'dark' ? 'rgb(9, 9, 11)' : 'rgb(255, 255, 255)',
+    chrome: [scheme === 'dark' ? '#09090b' : '#ffffff'],
+  })
+}
+
+// Hold the application bundle so React cannot mask an incorrect first paint.
+async function checkFirstFrame(page, mode, scheme) {
+  const entry = Promise.withResolvers()
+  await page.route(/\/assets\/index-[^/]+\.js$/, async route => {
+    await entry.promise
+    await route.continue()
+  }, { times: 1 })
+  try {
+    if (mode) await page.reload({ waitUntil: 'commit' })
+    else await page.goto('/#/', { waitUntil: 'commit' })
+    await page.waitForFunction(() => document.styleSheets.length > 0 && !!document.body)
+    await checkTheme(page, mode, scheme)
+  } finally {
+    entry.resolve()
+  }
+  await page.getByRole('radiogroup', { name: '界面主题' }).waitFor()
+  await checkTheme(page, mode, scheme)
+}
+
+async function checkThemeControls(page) {
+  const sidebar = page.getByRole('radiogroup', { name: '界面主题' })
+  const mobile = page.getByRole('button', { name: /^主题：/ })
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [799, 800, 801, 1024, 1080, 1081, 1440]) {
+    await page.setViewportSize({ width, height: 1000 })
+    assert.equal(await mobile.isVisible(), width <= 800, `mobile theme button at ${width}px`)
+    assert.equal(await sidebar.isVisible(), width > 800, `sidebar theme options at ${width}px`)
+    if (width > 800) {
+      const brand = page.locator('.sidebar .brand span')
+      const button = await page.locator('.sidebar-collapse').boundingBox()
+      const label = await brand.boundingBox()
+      assert.ok(label.width > 0 && label.x + label.width <= button.x, `brand overlaps button at ${width}px`)
+      assert.ok(await brand.evaluate(e => e.scrollWidth <= e.clientWidth), `brand truncated at ${width}px`)
+    }
+  }
+  for (const [mode, label, system] of [['dark', '深色', 'light'], ['light', '浅色', 'dark']]) {
+    await page.emulateMedia({ colorScheme: system })
+    await sidebar.getByRole('radio', { name: label }).click()
+    await checkTheme(page, mode, mode)
+    await checkFirstFrame(page, mode, mode)
+    await sidebar.getByRole('radio', { name: '跟随系统' }).click()
+    await checkTheme(page, null, system)
+  }
+}
+
+async function checkControlContrast(page) {
+  await page.goto('/#/settings/cleanup')
+  const toggle = page.getByRole('switch', { name: '启用自动清理' })
+  await toggle.uncheck()
+  const active = page.locator('.side-nav [aria-current="page"]')
+  const presets = page.locator('.cleanup-presets button')
+  for (const [scheme, days] of [['light', '7'], ['dark', '30']]) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await page.getByRole('button', { name: days + ' 天', exact: true }).click()
+    await page.mouse.move(0, 0)
+    await page.locator('.cleanup-presets button, .side-nav a, [role="switch"]').evaluateAll(
+      items => Promise.all(items.flatMap(item => item.getAnimations().map(animation => animation.finished))),
+    )
+    assert.ok(await toggle.evaluate(contrastReport) >= 3, `${scheme} unchecked switch contrast`)
+    assert.ok(await active.evaluate(contrastReport) >= 3, `${scheme} current page indicator contrast`)
+    await page.getByRole('button', { name: '收起侧边栏' }).click()
+    assert.ok(await active.evaluate(contrastReport) >= 3, `${scheme} collapsed indicator contrast`)
+    await page.getByRole('button', { name: '展开侧边栏' }).click()
+    const selected = presets.and(page.locator('[aria-pressed="true"]'))
+    assert.equal(await selected.textContent(), days + ' 天')
+    assert.ok(await selected.evaluate(contrastReport) >= 3, `${scheme} selected preset border`)
+    const fills = await presets.evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor))
+    assert.notEqual(fills[0], fills[1], `${scheme} selected and unselected presets look identical`)
+  }
+}
+
 export async function checkDarkMode(browser, baseURL, adminToken) {
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, colorScheme: 'dark', reducedMotion: 'reduce' })
   try {
@@ -59,16 +159,7 @@ export async function checkDarkMode(browser, baseURL, adminToken) {
     page.on('pageerror', error => errors.push(String(error)))
     await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
 
-    // The first frame already uses the dark canvas: the stylesheet decides it before any script runs.
-    let releaseEntry
-    const entryHeld = new Promise(resolve => { releaseEntry = resolve })
-    await page.route(/\/assets\/index-[^/]+\.js$/, async route => { await entryHeld; await route.continue() })
-    await page.goto('/#/', { waitUntil: 'commit' })
-    await page.waitForFunction(() => document.styleSheets.length > 0 && !!document.body)
-    const firstFrame = await page.evaluate(() => [getComputedStyle(document.documentElement).colorScheme, getComputedStyle(document.documentElement).backgroundColor])
-    releaseEntry()
-    assert.equal(firstFrame[0], 'light dark')
-    assert.equal(firstFrame[1], 'rgb(18, 17, 25)', 'the page canvas must be dark before the app script runs')
+    await checkFirstFrame(page, null, 'dark')
 
     for (const [route, heading] of [['/', '签到总览'], ['/sites', '站点与账号'], ['/accounts', '账号总览'], ['/runs', '执行记录'], ['/settings', '全局设置']]) {
       await page.goto('/#' + route)
@@ -83,7 +174,7 @@ export async function checkDarkMode(browser, baseURL, adminToken) {
     await dialog.getByLabel('站点名称', { exact: true }).waitFor()
     assert.deepEqual(await page.evaluate(contrastReport), [], 'low contrast in the site editor')
     const surfaces = await dialog.evaluate(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element.querySelector('input')).backgroundColor])
-    assert.deepEqual(surfaces, ['rgb(34, 33, 44)', 'rgb(27, 26, 36)'])
+    assert.deepEqual(surfaces, ['rgb(9, 9, 11)', 'rgb(9, 9, 11)'])
 
     const input = dialog.getByLabel('站点名称', { exact: true })
     for (const scheme of ['dark', 'light']) {
@@ -99,9 +190,11 @@ export async function checkDarkMode(browser, baseURL, adminToken) {
       console.log(`${scheme} input contrast: border ${border.toFixed(2)}:1, focus ring ${ring.toFixed(2)}:1`)
     }
     await page.keyboard.press('Escape')
-    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(246, 246, 250)')
+    await checkTheme(page, null, 'light')
+    await checkThemeControls(page)
+    await checkControlContrast(page)
     assert.deepEqual(errors, [])
-    console.log('PASS: dark scheme from the first frame without scripts, 4.5:1 text contrast on every page and the site editor, light scheme restored')
+    console.log('PASS: system and saved themes before React, browser theme color, responsive theme controls, brand layout, text and control contrast, cleanup selection')
   } finally {
     await context.close()
   }

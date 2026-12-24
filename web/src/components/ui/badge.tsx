@@ -8,18 +8,18 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        success: "bg-success text-success-foreground",
-        warning: "bg-warning text-warning-foreground",
-        failure: "bg-destructive-muted text-destructive",
-        info: "bg-info text-info-foreground",
-        neutral: "bg-neutral text-neutral-foreground",
+        success: "border-success-border bg-success text-success-foreground",
+        warning: "border-warning-border bg-warning text-warning-foreground",
+        failure: "border-destructive-border bg-destructive-muted text-destructive",
+        info: "border-info-border bg-info text-info-foreground",
+        neutral: "border-border bg-neutral text-neutral-foreground",
         default: "bg-primary text-primary-foreground [a&]:hover:bg-primary/90",
         secondary:
           "bg-secondary text-secondary-foreground [a&]:hover:bg-secondary/90",
         destructive:
           "bg-destructive text-destructive-foreground focus-visible:ring-destructive [a&]:hover:bg-destructive/90",
         outline:
-          "border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
+          "border-border bg-card text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         ghost: "[a&]:hover:bg-accent [a&]:hover:text-accent-foreground",
         link: "text-primary underline-offset-4 [a&]:hover:underline",
       },

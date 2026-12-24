@@ -21,7 +21,7 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card-header"
       className={cn(
-        "flex min-h-15 items-center justify-between gap-3 border-0 border-b border-solid border-border px-5 py-4",
+        "flex min-h-14 items-center justify-between gap-3 border-0 border-b border-solid border-border px-6 py-4",
         className
       )}
       {...props}
@@ -34,7 +34,7 @@ function CardTitle({ className, asChild = false, ...props }: React.ComponentProp
   return (
     <Comp
       data-slot="card-title"
-      className={cn("text-base leading-snug font-semibold", className)}
+      className={cn("text-base leading-snug font-semibold tracking-tight", className)}
       {...props}
     />
   )

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -22,7 +22,7 @@ export function applyTheme(mode: ThemeMode) {
 export function useThemeMode() {
   const [mode, setMode] = useState<ThemeMode>(readStoredTheme)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyTheme(mode)
   }, [mode])
 

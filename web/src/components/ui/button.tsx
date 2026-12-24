@@ -12,17 +12,17 @@ const buttonVariants = cva(
         destructive:
           "bg-destructive text-destructive-foreground hover:bg-destructive-hover focus-visible:ring-destructive",
         outline:
-          "border-border bg-secondary text-secondary-foreground shadow-xs hover:bg-accent hover:text-accent-foreground",
+          "border-border bg-card text-foreground shadow-xs hover:bg-accent hover:text-accent-foreground",
         secondary:
           "bg-muted text-foreground hover:bg-accent",
         ghost:
           "bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
         "destructive-outline": "border-border bg-card text-destructive hover:bg-destructive-muted hover:text-destructive-hover",
         "destructive-ghost": "bg-transparent text-destructive hover:bg-destructive-muted hover:text-destructive-hover",
-        link: "bg-transparent text-primary underline-offset-4 hover:underline",
+        link: "bg-transparent text-foreground underline-offset-4 hover:underline",
       },
       size: {
-        default: "min-h-10 px-4 py-2.5",
+        default: "min-h-9 px-3.5 py-2",
         xs: "h-6 gap-1 rounded-md px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
         sm: "min-h-8 gap-1.5 px-2.5 py-1.5 text-xs",
         inline: "h-auto min-h-0 px-1 py-1.5 text-xs",
