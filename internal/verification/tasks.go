@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +23,8 @@ type Challenge struct {
 	CData   string
 }
 
-// TaskClient uses fixed provider hosts. Transport and timing can be replaced by tests.
+// TaskClient uses fixed hosts for hosted providers and the saved address for
+// Cloudflare Solver. Transport and timing can be replaced by tests.
 type TaskClient struct {
 	Transport    http.RoundTripper
 	UserAgent    func(context.Context) (string, error)
@@ -43,7 +45,7 @@ type taskReply struct {
 
 // Solve creates at most one task. check fences configuration before every request.
 // No platform response text, key, task ID or solution is suitable for logging.
-func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge Challenge, check func(context.Context) error) (token outbound.TurnstileToken, outcome Outcome) {
+func (c TaskClient) Solve(ctx context.Context, p Platform, challenge Challenge, check func(context.Context) error) (token outbound.TurnstileToken, outcome Outcome) {
 	phase := "validate"
 	defer func() { outcome.Phase = phase }()
 	timeout := c.Timeout
@@ -56,18 +58,24 @@ func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge C
 	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.Fragment != "" || !validText(challenge.SiteKey, 256) {
 		return outbound.TurnstileToken{}, Outcome{Code: "invalid_task"}
 	}
+	if p.Provider == CloudflareSolver {
+		var ok bool
+		if p.BaseURL, ok = ParseBaseURL(p.BaseURL); !ok {
+			return outbound.TurnstileToken{}, Outcome{Code: "invalid_url"}
+		}
+	}
 	interval := c.PollInterval
 	if interval <= 0 {
 		interval = time.Second
-		if provider == SolverQ {
+		if p.Provider == SolverQ {
 			interval = 3 * time.Second
 		}
 	}
 	var created taskReply
 	var o Outcome
 	phase = "create"
-	switch provider {
-	case PigeonW:
+	switch p.Provider {
+	case PigeonW, CloudflareSolver:
 		q := url.Values{"url": {challenge.PageURL}, "sitekey": {challenge.SiteKey}}
 		if challenge.Action != "" {
 			q.Set("action", challenge.Action)
@@ -75,7 +83,11 @@ func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge C
 		if challenge.CData != "" {
 			q.Set("cdata", challenge.CData)
 		}
-		created, o = c.request(ctx, provider, key, http.MethodGet, "https://cloudflare.pigeonw.com/turnstile?"+q.Encode(), nil, check)
+		if p.Provider == CloudflareSolver {
+			// Without it the deployment's shorter default solve budget applies.
+			q.Set("timeout", strconv.Itoa(min(max(int(timeout/time.Second), 10), 180)))
+		}
+		created, o = c.request(ctx, p, http.MethodGet, p.endpoint("/turnstile?"+q.Encode()), nil, check)
 	case SolverQ:
 		task := map[string]any{"type": "TurnstileTaskProxyless", "websiteURL": challenge.PageURL, "websiteKey": challenge.SiteKey}
 		metadata := map[string]string{}
@@ -88,7 +100,7 @@ func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge C
 		if len(metadata) > 0 {
 			task["metadata"] = metadata
 		}
-		created, o = c.request(ctx, provider, key, http.MethodPost, "https://solver.000.moe/createTask", map[string]any{"clientKey": key, "task": task}, check)
+		created, o = c.request(ctx, p, http.MethodPost, p.endpoint("/createTask"), map[string]any{"clientKey": p.Key, "task": task}, check)
 	default:
 		return outbound.TurnstileToken{}, Outcome{Code: "unknown_provider"}
 	}
@@ -108,10 +120,10 @@ func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge C
 		case <-timer.C:
 		}
 		var reply taskReply
-		if provider == PigeonW {
-			reply, o = c.request(ctx, provider, key, http.MethodGet, "https://cloudflare.pigeonw.com/result?"+url.Values{"id": {created.TaskID}}.Encode(), nil, check)
+		if p.Provider == SolverQ {
+			reply, o = c.request(ctx, p, http.MethodPost, p.endpoint("/getTaskResult"), map[string]string{"clientKey": p.Key, "taskId": created.TaskID}, check)
 		} else {
-			reply, o = c.request(ctx, provider, key, http.MethodPost, "https://solver.000.moe/getTaskResult", map[string]string{"clientKey": key, "taskId": created.TaskID}, check)
+			reply, o = c.request(ctx, p, http.MethodGet, p.endpoint("/result?"+url.Values{"id": {created.TaskID}}.Encode()), nil, check)
 		}
 		if o.Code != "ok" {
 			return outbound.TurnstileToken{}, o
@@ -123,7 +135,7 @@ func (c TaskClient) Solve(ctx context.Context, provider, key string, challenge C
 			}
 			return outbound.TurnstileToken{Value: reply.Solution.Token, UserAgent: reply.Solution.UserAgent}, o
 		case "processing":
-			if provider == SolverQ && reply.ErrorID == nil {
+			if p.Provider != PigeonW && reply.ErrorID == nil {
 				return outbound.TurnstileToken{}, Outcome{Code: "invalid_response", HTTP: o.HTTP}
 			}
 		default:
@@ -144,7 +156,7 @@ func canceled(ctx context.Context) Outcome {
 	return Outcome{Code: "canceled"}
 }
 
-func (c TaskClient) request(ctx context.Context, provider, key, method, endpoint string, body any, check func(context.Context) error) (taskReply, Outcome) {
+func (c TaskClient) request(ctx context.Context, p Platform, method, endpoint string, body any, check func(context.Context) error) (taskReply, Outcome) {
 	var reply taskReply
 	if ctx.Err() != nil {
 		return reply, canceled(ctx)
@@ -160,8 +172,9 @@ func (c TaskClient) request(ctx context.Context, provider, key, method, endpoint
 	if err != nil {
 		return reply, Outcome{Code: "invalid_task"}
 	}
-	if provider == PigeonW {
-		req.Header.Set("Authorization", "Bearer "+key)
+	// SolverQ takes its key in the body. An empty key sends no credential.
+	if p.Provider != SolverQ && p.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+p.Key)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -176,7 +189,7 @@ func (c TaskClient) request(ctx context.Context, provider, key, method, endpoint
 	defer resp.Body.Close()
 	o := Outcome{Code: "ok", HTTP: resp.StatusCode}
 	if resp.StatusCode/100 == 3 {
-		o = responseFailure(provider, resp.StatusCode, "")
+		o = responseFailure(p.Provider, resp.StatusCode, "")
 		return reply, o
 	}
 	const limit = 64 << 10
@@ -184,7 +197,7 @@ func (c TaskClient) request(ctx context.Context, provider, key, method, endpoint
 	if err != nil || len(raw) > limit || json.Unmarshal(raw, &reply) != nil {
 		o.Code = "invalid_response"
 		if resp.StatusCode/100 != 2 {
-			o = responseFailure(provider, resp.StatusCode, "")
+			o = responseFailure(p.Provider, resp.StatusCode, "")
 		}
 		if err != nil {
 			o.NetworkCause = outbound.BodyReadFailure(req, resp, err).Network.Cause
@@ -192,7 +205,7 @@ func (c TaskClient) request(ctx context.Context, provider, key, method, endpoint
 		return reply, o
 	}
 	if resp.StatusCode/100 != 2 || reply.ErrorID != nil && *reply.ErrorID != 0 || reply.ErrorCode != "" {
-		o = taskFailure(provider, resp.StatusCode, reply.ErrorCode)
+		o = taskFailure(p.Provider, resp.StatusCode, reply.ErrorCode)
 	}
 	return reply, o
 }
@@ -216,6 +229,10 @@ func taskFailure(provider string, status int, code string) Outcome {
 		if result, ok := pigeonWTaskErrors[code]; ok {
 			return Outcome{Code: result, HTTP: status, UpstreamCode: code}
 		}
+	}
+	// Cloudflare Solver also uses this code for unknown paths, but with HTTP 404.
+	if provider == CloudflareSolver && status == http.StatusOK && code == "ERROR_WRONG_PAGEURL" {
+		return Outcome{Code: "invalid_task", HTTP: status, UpstreamCode: code}
 	}
 	o := Outcome{HTTP: status, UpstreamCode: code}
 	switch code {

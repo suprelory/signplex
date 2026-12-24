@@ -23,7 +23,8 @@ export async function checkSettings(browser, baseURL, adminToken) {
     page.on('console', event => { if (event.type() === 'warning') errors.push(event.text()) })
     let platform = { provider: 'pigeonw', enabled: false, has_api_key: false, snapshot: null }
     const solver = { provider: 'solverq', enabled: true, has_api_key: true, snapshot: { balance: '27.25' }, last_result: 'site_failure_limit', last_http: 429 }
-    let platformWrite, channelWrite
+    let selfHosted = { provider: 'cloudflare-solver', enabled: false, has_api_key: false, snapshot: null }
+    let platformWrite, selfHostedWrite, selfHostedTests = 0, channelWrite
     const longLabel = 'notificationservice'.repeat(3)
     let channel = { id: 'settings-test', kind: 'webhook', name: '界面回归通知 ' + longLabel, enabled: true, revision: 1, proxy_id: '', site_scope: 'all', site_ids: [], triggers: ['manual', 'scheduled'], events: ['batch.summary', 'run.alert'], target_summary: 'https://' + longLabel + '.example/signplex', has_url: true, has_secret: false, has_bearer: false, last_success_at: null, last_error_code: '' }
     await page.route('**/api/v1/overview', async route => {
@@ -33,13 +34,25 @@ export async function checkSettings(browser, baseURL, adminToken) {
       await route.fulfill({ json: { ...overview, proxies: [proxy] } })
     })
     await page.route('**/api/v1/verification-platforms**', async route => {
+      const { pathname } = new URL(route.request().url())
+      if (pathname.includes('/cloudflare-solver')) {
+        if (route.request().method() === 'PATCH') {
+          selfHostedWrite = route.request().postDataJSON()
+          selfHosted = { ...selfHosted, enabled: selfHostedWrite.enabled ?? selfHosted.enabled,
+            base_url: selfHostedWrite.base_url?.replace(/\/+$/, '') ?? selfHosted.base_url, has_api_key: !!selfHostedWrite.api_key || selfHosted.has_api_key }
+        } else if (pathname.endsWith('/test')) {
+          selfHostedTests++
+          selfHosted = { ...selfHosted, last_result: 'endpoint_not_found', last_http: 404, tested_at: 1795914000 }
+        }
+        return route.fulfill({ json: selfHosted })
+      }
       if (route.request().method() === 'PATCH') {
         platformWrite = route.request().postDataJSON()
         platform = { ...platform, enabled: platformWrite.enabled ?? platform.enabled, has_api_key: !!platformWrite.api_key || platform.has_api_key }
       } else if (route.request().url().endsWith('/balance/refresh')) {
         platform = { ...platform, last_result: 'rpm_limit', last_http: 429 }
       }
-      await route.fulfill({ json: new URL(route.request().url()).pathname.endsWith('/verification-platforms') ? [platform, solver] : platform })
+      await route.fulfill({ json: pathname.endsWith('/verification-platforms') ? [selfHosted, platform, solver] : platform })
     })
     await page.route('**/api/v1/notification-channels**', async route => {
       if (route.request().method() === 'PATCH') {
@@ -121,6 +134,30 @@ export async function checkSettings(browser, baseURL, adminToken) {
     await platformForm.getByLabel('API Key', { exact: true }).fill('discarded-draft')
     await platformForm.getByRole('button', { name: '取消修改', exact: true }).click()
     assert.equal(await platformForm.getByLabel('API Key', { exact: true }).count(), 0)
+
+    // Cloudflare Solver needs an address and a key, and tests its connection instead of a balance.
+    const selfHostedForm = page.getByRole('form', { name: 'Cloudflare Solver', exact: true })
+    const address = selfHostedForm.getByLabel('API 地址', { exact: true })
+    assert.equal(await page.locator('.platform-form').first().getAttribute('aria-label'), 'Cloudflare Solver')
+    assert.equal(await selfHostedForm.getByText(/剩余额度|剩余积分/).count(), 0)
+    assert.equal(await selfHostedForm.getByRole('button', { name: '测试连接', exact: true }).isDisabled(), true)
+    await selfHostedForm.getByRole('switch', { name: '启用 Cloudflare Solver' }).check()
+    assert.equal(await address.evaluate(input => input.validity.valueMissing), true)
+    await address.fill('http://cloudflare-solver:3000/')
+    assert.equal(await selfHostedForm.evaluate(form => form.checkValidity()), false)
+    await selfHostedForm.getByLabel('API Key', { exact: true }).fill('fictional-solver-key')
+    assert.equal(await selfHostedForm.evaluate(form => form.checkValidity()), true)
+    await selfHostedForm.getByRole('button', { name: '保存修改', exact: true }).click()
+    await selfHostedForm.getByText('密钥已配置', { exact: true }).waitFor()
+    assert.deepEqual(selfHostedWrite, { enabled: true, base_url: 'http://cloudflare-solver:3000/', api_key: 'fictional-solver-key' })
+    assert.equal(await address.inputValue(), 'http://cloudflare-solver:3000')
+    await selfHostedForm.getByRole('button', { name: '测试连接', exact: true }).click()
+    await selfHostedForm.getByText('未找到 Solver 接口，请检查 API 地址', { exact: true }).waitFor()
+    assert.equal(selfHostedTests, 1)
+    await address.fill('http://solver.internal:3000')
+    assert.equal(await selfHostedForm.getByRole('button', { name: '测试连接', exact: true }).isDisabled(), true)
+    await selfHostedForm.getByRole('button', { name: '取消修改', exact: true }).click()
+    assert.equal(await address.inputValue(), 'http://cloudflare-solver:3000')
 
     // Mobile channel cards expose every action without horizontal scrolling.
     await page.getByRole('tab', { name: '消息通知', exact: true }).click()

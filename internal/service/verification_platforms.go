@@ -14,17 +14,18 @@ import (
 
 var (
 	ErrPlatformDisabled = errors.New("请先启用该验证平台并保存设置")
-	ErrPlatformChanged  = errors.New("平台配置或额度查询已更新，请查看最新结果")
+	ErrPlatformChanged  = errors.New("平台配置或测试结果已更新，请查看最新结果")
 )
 
 const verificationKeyScope = "verification-platform"
 
-// VerificationCredential is only used inside the worker; never expose it in an API response.
-func (c Config) VerificationCredential(ctx context.Context, provider string) (key string, revision int64, err error) {
+// VerificationCredential is only used inside the worker; never expose its key in an API response.
+func (c Config) VerificationCredential(ctx context.Context, provider string) (p verification.Platform, revision int64, err error) {
 	var box []byte
-	err = c.DB.QueryRowContext(ctx, "SELECT api_key_box,revision FROM verification_platforms WHERE provider=? AND enabled=1 AND api_key_box IS NOT NULL", provider).Scan(&box, &revision)
+	p.Provider = provider
+	err = c.DB.QueryRowContext(ctx, "SELECT api_key_box,base_url,revision FROM verification_platforms WHERE provider=? AND enabled=1 AND api_key_box IS NOT NULL", provider).Scan(&box, &p.BaseURL, &revision)
 	if err == nil {
-		key, err = c.Vault.Token(verificationKeyScope, provider, box)
+		p.Key, err = c.Vault.Token(verificationKeyScope, provider, box)
 	}
 	return
 }
@@ -33,6 +34,7 @@ type VerificationPlatform struct {
 	Provider   string                 `json:"provider"`
 	Enabled    bool                   `json:"enabled"`
 	HasAPIKey  bool                   `json:"has_api_key"`
+	BaseURL    string                 `json:"base_url,omitempty"` // Cloudflare Solver only.
 	Revision   int64                  `json:"revision"`
 	Snapshot   *verification.Snapshot `json:"snapshot"`
 	ObservedAt *int64                 `json:"observed_at,omitempty"`
@@ -41,12 +43,12 @@ type VerificationPlatform struct {
 	LastHTTP   int                    `json:"last_http,omitempty"`
 }
 
-const platformColumns = `provider, enabled, api_key_box IS NOT NULL, revision, snapshot, observed_at, tested_at, last_result, last_http`
+const platformColumns = `provider, enabled, api_key_box IS NOT NULL, base_url, revision, snapshot, observed_at, tested_at, last_result, last_http`
 const clearPlatformSnapshot = `, snapshot=NULL, observed_at=NULL, tested_at=NULL, last_result='', last_http=0`
 
 func scanPlatform(row scanner) (p VerificationPlatform, err error) {
 	var raw []byte
-	err = row.Scan(&p.Provider, &p.Enabled, &p.HasAPIKey, &p.Revision, &raw, &p.ObservedAt, &p.TestedAt, &p.LastResult, &p.LastHTTP)
+	err = row.Scan(&p.Provider, &p.Enabled, &p.HasAPIKey, &p.BaseURL, &p.Revision, &raw, &p.ObservedAt, &p.TestedAt, &p.LastResult, &p.LastHTTP)
 	if err == nil && raw != nil {
 		err = json.Unmarshal(raw, &p.Snapshot)
 	}
@@ -70,19 +72,35 @@ func (c Config) VerificationPlatforms(ctx context.Context) ([]VerificationPlatfo
 	return platforms, rows.Err()
 }
 
-func (c Config) UpdateVerificationPlatform(ctx context.Context, provider string, enabled *bool, apiKey *string) (p VerificationPlatform, err error) {
+// UpdateVerificationPlatform changes only the provided fields. baseURL applies
+// to Cloudflare Solver; an empty value removes it while the platform is disabled.
+func (c Config) UpdateVerificationPlatform(ctx context.Context, provider string, enabled *bool, baseURL, apiKey *string) (p VerificationPlatform, err error) {
 	err = c.Write(ctx, func(tx *sql.Tx) error {
 		var box []byte
 		var wasEnabled bool
-		if err := tx.QueryRowContext(ctx, "SELECT enabled, api_key_box FROM verification_platforms WHERE provider=?", provider).Scan(&wasEnabled, &box); err != nil {
+		var savedURL string
+		if err := tx.QueryRowContext(ctx, "SELECT enabled, api_key_box, base_url FROM verification_platforms WHERE provider=?", provider).Scan(&wasEnabled, &box, &savedURL); err != nil {
 			return err
 		}
-		if enabled == nil && apiKey == nil {
-			return InvalidInput("请提供启用状态或 API Key")
+		if enabled == nil && baseURL == nil && apiKey == nil {
+			return InvalidInput("请提供启用状态、API 地址或 API Key")
 		}
 		on := wasEnabled
 		if enabled != nil {
 			on = *enabled
+		}
+		address := savedURL
+		if baseURL != nil {
+			if provider != verification.CloudflareSolver {
+				return InvalidInput("该验证平台不支持自定义 API 地址")
+			}
+			address = ""
+			if raw := strings.TrimSpace(*baseURL); raw != "" {
+				var ok bool
+				if address, ok = verification.ParseBaseURL(raw); !ok {
+					return InvalidInput("请输入有效的 API 地址：仅支持 http 或 https，不能包含账号密码、查询参数或片段")
+				}
+			}
 		}
 		keyChanged := false
 		if apiKey != nil {
@@ -96,15 +114,20 @@ func (c Config) UpdateVerificationPlatform(ctx context.Context, provider string,
 				keyChanged = true
 			}
 		}
+		if on && provider == verification.CloudflareSolver && address == "" {
+			return InvalidInput("启用 Cloudflare Solver 前请填写 API 地址")
+		}
 		if on && len(box) == 0 {
 			return InvalidInput("启用验证平台前请填写 API Key")
 		}
-		if keyChanged || on != wasEnabled {
-			update := "UPDATE verification_platforms SET enabled=?, api_key_box=?, revision=revision+1"
-			if keyChanged {
+		// A new address or key fences in-flight tasks and invalidates old test results.
+		changed := keyChanged || address != savedURL
+		if changed || on != wasEnabled {
+			update := "UPDATE verification_platforms SET enabled=?, api_key_box=?, base_url=?, revision=revision+1"
+			if changed {
 				update += clearPlatformSnapshot
 			}
-			if _, err := tx.ExecContext(ctx, update+" WHERE provider=?", on, box, provider); err != nil {
+			if _, err := tx.ExecContext(ctx, update+" WHERE provider=?", on, box, address, provider); err != nil {
 				return err
 			}
 		}
@@ -125,10 +148,30 @@ func (c Config) RefreshVerificationBalance(ctx context.Context, provider string,
 	if provider != verification.PigeonW && provider != verification.SolverQ {
 		return VerificationPlatform{}, sql.ErrNoRows
 	}
+	return c.probePlatform(ctx, provider, "balance", func(p verification.Platform) (*verification.Snapshot, verification.Outcome) {
+		return verification.ReadBalance(ctx, p.Provider, p.Key, transport, c.UserAgent)
+	})
+}
+
+// TestVerificationPlatform checks a Cloudflare Solver address and key without
+// creating a task. The platform has no balance, so no snapshot is recorded.
+func (c Config) TestVerificationPlatform(ctx context.Context, provider string, transport http.RoundTripper) (VerificationPlatform, error) {
+	if provider != verification.CloudflareSolver {
+		return VerificationPlatform{}, sql.ErrNoRows
+	}
+	return c.probePlatform(ctx, provider, "connection", func(p verification.Platform) (*verification.Snapshot, verification.Outcome) {
+		return nil, verification.TaskClient{Transport: transport, UserAgent: c.UserAgent}.CheckConnection(ctx, p)
+	})
+}
+
+// probePlatform runs a request outside the write lock and records its result
+// only if neither a configuration change nor a newer probe intervened.
+func (c Config) probePlatform(ctx context.Context, provider, kind string, probe func(verification.Platform) (*verification.Snapshot, verification.Outcome)) (VerificationPlatform, error) {
 	var revision, seq int64
 	var box []byte
+	platform := verification.Platform{Provider: provider}
 	err := c.DB.QueryRowContext(ctx, `UPDATE verification_platforms SET probe_seq=probe_seq+1
-		WHERE provider=? AND enabled=1 RETURNING revision, probe_seq, api_key_box`, provider).Scan(&revision, &seq, &box)
+		WHERE provider=? AND enabled=1 RETURNING revision, probe_seq, api_key_box, base_url`, provider).Scan(&revision, &seq, &box, &platform.BaseURL)
 	if errors.Is(err, sql.ErrNoRows) {
 		return VerificationPlatform{}, ErrPlatformDisabled
 	}
@@ -140,7 +183,8 @@ func (c Config) RefreshVerificationBalance(ctx context.Context, provider string,
 	started := c.Now()
 	outcome := verification.Outcome{Code: "credential_unreadable"}
 	if key, err := c.Vault.Token(verificationKeyScope, provider, box); err == nil {
-		snapshot, outcome = verification.ReadBalance(ctx, provider, key, transport, c.UserAgent)
+		platform.Key = key
+		snapshot, outcome = probe(platform)
 	}
 	var raw *string
 	if snapshot != nil {
@@ -150,7 +194,7 @@ func (c Config) RefreshVerificationBalance(ctx context.Context, provider string,
 		}
 		raw = new(string(data))
 	}
-	// Configuration writes and newer probes can proceed while the HTTPS request is in flight.
+	// Configuration writes and newer probes can proceed while the request is in flight.
 	now := c.Now().Unix()
 	p, err := scanPlatform(c.DB.QueryRowContext(ctx, `UPDATE verification_platforms
 		SET tested_at=?, last_result=?, last_http=?, snapshot=COALESCE(?,snapshot),
@@ -161,8 +205,10 @@ func (c Config) RefreshVerificationBalance(ctx context.Context, provider string,
 		return VerificationPlatform{}, ErrPlatformChanged
 	}
 	if err == nil {
-		outcome.Phase = "balance"
-		outcome.Log(ctx, c.Logger, "verification platform balance tested",
+		if outcome.Phase == "" {
+			outcome.Phase = kind
+		}
+		outcome.Log(ctx, c.Logger, "verification platform "+kind+" tested",
 			slog.String("provider", provider), slog.Int64("elapsed_ms", c.Now().Sub(started).Milliseconds()))
 	}
 	return p, err

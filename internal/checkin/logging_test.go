@@ -121,7 +121,7 @@ func TestSolverQBusinessFailureLogsOneSanitizedProviderEvent(t *testing.T) {
 		status(w, false)
 	})
 	buf := captureLogs(f, slog.LevelWarn)
-	if _, err := f.UpdateVerificationPlatform(t.Context(), verification.SolverQ, new(true), new("private-fixture-key")); err != nil {
+	if _, err := f.UpdateVerificationPlatform(t.Context(), verification.SolverQ, new(true), nil, new("private-fixture-key")); err != nil {
 		t.Fatal(err)
 	}
 	f.Verification = &verification.TaskClient{Transport: verificationTransport(func(*http.Request) (*http.Response, error) {

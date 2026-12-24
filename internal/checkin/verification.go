@@ -95,8 +95,9 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 		client.UserAgent = w.UserAgent
 	}
 	tried := false
-	for _, provider := range []string{verification.PigeonW, verification.SolverQ} {
-		key, revision, err := w.VerificationCredential(ctx, provider)
+	// The self-hosted platform goes first; hosted platforms remain the fallback.
+	for _, provider := range []string{verification.CloudflareSolver, verification.PigeonW, verification.SolverQ} {
+		platform, revision, err := w.VerificationCredential(ctx, provider)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -130,7 +131,7 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 			return outbound.TurnstileToken{}, nil, err
 		}
 		tried = true
-		token, outcome := client.Solve(ctx, provider, key, challenge, func(ctx context.Context) error { return w.verificationFence(ctx, j, provider, revision) })
+		token, outcome := client.Solve(ctx, platform, challenge, func(ctx context.Context) error { return w.verificationFence(ctx, j, provider, revision) })
 		// Configuration may change during the final (including failed) response.
 		// Do not use its token or start another provider after that change.
 		if ctx.Err() != nil {

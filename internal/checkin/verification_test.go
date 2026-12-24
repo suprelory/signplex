@@ -6,7 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,7 +25,7 @@ func (f verificationTransport) RoundTrip(r *http.Request) (*http.Response, error
 func installVerification(t *testing.T, f *fixture, fallback bool, hook func(*http.Request)) *atomic.Int32 {
 	t.Helper()
 	for _, p := range []string{verification.PigeonW, verification.SolverQ} {
-		if _, err := f.UpdateVerificationPlatform(t.Context(), p, new(true), new("platform-secret-"+p)); err != nil {
+		if _, err := f.UpdateVerificationPlatform(t.Context(), p, new(true), nil, new("platform-secret-"+p)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -157,11 +159,11 @@ func TestVerificationLeaseConfigurationAndDayFences(t *testing.T) {
 			creates := installVerification(t, f, mode == "disabled failure", func(r *http.Request) {
 				switch mode {
 				case "disabled", "disabled failure":
-					if _, err := f.UpdateVerificationPlatform(t.Context(), "pigeonw", new(false), nil); err != nil {
+					if _, err := f.UpdateVerificationPlatform(t.Context(), "pigeonw", new(false), nil, nil); err != nil {
 						t.Fatal(err)
 					}
 				case "key rotated":
-					if _, err := f.UpdateVerificationPlatform(t.Context(), "pigeonw", nil, new("changed-secret")); err != nil {
+					if _, err := f.UpdateVerificationPlatform(t.Context(), "pigeonw", nil, nil, new("changed-secret")); err != nil {
 						t.Fatal(err)
 					}
 				case "address":
@@ -380,7 +382,7 @@ func TestVerificationFailureAndMissingKeyNeverSubmit(t *testing.T) {
 			}
 		})
 		creates := installVerification(t, f, true, nil)
-		if _, err := f.UpdateVerificationPlatform(t.Context(), "solverq", new(false), nil); err != nil {
+		if _, err := f.UpdateVerificationPlatform(t.Context(), "solverq", new(false), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		a := f.account(t, "member", "token")
@@ -503,5 +505,88 @@ func TestAnyRouterProfileVerificationUsesGETThenSigns(t *testing.T) {
 	r := runOne(t, f.Runner, a)
 	if r.State != "signed" || gets.Load() != 3 || posts.Load() != 1 || creates.Load() != 1 {
 		t.Fatal(r, gets.Load(), posts.Load(), creates.Load())
+	}
+}
+
+func TestCloudflareSolverFirstWithHostedFallback(t *testing.T) {
+	for _, mode := range []string{"solved", "unsolvable", "address changed"} {
+		t.Run(mode, func(t *testing.T) {
+			var posts atomic.Int32
+			f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/prefix/api/status":
+					fmt.Fprint(w, `{"success":true,"data":{"checkin_enabled":true,"turnstile_check":true,"turnstile_site_key":"0x4-test"}}`)
+				case r.Method == "POST":
+					posts.Add(1)
+					if r.URL.Query().Get("turnstile") != "verification-secret-token" {
+						t.Error("submitted without the solved token")
+					}
+					receipt(w, today, 0)
+				case r.URL.Path == "/prefix/api/user/self":
+					fmt.Fprint(w, `{"success":true,"data":{"quota":0}}`)
+				default:
+					status(w, false)
+				}
+			})
+			ctx := t.Context()
+			if _, err := f.UpdateVerificationPlatform(ctx, verification.CloudflareSolver, new(true), new("http://solver.internal:3000/prefix/"), new("platform-secret-solver")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.UpdateVerificationPlatform(ctx, verification.PigeonW, new(true), nil, new("platform-secret-pigeonw")); err != nil {
+				t.Fatal(err)
+			}
+			var mu sync.Mutex
+			var created []string
+			f.Verification = &verification.TaskClient{PollInterval: time.Millisecond, Transport: verificationTransport(func(r *http.Request) (*http.Response, error) {
+				solver := r.URL.Host == "solver.internal:3000"
+				if solver && (!strings.HasPrefix(r.URL.Path, "/prefix/") || r.Header.Get("Authorization") != "Bearer platform-secret-solver") {
+					t.Error("wrong Cloudflare Solver request", r.URL.Path)
+				}
+				body := `{"errorId":0,"status":"ready","solution":{"token":"verification-secret-token"}}`
+				if strings.HasSuffix(r.URL.Path, "/turnstile") {
+					mu.Lock()
+					created = append(created, r.URL.Host)
+					mu.Unlock()
+					body = `{"errorId":0,"taskId":"private-task-id"}`
+					if solver && mode == "address changed" {
+						if _, err := f.UpdateVerificationPlatform(ctx, verification.CloudflareSolver, nil, new("http://moved.internal:3000"), nil); err != nil {
+							t.Error(err)
+						}
+					}
+				} else if solver && mode == "unsolvable" {
+					body = `{"errorId":1,"errorCode":"ERROR_CAPTCHA_UNSOLVABLE","errorDescription":"private"}`
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			a := f.account(t, "member", "account-secret")
+			r := runOne(t, f.Runner, a)
+			h, err := f.History(ctx, "", "", "", r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var tasks []string
+			for _, task := range h[0].VerificationTasks {
+				tasks = append(tasks, task.Provider+":"+task.Code)
+			}
+			want := map[string][]string{
+				"solved":          {"cloudflare-solver:ok"},
+				"unsolvable":      {"cloudflare-solver:unsolvable", "pigeonw:ok"},
+				"address changed": {"cloudflare-solver:config_changed"},
+			}[mode]
+			wantPosts := int32(1)
+			if mode == "address changed" {
+				wantPosts = 0
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(tasks, want) || len(created) != len(want) || posts.Load() != wantPosts ||
+				(mode == "address changed") != (r.Reason == "verification_config_changed") {
+				t.Fatal(r, tasks, created, posts.Load())
+			}
+			raw, _ := json.Marshal(h)
+			if strings.Contains(string(raw), "secret") || strings.Contains(string(raw), "private-task-id") {
+				t.Fatal("verification credentials leaked in history")
+			}
+		})
 	}
 }

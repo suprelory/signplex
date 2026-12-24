@@ -1,32 +1,32 @@
-# PigeonW 与 SolverQ 平台 API 参考
+# 验证平台 API 参考
 
-SignPlex 使用两家平台的余额查询和异步 Turnstile 任务接口。本文于 2026-12-20 对照 [PigeonW 接口文档](https://cloudflare.pigeonw.com/docs) 和 [SolverQ 使用文档](https://solver.000.moe/#docs) 核对。示例金额来自平台文档。
+SignPlex 使用 PigeonW、SolverQ 两家平台的余额查询和异步 Turnstile 任务接口，以及用户自建的 Cloudflare Solver 的健康检查和异步 Turnstile 任务接口。PigeonW 与 SolverQ 部分于 2026-12-20 对照 [PigeonW 接口文档](https://cloudflare.pigeonw.com/docs) 和 [SolverQ 使用文档](https://solver.000.moe/#docs) 核对，示例金额来自平台文档。Cloudflare Solver 部分于 2026-12-24 对照 [cloudflare-solver 接口文档](https://github.com/kyuphoenix/cloudflare-solver/blob/1c0a38bb16c567232ec2503d7816c376e0fbd8c7/docs/api.md) 及同一提交的服务端实现核对。
 
 ## 能力对照
 
-| 文档列出的项目 | PigeonW | SolverQ |
-| --- | --- | --- |
-| Cloudflare Turnstile | 支持 | 支持，提供同步和异步两种服务形式 |
-| Google reCAPTCHA v2 | 未列出 | 未列出 |
-| Google reCAPTCHA v3 | 支持 | 未列出 |
-| Google reCAPTCHA Enterprise | 明确列出评分型 | 未列出 |
-| Cloudflare 站点访问验证 | 有单独说明，并说明与其他项目组合时的计费 | 未列为独立服务 |
+| 文档列出的项目 | PigeonW | SolverQ | Cloudflare Solver |
+| --- | --- | --- | --- |
+| Cloudflare Turnstile | 支持 | 支持，提供同步和异步两种服务形式 | 支持，异步接口 |
+| Google reCAPTCHA v2 | 未列出 | 未列出 | 未列出 |
+| Google reCAPTCHA v3 | 支持 | 未列出 | 未列出 |
+| Google reCAPTCHA Enterprise | 明确列出评分型 | 未列出 | 未列出 |
+| Cloudflare 站点访问验证 | 有单独说明，并说明与其他项目组合时的计费 | 未列为独立服务 | 提供 `/cf_clearance`，SignPlex 未使用 |
 
 「未列出」表示平台文档未给出对应接口。PigeonW 对 Enterprise 的说明限于评分型。
 
 ## 计费和结果保留
 
-| 项目 | PigeonW | SolverQ |
-| --- | --- | --- |
-| 额度单位 | 平台额度。进行中的任务会预占额度 | 积分。核对时 Turnstile 成功一次 1 积分，查询余额和任务结果均免费 |
-| 结算 | 普通任务成功扣 1 次，包含前置 Cloudflare 验证的组合任务成功扣 2 次。平台判定失败或超时不扣费 | 失败、超时或 10 分钟内未领取结果的任务自动退还积分 |
-| 结果保留 | 当前接口文档未注明保留时长 | 结果在服务端保留 5 分钟 |
+| 项目 | PigeonW | SolverQ | Cloudflare Solver |
+| --- | --- | --- | --- |
+| 额度单位 | 平台额度。进行中的任务会预占额度 | 积分。核对时 Turnstile 成功一次 1 积分，查询余额和任务结果均免费 | 无。自建服务不计费，也没有余额接口 |
+| 结算 | 普通任务成功扣 1 次，包含前置 Cloudflare 验证的组合任务成功扣 2 次。平台判定失败或超时不扣费 | 失败、超时或 10 分钟内未领取结果的任务自动退还积分 | 不扣费。并行求解数受部署的 `MAX_BROWSERS × TABS` 限制，排队超时返回 `ERROR_NO_SLOT_AVAILABLE` |
+| 结果保留 | 当前接口文档未注明保留时长 | 结果在服务端保留 5 分钟 | 结果保留 10 分钟，按 API Key 隔离 |
 
 SolverQ 的 **5 分钟**用于描述结果可读取的时长，**10 分钟**出现在未领取结果的退费规则中。PigeonW 的 `billing_units` 描述一次操作的消耗。SignPlex 仅从余额接口读取剩余额度 `balance`，未按单次消耗推算余额。金额和期限以平台当期文档为准。
 
 ## 余额查询的鉴权
 
-SignPlex 查询 PigeonW 余额时通过请求头传递平台令牌，查询 SolverQ 积分时通过 JSON 请求体传递。
+SignPlex 查询 PigeonW 余额时通过请求头传递平台令牌，查询 SolverQ 积分时通过 JSON 请求体传递。Cloudflare Solver 没有余额接口，改用[连接测试](#cloudflare-solver-连接测试)检查服务与密钥。
 
 ### PigeonW 余额与限额
 
@@ -161,6 +161,38 @@ SignPlex 每隔 1 秒调用 `GET https://cloudflare.pigeonw.com/result?id=<taskI
 
 通常需 15–30 秒。token 只使用一次，有效期约 300 秒，应在取得后尽快提交。`solution.userAgent` 为求解所用 UA，需要匹配 UA 的站点应随该请求使用。SolverQ 也提供同步 `/solve`，本项目使用异步接口。
 
+### Cloudflare Solver 创建与查询
+
+Cloudflare Solver 由用户自行部署，请求发往保存的 API 地址，下文记为 `<API 地址>`，可带路径前缀。Solver 接受 `Authorization: Bearer`、`X-API-Key` 请求头和 `api_key` 查询参数三种鉴权方式。SignPlex 只使用 Bearer 请求头，密钥不会进入 URL。Solver 未设置 `API_KEY` 时接口开放，任意密钥都能通过鉴权。
+
+SignPlex 向 `GET <API 地址>/turnstile` 发送下列参数，Solver 立即返回任务号。
+
+| 查询参数 | 含义 |
+| --- | --- |
+| `url` | 验证组件所在页面的完整 URL，必填 |
+| `sitekey` | 组件公开的 Site Key，必填 |
+| `action` | 可选，组件的 action |
+| `cdata` | 可选，组件的 cData |
+| `timeout` | 单次求解预算。SignPlex 传 `90`，与本地等待上限一致 |
+
+```json
+{"errorId":0,"taskId":"18ee9164f540b6a4..."}
+```
+
+Solver 的 `timeout` 范围为 10–180 秒，不传时使用部署的默认值（`timeOut` 环境变量，默认 29 秒）。SignPlex 不传 `proxy`，求解走 Solver 自身配置的出口（`DEFAULT_PROXY`、WARP 或直连）。
+
+SignPlex 每隔 1 秒调用 `GET <API 地址>/result?id=<taskId>`，使用相同 Bearer 鉴权。
+
+```json
+{"errorId":0,"status":"processing"}
+```
+
+```json
+{"errorId":0,"status":"ready","solution":{"token":"1.example-token"},"elapsed_time":4.23}
+```
+
+处理中和完成的响应都必须带 `errorId`。Turnstile 结果不含 User-Agent，提交 token 的请求沿用全局 UA。SignPlex 忽略 `elapsed_time`。
+
 token 在目标站点中的提交位置由该站点协议决定。New API 读取 URL 参数 `turnstile`；Sub2API 二开的字段需单独配置。平台返回 token 不等于目标站已完成签到。
 
 ### 任务失败
@@ -189,11 +221,24 @@ PigeonW 下列任务错误随 HTTP 200 返回。执行记录中的 `verification
 
 SignPlex 继续将 SolverQ 的旧错误码 `ERROR_WRONG_CAPTCHA_ID`、`ERROR_TASK_NOT_FOUND` 归为 `task_expired`。PigeonW 返回 `ERROR_WRONG_CAPTCHA_ID` 时仍按该平台的任务归属规则解释。
 
+Cloudflare Solver 的鉴权、参数和任务错误如下。它对未知路径返回 HTTP 404，错误码同为 `ERROR_WRONG_PAGEURL`，SignPlex 按 HTTP 状态区分路径错误和参数错误。
+
+| Cloudflare Solver 响应 | 结果码 | 含义 |
+| --- | --- | --- |
+| HTTP 401，`ERROR_KEY_DOES_NOT_EXIST` | `key_invalid` | 密钥无效或缺失 |
+| HTTP 404 | `endpoint_not_found` | 接口路径不存在，通常是 API 地址的路径前缀有误 |
+| HTTP 200，`ERROR_WRONG_PAGEURL` | `invalid_task` | 缺少 url 或 sitekey，或参数格式错误 |
+| HTTP 200，`ERROR_WRONG_CAPTCHA_ID` | `task_expired` | 任务不存在、不属于当前密钥或已过期 |
+| HTTP 200，`ERROR_CAPTCHA_UNSOLVABLE` | `unsolvable` | Solver 未能完成验证 |
+| HTTP 200，`ERROR_NO_SLOT_AVAILABLE` | `platform_busy` | 排队超时，暂无可用求解槽位 |
+| HTTP 5xx | `platform_unavailable` | Solver 或其前置反向代理不可用 |
+| 其他错误码 | `business_error` | 包括 `ERROR_PROXY_UNREACHABLE`。SignPlex 不传代理，正常不会出现 |
+
 下面的公共错误码也适用于任务调用。不要将 `errorDescription` 或未知错误码原样写入日志，它们可能回显请求参数。
 
 ## 平台错误码
 
-PigeonW 给出了 HTTP 状态与业务码的对应关系。SolverQ 文档说明 `createTask`、`getTaskResult` 和 `getBalance` 通常以 HTTP 200 返回 `errorId` 和 `errorCode`，另在限流说明中列出 HTTP 429。同步接口 `/solve` 有单独的错误格式，SignPlex 未使用该接口。
+本节对照两家托管平台的公共错误码，Cloudflare Solver 的错误码见[任务失败](#任务失败)。PigeonW 给出了 HTTP 状态与业务码的对应关系。SolverQ 文档说明 `createTask`、`getTaskResult` 和 `getBalance` 通常以 HTTP 200 返回 `errorId` 和 `errorCode`，另在限流说明中列出 HTTP 429。同步接口 `/solve` 有单独的错误格式，SignPlex 未使用该接口。
 
 | 含义 | PigeonW 文档 | SolverQ 文档 |
 | --- | --- | --- |
@@ -221,6 +266,30 @@ SolverQ 返回 HTTP 200 或 429 且 `errorCode` 为 `ERROR_TOO_MUCH_REQUESTS` �
 读余额时，同时检查 HTTP 状态、业务结果及数值字段。成功响应中的 `balance: 0` 是有效读数。额度不足、限流等查询失败时保留上次成功快照及其采集时间，最近测试结果单独更新。PigeonW 的两类 503 可依据业务码区分。SolverQ 的服务不可用错误码和 PigeonW 拼写不同，适配器应分别识别。
 
 平台额度、目标站点的账号余额和签到奖励是三种独立的数据。SignPlex 中的展示和核对流程见[验证平台接入设计](verification-platforms-design.md)。
+
+## Cloudflare Solver 连接测试
+
+「测试连接」由 SignPlex 服务端依次发出两个请求。它不调用 `/turnstile`，不会创建任务或占用求解槽位。
+
+1. `GET <API 地址>/health`，不携带密钥。要求返回 JSON，且 `status` 为 `ok`。
+2. `GET <API 地址>/result?id=signplex-probe-<随机值>`，携带 Bearer 密钥。Solver 只有在鉴权通过后，才会对不存在的任务号返回 HTTP 200 和 `ERROR_WRONG_CAPTCHA_ID`。SignPlex 据此判定密钥已被接受，结果记为 `ok`。
+
+健康检查的公开响应示例。
+
+```json
+{"status":"ok","dyno":"local","capacity":8,"available":8,"active":0}
+```
+
+第一步失败时不会发送密钥。第二步返回 HTTP 401 时记为 `key_invalid`，其他错误按[任务失败](#任务失败)中的 Cloudflare Solver 映射。下列结果码也适用于创建和轮询请求。
+
+| 结果码 | 触发条件 |
+| --- | --- |
+| `invalid_url` | 保存的 API 地址无效 |
+| `network` | 无法连接 API 地址 |
+| `redirect` | 返回 3xx。SignPlex 不跟随重定向，避免密钥被转发到其他主机 |
+| `invalid_response` | 2xx 响应不是预期的 JSON 或超出 64 KiB，或者健康检查、随机任务号的应答不符合 Solver 协议 |
+
+测试结果写入平台的 `tested_at`、`last_result` 和 `last_http`，不生成额度快照。日志只记录结果码、HTTP 状态、阶段（如 `health`、`auth`）、已识别的上游错误码和网络错误类别，不记录 `errorDescription`。
 
 ## PigeonW 用量与服务状态
 

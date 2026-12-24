@@ -16,8 +16,8 @@ func TestOpenClonesMigratedTemplateAndReopensExisting(t *testing.T) {
 	if err := s.DB.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 24 {
-		t.Fatalf("user_version = %d, want 24", version)
+	if version != 25 {
+		t.Fatalf("user_version = %d, want 25", version)
 	}
 	if _, err := s.DB.ExecContext(t.Context(), "UPDATE settings SET user_agent='TemplateTest/1.0' WHERE id=1"); err != nil {
 		t.Fatal(err)

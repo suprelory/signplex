@@ -70,8 +70,13 @@ DROP TABLE account_balances; ALTER TABLE accounts DROP COLUMN balance_revision;
 	defer upgraded.Close()
 	c = Config{Store: upgraded}
 	platforms, err := c.VerificationPlatforms(ctx)
-	if err != nil || len(platforms) != 2 || platforms[0].Enabled || platforms[1].Enabled || platforms[0].HasAPIKey || platforms[1].HasAPIKey {
+	if err != nil || len(platforms) != 3 {
 		t.Fatal("invalid default verification settings after upgrade", err)
+	}
+	for _, p := range platforms {
+		if p.Enabled || p.HasAPIKey || p.BaseURL != "" {
+			t.Fatal("invalid default verification settings after upgrade", p)
+		}
 	}
 	if ua, err := c.UserAgent(ctx); err != nil || ua != DefaultUserAgent {
 		t.Fatalf("upgraded User-Agent = %q, error %v", ua, err)

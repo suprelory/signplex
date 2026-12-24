@@ -56,7 +56,7 @@ Custom 适用于通过 HTTP 接口和静态凭据完成签到、返回 JSON 结�
 
 若接口需要 Turnstile，在站点中开启「提交签到前获取验证结果」，显式填写 Site Key、可选页面路径、action/cData 以及 token 位置（查询参数、JSON 顶层字段或表单字段，不得与模板已有字段冲突）。
 
-平台开关与密钥在「全局设置 → 验证平台」管理（两家同启时优先 PigeonW，失败回退 SolverQ）。仅支持接口层 Turnstile，不提供浏览器登录、reCAPTCHA、动态 JS 签名或自动 CSRF/Cookie 轮换。
+平台开关与密钥在「全局设置 → 验证平台」管理（启用多个平台时依次尝试 Cloudflare Solver、PigeonW、SolverQ，前一个失败再用下一个）。仅支持接口层 Turnstile，不提供浏览器登录、reCAPTCHA、动态 JS 签名或自动 CSRF/Cookie 轮换。
 
 ## 管理 API 示例
 

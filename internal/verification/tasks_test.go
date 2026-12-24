@@ -74,7 +74,7 @@ func TestTaskProtocolsAndPolling(t *testing.T) {
 					return reply(200, `{"errorId":0,"status":"ready","solution":{"token":"solved-token","userAgent":"solver-UA"}}`)
 				}
 			})
-			token, o := c.Solve(t.Context(), provider, "provider-key", Challenge{PageURL: "https://site.example/prefix/", SiteKey: "0x4-test", Action: "checkin", CData: "data"}, func(context.Context) error { checks++; return nil })
+			token, o := c.Solve(t.Context(), Platform{Provider: provider, Key: "provider-key"}, Challenge{PageURL: "https://site.example/prefix/", SiteKey: "0x4-test", Action: "checkin", CData: "data"}, func(context.Context) error { checks++; return nil })
 			wantUA := ""
 			if provider == SolverQ {
 				wantUA = "solver-UA"
@@ -116,7 +116,7 @@ func TestTaskFailuresAreBoundedAndSanitized(t *testing.T) {
 				}
 				return reply(tc.status, tc.body)
 			})}
-			token, o := c.Solve(t.Context(), PigeonW, "key", Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
+			token, o := c.Solve(t.Context(), Platform{Provider: PigeonW, Key: "key"}, Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
 			wantCalls := 1
 			phase := "create"
 			if tc.poll {
@@ -144,7 +144,7 @@ func TestTaskTimeoutAndConfigurationFence(t *testing.T) {
 				}
 				return reply(200, `{"status":"processing"}`)
 			})}
-		_, o := c.Solve(t.Context(), PigeonW, "key", Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, func(context.Context) error {
+		_, o := c.Solve(t.Context(), Platform{Provider: PigeonW, Key: "key"}, Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, func(context.Context) error {
 			if fence && calls > 0 {
 				return fmt.Errorf("changed")
 			}
@@ -181,6 +181,16 @@ func TestProviderTaskErrors(t *testing.T) {
 		{SolverQ, "ERROR_TASK_NOT_FOUND", "task_expired", 200, true},
 		{SolverQ, "ERROR_TIMEOUT", "business_error", 200, true},
 		{SolverQ, "ERROR_DAILY_LIMIT", "rate_limit", 429, false},
+		{CloudflareSolver, "ERROR_KEY_DOES_NOT_EXIST", "key_invalid", 401, false},
+		{CloudflareSolver, "ERROR_KEY_DOES_NOT_EXIST", "key_invalid", 401, true},
+		{CloudflareSolver, "ERROR_WRONG_PAGEURL", "invalid_task", 200, false},
+		{CloudflareSolver, "ERROR_WRONG_PAGEURL", "endpoint_not_found", 404, false},
+		{CloudflareSolver, "ERROR_WRONG_CAPTCHA_ID", "task_expired", 200, true},
+		{CloudflareSolver, "ERROR_CAPTCHA_UNSOLVABLE", "unsolvable", 200, true},
+		{CloudflareSolver, "ERROR_NO_SLOT_AVAILABLE", "platform_busy", 200, true},
+		{CloudflareSolver, "ERROR_PROXY_UNREACHABLE", "business_error", 200, true},
+		{CloudflareSolver, "ERROR_TIMEOUT", "business_error", 200, true},
+		{CloudflareSolver, "", "platform_unavailable", 502, true},
 	} {
 		t.Run(fmt.Sprintf("%s/%s/%d", tc.provider, tc.code, tc.status), func(t *testing.T) {
 			calls := 0
@@ -191,9 +201,9 @@ func TestProviderTaskErrors(t *testing.T) {
 				}
 				return reply(tc.status, fmt.Sprintf(`{"errorId":1,"errorCode":%q,"errorDescription":"private"}`, tc.code))
 			})}
-			token, got := c.Solve(t.Context(), tc.provider, "key", Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
+			token, got := c.Solve(t.Context(), Platform{Provider: tc.provider, BaseURL: "http://solver.internal:3000", Key: "key"}, Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
 			want := Outcome{Code: tc.want, HTTP: tc.status, Phase: "create", UpstreamCode: tc.code}
-			if tc.want == "business_error" || tc.want == "rate_limit" {
+			if tc.want == "business_error" || tc.want == "rate_limit" || tc.want == "endpoint_not_found" {
 				want.UpstreamCode = ""
 			}
 			wantCalls := 1

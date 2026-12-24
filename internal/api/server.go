@@ -108,6 +108,7 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 				r.Patch("/{provider}", s.updateVerificationPlatform)
 				r.Delete("/{provider}/credential", s.clearVerificationKey)
 				r.Post("/{provider}/balance/refresh", s.refreshVerificationBalance)
+				r.Post("/{provider}/test", s.testVerificationPlatform)
 			})
 			r.Route("/sites", func(r chi.Router) {
 				r.Get("/", s.sites)

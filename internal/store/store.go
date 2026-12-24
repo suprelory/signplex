@@ -86,6 +86,9 @@ var anyrouterAccessTokenMigration string
 //go:embed migrations/024_custom_http_retries.sql
 var customHTTPRetriesMigration string
 
+//go:embed migrations/025_cloudflare_solver.sql
+var cloudflareSolverMigration string
+
 type Store struct {
 	DB     *sql.DB
 	ReadDB *sql.DB
@@ -281,7 +284,12 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, customHTTPRetriesMigration); err != nil {
 			return nil, err
 		}
+		fallthrough
 	case 24:
+		if _, err = tx.ExecContext(ctx, cloudflareSolverMigration); err != nil {
+			return nil, err
+		}
+	case 25:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

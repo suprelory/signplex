@@ -16,7 +16,7 @@ import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
 import { useUIStore } from '@/stores/ui'
 import { useSites, useWorkspaceStore } from '@/stores/workspace'
-import { verificationResults } from '@/lib/verification-labels'
+import { platformName, verificationResults } from '@/lib/verification-labels'
 import { HistoryCleanup } from './history-cleanup'
 import { Button } from '@/components/ui/button'
 import { HistoryFilters } from '@/components/history-filters'
@@ -266,7 +266,7 @@ export function RunDetail({
               <ol className="attempts">
                 {run.verification_tasks.map((task, i) => <li key={i}>
                   <div className="attempt-dot" />
-                  <div><strong>{task.provider === 'pigeonw' ? 'PigeonW' : 'SolverQ'}</strong>
+                  <div><strong>{platformName(task.provider)}</strong>
                     <small>{clock(task.started_at, run.timezone, true)}
                       {task.http_status ? ' · HTTP ' + task.http_status : ''}
                       {task.finished_at != null ? ' · ' + Math.max(0, task.finished_at - task.started_at) + ' 秒' : ''}

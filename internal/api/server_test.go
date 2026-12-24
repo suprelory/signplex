@@ -135,13 +135,31 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 	request("POST", pigeon+"/balance/refresh", "", "", cookies[0], 409)
 	request("PATCH", platforms+"/unknown", `{"enabled":true}`, "", cookies[0], 404)
 	request("POST", platforms+"/unknown/balance/refresh", "", "", cookies[0], 404)
+	const solver = platforms + "/cloudflare-solver"
+	request("POST", solver+"/test", "", "https://different.example", cookies[0], 403)
+	request("POST", solver+"/test", "", "", cookies[0], 409)
+	request("POST", pigeon+"/test", "", "", cookies[0], 404)
+	request("POST", solver+"/balance/refresh", "", "", cookies[0], 404)
+	request("PATCH", pigeon, `{"base_url":"https://cloudflare.pigeonw.com"}`, "", cookies[0], 400)
+	request("PATCH", solver, `{"enabled":true,"base_url":"http://solver.internal:3000"}`, "", cookies[0], 400)
+	request("PATCH", solver, `{"base_url":"http://user:pass@solver.internal:3000"}`, "", cookies[0], 400)
+	request("PATCH", solver, `{"base_url":"http://solver.internal:3000","proxy":"socks5://proxy.internal"}`, "", cookies[0], 400)
+	saved := request("PATCH", solver, `{"enabled":true,"base_url":"http://solver.internal:3000/","api_key":"example-solver-key"}`, "", cookies[0], 200)
 	resp := request("PATCH", pigeon, `{"enabled":true,"api_key":"example-platform-key"}`, "", cookies[0], 200)
 	list := request("GET", platforms, "", "", cookies[0], 200)
 	var settings []service.VerificationPlatform
-	if json.Unmarshal(list.Body.Bytes(), &settings) != nil || len(settings) != 2 || !settings[0].Enabled || !settings[0].HasAPIKey ||
-		settings[1].Enabled || settings[1].HasAPIKey || settings[0].Snapshot != nil ||
-		strings.Contains(list.Body.String()+resp.Body.String(), "example-platform-key") {
-		t.Fatal("unexpected public platform configuration")
+	if json.Unmarshal(list.Body.Bytes(), &settings) != nil || len(settings) != 3 ||
+		settings[0].Provider != "cloudflare-solver" || !settings[0].Enabled || !settings[0].HasAPIKey || settings[0].BaseURL != "http://solver.internal:3000" ||
+		settings[1].Provider != "pigeonw" || !settings[1].Enabled || !settings[1].HasAPIKey || settings[1].BaseURL != "" || settings[1].Snapshot != nil ||
+		settings[2].Enabled || settings[2].HasAPIKey ||
+		strings.Contains(list.Body.String()+resp.Body.String()+saved.Body.String(), "example-platform-key") ||
+		strings.Contains(list.Body.String()+saved.Body.String(), "example-solver-key") {
+		t.Fatal("unexpected public platform configuration", list.Body.String())
+	}
+	cleared := request("DELETE", solver+"/credential", "", "", cookies[0], 200)
+	var solverSettings service.VerificationPlatform
+	if json.Unmarshal(cleared.Body.Bytes(), &solverSettings) != nil || solverSettings.Enabled || solverSettings.HasAPIKey || solverSettings.BaseURL != "http://solver.internal:3000" {
+		t.Fatal("clearing the Cloudflare Solver key should keep its address", cleared.Body.String())
 	}
 	for range 2 {
 		cleared := request("DELETE", pigeon+"/credential", "", "", cookies[0], 200)

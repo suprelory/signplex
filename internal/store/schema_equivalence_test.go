@@ -22,8 +22,8 @@ func inspectSchema(t *testing.T, db *sql.DB) schemaSnapshot {
 	t.Helper()
 	ctx := t.Context()
 	var version int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 24 {
-		t.Fatalf("user_version = %d, want 24 (err=%v)", version, err)
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 25 {
+		t.Fatalf("user_version = %d, want 25 (err=%v)", version, err)
 	}
 	var integrity string
 	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
@@ -235,7 +235,7 @@ func TestSchemaEquivalenceAcrossMigrationsAndConcurrentReads(t *testing.T) {
 		return tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version)
 	})
 	close(release)
-	if err != nil || version != 24 {
+	if err != nil || version != 25 {
 		t.Fatalf("concurrent read blocked or failed during write: version=%d, err=%v", version, err)
 	}
 	if err := <-writeDone; err != nil {

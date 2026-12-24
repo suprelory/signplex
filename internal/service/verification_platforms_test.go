@@ -2,11 +2,13 @@ package service
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +45,7 @@ func TestPlatformBalanceContractsAndSnapshots(t *testing.T) {
 	}
 	keys := map[string]string{verification.PigeonW: "pigeon-test-key", verification.SolverQ: "solver-test-key"}
 	for id, key := range keys {
-		if _, err := c.UpdateVerificationPlatform(ctx, id, new(true), &key); err != nil {
+		if _, err := c.UpdateVerificationPlatform(ctx, id, new(true), nil, &key); err != nil {
 			t.Fatal(err)
 		}
 		var box []byte
@@ -156,7 +158,7 @@ func TestPlatformBalanceContractsAndSnapshots(t *testing.T) {
 			t.Fatal("snapshot time changed or upstream private data escaped")
 		}
 	}
-	p, err := c.UpdateVerificationPlatform(ctx, verification.PigeonW, new(false), nil)
+	p, err := c.UpdateVerificationPlatform(ctx, verification.PigeonW, new(false), nil, nil)
 	if err != nil || p.Enabled || !p.HasAPIKey || p.Snapshot == nil {
 		t.Fatal("disabling lost the key or snapshot", err)
 	}
@@ -166,14 +168,14 @@ func TestPlatformBalanceContractsAndSnapshots(t *testing.T) {
 	})); !errors.Is(err, ErrPlatformDisabled) {
 		t.Fatal(err)
 	}
-	if p, err = c.UpdateVerificationPlatform(ctx, verification.PigeonW, new(true), nil); err != nil || !p.Enabled || p.Snapshot == nil {
+	if p, err = c.UpdateVerificationPlatform(ctx, verification.PigeonW, new(true), nil, nil); err != nil || !p.Enabled || p.Snapshot == nil {
 		t.Fatal("could not reuse saved key", err)
 	}
 	rev := p.Revision
-	if p, err = c.UpdateVerificationPlatform(ctx, verification.PigeonW, nil, new(keys[verification.PigeonW])); err != nil || p.Revision != rev || p.Snapshot == nil {
+	if p, err = c.UpdateVerificationPlatform(ctx, verification.PigeonW, nil, nil, new(keys[verification.PigeonW])); err != nil || p.Revision != rev || p.Snapshot == nil {
 		t.Fatal("saving the same key invalidated its reading", err)
 	}
-	if p, err = c.UpdateVerificationPlatform(ctx, verification.PigeonW, nil, new("replacement")); err != nil || !p.Enabled || !p.HasAPIKey ||
+	if p, err = c.UpdateVerificationPlatform(ctx, verification.PigeonW, nil, nil, new("replacement")); err != nil || !p.Enabled || !p.HasAPIKey ||
 		p.Revision == rev || p.Snapshot != nil || p.ObservedAt != nil || p.LastResult != "" {
 		t.Fatal("replacement retained a previous key's readings", err)
 	}
@@ -187,7 +189,7 @@ func TestPlatformProbeCannotOverwriteLaterChange(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			ctx, c := t.Context(), verificationConfig(t)
 			const id = verification.SolverQ
-			if _, err := c.UpdateVerificationPlatform(ctx, id, new(true), new("old-key")); err != nil {
+			if _, err := c.UpdateVerificationPlatform(ctx, id, new(true), nil, new("old-key")); err != nil {
 				t.Fatal(err)
 			}
 			// Interleave another administrator's operation between the HTTP send and the writeback.
@@ -195,9 +197,9 @@ func TestPlatformProbeCannotOverwriteLaterChange(t *testing.T) {
 				var err error
 				switch change {
 				case "disable":
-					_, err = c.UpdateVerificationPlatform(ctx, id, new(false), nil)
+					_, err = c.UpdateVerificationPlatform(ctx, id, new(false), nil, nil)
 				case "replace":
-					_, err = c.UpdateVerificationPlatform(ctx, id, nil, new("new-key"))
+					_, err = c.UpdateVerificationPlatform(ctx, id, nil, nil, new("new-key"))
 				case "clear":
 					_, err = c.ClearVerificationKey(ctx, id)
 				case "newer_probe":
@@ -214,10 +216,10 @@ func TestPlatformProbeCannotOverwriteLaterChange(t *testing.T) {
 				t.Fatal("accepted obsolete response", err)
 			}
 			platforms, err := c.VerificationPlatforms(ctx)
-			if err != nil || len(platforms) != 2 || platforms[0].TestedAt != nil {
+			if err != nil || len(platforms) != 3 || platforms[0].TestedAt != nil || platforms[1].TestedAt != nil {
 				t.Fatal(err)
 			}
-			p := platforms[1]
+			p := platforms[2]
 			if change == "newer_probe" {
 				if p.Snapshot == nil || p.Snapshot.Balance != "12" {
 					t.Fatal("newer reading was overwritten")
@@ -226,5 +228,136 @@ func TestPlatformProbeCannotOverwriteLaterChange(t *testing.T) {
 				t.Fatal("obsolete result survived a configuration change", p)
 			}
 		})
+	}
+}
+
+func TestCloudflareSolverSettingsAndConnectionTest(t *testing.T) {
+	ctx := t.Context()
+	c := verificationConfig(t)
+	var logs bytes.Buffer
+	c.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	var now int64 = 100
+	c.Now = func() time.Time { return time.Unix(now, 0) }
+	const id = verification.CloudflareSolver
+	platforms, err := c.VerificationPlatforms(ctx)
+	if err != nil || len(platforms) != 3 || platforms[0].Provider != id || platforms[0].Enabled || platforms[0].HasAPIKey || platforms[0].BaseURL != "" {
+		t.Fatal("new platform is not listed first and disabled", platforms, err)
+	}
+	var invalid InvalidInput
+	for _, tc := range []struct {
+		provider   string
+		enabled    *bool
+		url, key   *string
+		wantDetail string
+	}{
+		{id, nil, nil, nil, "请提供"},
+		{id, new(true), nil, nil, "API 地址"},
+		{id, new(true), new("http://solver.internal:3000"), nil, "API Key"},
+		{id, new(true), new(""), new("solver-test-key"), "API 地址"},
+		{id, nil, new("ftp://solver.internal"), nil, "API 地址"},
+		{id, nil, new("http://user:secret@solver.internal"), nil, "API 地址"},
+		{id, nil, new("http://solver.internal/?key=secret"), nil, "API 地址"},
+		{id, nil, new("http://solver.internal/#secret"), nil, "API 地址"},
+		{verification.PigeonW, nil, new("https://cloudflare.pigeonw.com"), nil, "不支持"},
+	} {
+		if _, err := c.UpdateVerificationPlatform(ctx, tc.provider, tc.enabled, tc.url, tc.key); !errors.As(err, &invalid) || !strings.Contains(err.Error(), tc.wantDetail) {
+			t.Fatalf("accepted invalid settings %+v: %v", tc, err)
+		}
+	}
+	p, err := c.UpdateVerificationPlatform(ctx, id, nil, new(" http://solver.internal:3000/prefix/ "), nil)
+	if err != nil || p.Enabled || p.BaseURL != "http://solver.internal:3000/prefix" || p.Revision != 2 {
+		t.Fatal("address was not saved in normalized form", p, err)
+	}
+	if p, err = c.UpdateVerificationPlatform(ctx, id, new(true), nil, new("solver-test-key")); err != nil || !p.Enabled || !p.HasAPIKey || p.Revision != 3 {
+		t.Fatal("could not enable a complete configuration", p, err)
+	}
+	var box []byte
+	if err := c.DB.QueryRow("SELECT api_key_box FROM verification_platforms WHERE provider=?", id).Scan(&box); err != nil || bytes.Contains(box, []byte("solver-test-key")) {
+		t.Fatal("key stored in plaintext", err)
+	}
+	if cred, _, err := c.VerificationCredential(ctx, id); err != nil || cred != (verification.Platform{Provider: id, BaseURL: "http://solver.internal:3000/prefix", Key: "solver-test-key"}) {
+		t.Fatal("worker cannot read the saved configuration", err)
+	}
+	var paths []string
+	test := func(respond func(*http.Request) *http.Response) (VerificationPlatform, error) {
+		now++
+		paths = paths[:0]
+		logs.Reset()
+		return c.TestVerificationPlatform(ctx, id, balanceTransport(func(r *http.Request) (*http.Response, error) {
+			paths = append(paths, r.URL.Path)
+			if r.URL.Host != "solver.internal:3000" || r.Method != "GET" || strings.Contains(r.URL.RawQuery, "solver-test-key") {
+				t.Error("incorrect connection test request", r.URL)
+			}
+			if r.URL.Path == "/prefix/health" {
+				if r.Header.Get("Authorization") != "" {
+					t.Error("key sent to the public health endpoint")
+				}
+				return platformResponse(200, `{"status":"ok","capacity":8,"available":8,"active":0}`), nil
+			}
+			if r.Header.Get("Authorization") != "Bearer solver-test-key" {
+				t.Error("key probe without the saved key")
+			}
+			return respond(r), nil
+		}))
+	}
+	p, err = test(func(*http.Request) *http.Response {
+		return platformResponse(200, `{"errorId":1,"errorCode":"ERROR_WRONG_CAPTCHA_ID","errorDescription":"private"}`)
+	})
+	var entry map[string]any
+	if err != nil || p.LastResult != "ok" || p.LastHTTP != 200 || p.TestedAt == nil || *p.TestedAt != now || p.Snapshot != nil || p.ObservedAt != nil ||
+		!slices.Equal(paths, []string{"/prefix/health", "/prefix/result"}) {
+		t.Fatal("unexpected connection test result", p, paths, err)
+	}
+	if strings.Contains(logs.String(), "solver-test-key") || strings.Contains(logs.String(), "private") ||
+		json.Unmarshal(logs.Bytes(), &entry) != nil || entry["phase"] != "auth" || entry["result"] != "ok" || entry["msg"] != "verification platform connection tested" {
+		t.Fatal("missing or unsanitized connection log", logs.String())
+	}
+	data, _ := json.Marshal(p)
+	if bytes.Contains(data, []byte("solver-test-key")) || !bytes.Contains(data, []byte(`"base_url":"http://solver.internal:3000/prefix"`)) {
+		t.Fatal("unexpected public platform data", string(data))
+	}
+	if p, err = test(func(*http.Request) *http.Response {
+		return platformResponse(401, `{"errorId":1,"errorCode":"ERROR_KEY_DOES_NOT_EXIST","errorDescription":"Unauthorized"}`)
+	}); err != nil || p.LastResult != "key_invalid" || p.LastHTTP != 401 {
+		t.Fatal("rejected key was not reported", p, err)
+	}
+	rev := p.Revision
+	if p, err = c.UpdateVerificationPlatform(ctx, id, nil, new("http://solver.internal:3000/prefix///"), new("solver-test-key")); err != nil || p.Revision != rev || p.LastResult != "key_invalid" {
+		t.Fatal("saving the same settings invalidated the test result", p, err)
+	}
+	// A different address fences the in-flight test and every older task.
+	if _, err = test(func(*http.Request) *http.Response {
+		if _, err := c.UpdateVerificationPlatform(ctx, id, nil, new("https://solver.example"), nil); err != nil {
+			t.Fatal(err)
+		}
+		return platformResponse(200, `{"errorId":1,"errorCode":"ERROR_WRONG_CAPTCHA_ID"}`)
+	}); !errors.Is(err, ErrPlatformChanged) {
+		t.Fatal("accepted a test of the previous address", err)
+	}
+	if platforms, err = c.VerificationPlatforms(ctx); err != nil || platforms[0].Revision != rev+1 || platforms[0].TestedAt != nil || platforms[0].LastResult != "" || platforms[0].BaseURL != "https://solver.example" {
+		t.Fatal("address change kept the previous test result", platforms[0], err)
+	}
+	if _, err = c.UpdateVerificationPlatform(ctx, id, nil, new(""), nil); !errors.As(err, &invalid) {
+		t.Fatal("removed the address of an enabled platform", err)
+	}
+	for _, provider := range []string{verification.PigeonW, verification.SolverQ, "unknown"} {
+		if _, err = c.TestVerificationPlatform(ctx, provider, nil); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatal("connection test is limited to Cloudflare Solver", provider, err)
+		}
+	}
+	if _, err = c.RefreshVerificationBalance(ctx, id, nil); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("Cloudflare Solver has no balance endpoint", err)
+	}
+	if p, err = c.ClearVerificationKey(ctx, id); err != nil || p.Enabled || p.HasAPIKey || p.BaseURL != "https://solver.example" || p.TestedAt != nil {
+		t.Fatal("clearing the key should disable the platform and keep its address", p, err)
+	}
+	if _, err = c.TestVerificationPlatform(ctx, id, balanceTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("disabled platform was contacted")
+		return nil, nil
+	})); !errors.Is(err, ErrPlatformDisabled) {
+		t.Fatal(err)
+	}
+	if p, err = c.UpdateVerificationPlatform(ctx, id, nil, new(""), nil); err != nil || p.BaseURL != "" {
+		t.Fatal("could not remove the address of a disabled platform", p, err)
 	}
 }

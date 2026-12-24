@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	PigeonW = "pigeonw"
-	SolverQ = "solverq"
+	PigeonW          = "pigeonw"
+	SolverQ          = "solverq"
+	CloudflareSolver = "cloudflare-solver" // Self-hosted; it has no balance endpoint.
 )
 
 type Snapshot struct {
@@ -159,6 +160,8 @@ func responseFailure(provider string, status int, code string) Outcome {
 		o.Code = "forbidden"
 	case status == http.StatusPaymentRequired:
 		o.Code = "insufficient_balance"
+	case status == http.StatusNotFound && provider == CloudflareSolver:
+		o.Code = "endpoint_not_found" // Usually a wrong path prefix in the saved address.
 	case status >= 500:
 		o.Code = "platform_unavailable"
 	case status/100 == 2:
