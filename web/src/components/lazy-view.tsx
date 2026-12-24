@@ -15,7 +15,7 @@ try {
   if (target === currentEntry || target === '1') sessionStorage.removeItem(reloadKey)
 } catch { /* Manual retry remains available when browser storage is disabled. */ }
 
-function CheckForUpdate() {
+function CheckForUpdate({ retryFailed }: { retryFailed: boolean }) {
   useEffect(() => {
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 5000)
@@ -27,19 +27,25 @@ function CheckForUpdate() {
       const src = html.querySelector(entrySelector)?.getAttribute('src')
       if (!src || controller.signal.aborted) return
       const next = new URL(src, response.url)
-      if (next.origin === location.origin && next.href !== currentEntry && sessionStorage.getItem(reloadKey) !== next.href) {
+      if (next.origin !== location.origin) return
+      if (next.href === currentEntry) {
+        // Some browsers cache a rejected import for the lifetime of the document.
+        // Only fall back to a fresh document after an explicit retry also failed.
+        if (retryFailed) location.reload()
+      } else if (sessionStorage.getItem(reloadKey) !== next.href) {
         sessionStorage.setItem(reloadKey, next.href)
         location.reload()
       }
     }
     void check().catch(() => { /* Keep the retry controls when the check is unavailable. */ })
     return () => { controller.abort(); window.clearTimeout(timeout) }
-  }, [])
+  }, [retryFailed])
   return null
 }
 
 class LoadBoundary extends Component<{
   children: ReactNode
+  retried: boolean
   retry: () => void
   failed?: (retry: () => void) => ReactNode
 }, { failed: boolean; chunk: boolean }> {
@@ -47,7 +53,7 @@ class LoadBoundary extends Component<{
   static getDerivedStateFromError(error: unknown) { return { failed: true, chunk: error instanceof ChunkLoadError } }
   render() {
     if (!this.state.failed) return this.props.children
-    return <>{this.state.chunk && <CheckForUpdate />}
+    return <>{this.state.chunk && <CheckForUpdate retryFailed={this.props.retried} />}
       {this.props.failed?.(this.props.retry) ?? <LoadError retry={this.props.retry} />}
     </>
   }
@@ -80,7 +86,7 @@ export function lazyView<T extends ComponentType<any>>(loader: () => Promise<{ d
     // Keep the component type stable within a mount, including when its import resolves.
     const Loaded = useMemo(() => resolved ?? lazy(load), [attempt])
     const { fallback, failed, ...contentProps } = props
-    return <LoadBoundary key={attempt} retry={() => setAttempt(n => n + 1)} failed={failed}>
+    return <LoadBoundary key={attempt} retried={attempt > 0} retry={() => setAttempt(n => n + 1)} failed={failed}>
       <Suspense fallback={fallback ?? <Skeleton label="正在加载内容…" />}>
         {createElement(Loaded, contentProps as ComponentProps<T>)}
       </Suspense>

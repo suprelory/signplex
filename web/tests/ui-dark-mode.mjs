@@ -123,6 +123,16 @@ async function checkThemeControls(page) {
   }
 }
 
+// Changing the scheme or focus can cancel and replace a transition. Poll the
+// current animations on each frame instead of holding a cancelled finished promise.
+async function waitForTransitions(page, selector) {
+  await page.waitForFunction(query => {
+    const controls = document.querySelectorAll(query)
+    return controls.length > 0 && [...controls].every(control =>
+      !control.getAnimations().some(animation => animation.playState === 'running' || animation.pending))
+  }, selector)
+}
+
 async function checkControlContrast(page) {
   await page.goto('/#/settings/cleanup')
   const toggle = page.getByRole('switch', { name: '启用自动清理' })
@@ -133,9 +143,7 @@ async function checkControlContrast(page) {
     await page.emulateMedia({ colorScheme: scheme })
     await page.getByRole('button', { name: days + ' 天', exact: true }).click()
     await page.mouse.move(0, 0)
-    await page.locator('.cleanup-presets button, .side-nav a, [role="switch"]').evaluateAll(
-      items => Promise.all(items.flatMap(item => item.getAnimations().map(animation => animation.finished))),
-    )
+    await waitForTransitions(page, '.cleanup-presets button, .side-nav a, [role="switch"]')
     assert.ok(await toggle.evaluate(contrastReport) >= 3, `${scheme} unchecked switch contrast`)
     assert.ok(await active.evaluate(contrastReport) >= 3, `${scheme} current page indicator contrast`)
     await page.getByRole('button', { name: '收起侧边栏' }).click()
@@ -180,11 +188,11 @@ export async function checkDarkMode(browser, baseURL, adminToken) {
     for (const scheme of ['dark', 'light']) {
       await page.emulateMedia({ colorScheme: scheme })
       await dialog.getByLabel('站点类型', { exact: true }).focus()
-      await input.evaluate(e => Promise.all(e.getAnimations().map(a => a.finished)))
+      await waitForTransitions(page, '[role="dialog"] input')
       const border = await input.evaluate(contrastReport)
       await input.focus()
       await input.and(page.locator(':focus-visible')).waitFor()
-      await input.evaluate(e => Promise.all(e.getAnimations().map(a => a.finished)))
+      await waitForTransitions(page, '[role="dialog"] input')
       const ring = await input.evaluate(contrastReport)
       assert.ok(Math.min(border, ring) >= 3, `${scheme} input contrast: border ${border}, focus ring ${ring}`)
       console.log(`${scheme} input contrast: border ${border.toFixed(2)}:1, focus ring ${ring.toFixed(2)}:1`)
