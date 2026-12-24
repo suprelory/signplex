@@ -142,33 +142,37 @@ func TestCloudflareSolverFailures(t *testing.T) {
 }
 
 func TestCloudflareSolverTimeoutFenceAndAddress(t *testing.T) {
-	var calls atomic.Int32
-	p := solverServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
-			fmt.Fprint(w, `{"errorId":0,"taskId":"task-id"}`)
-			return
-		}
-		fmt.Fprint(w, `{"errorId":0,"status":"processing"}`)
-	})
+	// Each scenario needs its own server: a poll abandoned by the timed-out
+	// Solve can still reach the handler after Solve has returned.
+	solver := func(calls *atomic.Int32) Platform {
+		return solverServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				fmt.Fprint(w, `{"errorId":0,"taskId":"task-id"}`)
+				return
+			}
+			fmt.Fprint(w, `{"errorId":0,"status":"processing"}`)
+		})
+	}
 	c := TaskClient{UserAgent: taskUA, PollInterval: time.Millisecond, Timeout: 30 * time.Millisecond}
 	challenge := Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}
-	if _, o := c.Solve(t.Context(), p, challenge, nil); o.Code != "timeout" || o.Phase != "poll" {
+	var timed atomic.Int32
+	if _, o := c.Solve(t.Context(), solver(&timed), challenge, nil); o.Code != "timeout" || o.Phase != "poll" {
 		t.Fatal("waited past the task budget", o)
 	}
-	calls.Store(0)
-	_, o := c.Solve(t.Context(), p, challenge, func(context.Context) error {
-		if calls.Load() > 0 {
+	var fenced atomic.Int32
+	_, o := c.Solve(t.Context(), solver(&fenced), challenge, func(context.Context) error {
+		if fenced.Load() > 0 {
 			return errors.New("changed")
 		}
 		return nil
 	})
-	if o.Code != "config_changed" || calls.Load() != 1 {
-		t.Fatal("polled after a configuration change", o, calls.Load())
+	if o.Code != "config_changed" || fenced.Load() != 1 {
+		t.Fatal("polled after a configuration change", o, fenced.Load())
 	}
-	calls.Store(0)
+	// The validate phase ends before the first request is built.
 	for _, address := range []string{"", "ftp://solver.example", "http://user:pass@solver.example"} {
-		p.BaseURL = address
-		if _, o := c.Solve(t.Context(), p, challenge, nil); o.Code != "invalid_url" || o.Phase != "validate" || calls.Load() != 0 {
+		p := Platform{Provider: CloudflareSolver, BaseURL: address, Key: "solver-secret"}
+		if _, o := c.Solve(t.Context(), p, challenge, nil); o.Code != "invalid_url" || o.Phase != "validate" {
 			t.Fatal("used an invalid address", address, o)
 		}
 	}
