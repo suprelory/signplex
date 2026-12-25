@@ -5,6 +5,7 @@
 @import 'tw-animate-css';
 @import 'sonner/dist/styles.css' layer(components);
 @import './styles.css' layer(components);
+@import './tables.css';
 @import './components.css' layer(components);
 @import './loading.css' layer(components);
 @import './settings.css' layer(components);

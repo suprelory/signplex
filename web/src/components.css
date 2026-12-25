@@ -40,7 +40,6 @@
 .modal-footer { display: flex; flex-wrap: wrap; }
 [data-slot='dialog-overlay'], [data-slot='alert-dialog-overlay'] { backdrop-filter: blur(3px); }
 .content > .problem { margin-bottom: 15px; }
-.notification-panel [data-slot='table-cell']:last-child .head-actions { justify-content: flex-end; }
 [data-sonner-toaster] { font-family: var(--font-sans); }
 [data-sonner-toast] button { border-style: solid; }
 

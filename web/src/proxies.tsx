@@ -80,7 +80,7 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
       {proxies.length ? (
         <div className="table-scroll">
           <Table className="proxy-table">
-            <TableHeader><TableRow><TableHead>代理</TableHead><TableHead>出口地理位置</TableHead><TableHead>引用账号</TableHead><TableHead>操作</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>代理</TableHead><TableHead>出口地理位置</TableHead><TableHead column="count">引用账号</TableHead><TableHead column="actions">操作</TableHead></TableRow></TableHeader>
             <TableBody>{proxies.map(proxy => {
               const references = usage.get(proxy.proxy_id)
               const busy = resourceBusy(ui.busy, '/proxies/' + proxy.proxy_id)
@@ -91,11 +91,11 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
                   <TableCell><strong>{proxy.name}</strong><small className="font-mono">{proxy.address}</small>
                     <small>{proxy.authenticated ? '已配置认证' : '未配置认证'}</small></TableCell>
                   <TableCell data-label="出口地理位置"><LocationValue proxy={proxy} reading={reading} compact /></TableCell>
-                  <TableCell data-label="引用账号">
-                    <Button variant="link" size="inline" onClick={() => setReferenceID(proxy.proxy_id)}>{references?.accounts ?? 0} 个账号</Button>
+                  <TableCell column="count" data-label="引用账号">
+                    <Button variant="link" size="inline" className="px-0 border-x-0" onClick={() => setReferenceID(proxy.proxy_id)}>{references?.accounts ?? 0} 个账号</Button>
                     <small>{references?.defaults ?? 0} 个默认站点 · {proxy.notification_channels} 个通知渠道</small>
                   </TableCell>
-                  <TableCell><div className="head-actions">
+                  <TableCell column="actions"><div className="row-actions">
                     <Button variant="ghost" size="inline" disabled={locating} onClick={() => void load(proxy, true)}>
                       <RefreshCw className={locating ? 'spin' : ''} />{locating ? '定位中' : '刷新位置'}
                     </Button>

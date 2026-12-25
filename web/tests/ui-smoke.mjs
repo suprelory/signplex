@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { checkPerformance } from './ui-performance.mjs'
 import { checkLists } from './ui-lists.mjs'
+import { checkAlignment } from './ui-alignment.mjs'
 import { checkChunkLoading } from './ui-chunk-loading.mjs'
 import { checkSettings } from './ui-settings.mjs'
 import { checkAnyRouter } from './ui-anyrouter.mjs'
@@ -196,8 +197,11 @@ try {
   await siteSwitch.click()
   await waitForSwitch(siteSwitch, false)
   await page.getByText('站点已暂停，所属账号的签到计划已暂停执行。').waitFor()
-  await page.setViewportSize({ width: 1440, height: 1000 })
   await page.getByRole('button', { name: '列表视图' }).click()
+  await accountTable.getByRole('button', { name: /更多操作/ }).waitFor()
+  assert.ok(await accountTable.evaluate(table => table.parentElement.scrollWidth <= table.parentElement.clientWidth + 1))
+  assert.equal(await accountTable.locator('[data-column="switch"][data-label]').evaluate(cell => getComputedStyle(cell, '::before').content), '"启用"')
+  await page.setViewportSize({ width: 1440, height: 1000 })
   await accountTable.getByRole('switch').click()
   await waitForSwitch(accountSwitch, true)
   assert.equal(await accountTable.getByRole('button', { name: '签到', exact: true }).isDisabled(), true)
@@ -336,6 +340,7 @@ try {
   console.log('UI smoke checks passed: authentication/expiry/logout, store reset/navigation, form validation/submission, pending guards, destructive cancel/error/retry, toast layout and mobile focus/overflow.')
   await checkPerformance(browser, baseURL, adminToken)
   await checkLists(browser, baseURL)
+  await checkAlignment(browser, baseURL)
   await checkChunkLoading(browser, baseURL, adminToken)
   await checkSettings(browser, baseURL, adminToken)
   await checkAnyRouter(browser, baseURL, adminToken)

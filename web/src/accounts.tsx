@@ -60,23 +60,23 @@ function AccountListRow({ row, reading, now }: { row: AccountRow; reading?: Acco
           </span>
         </a>
       </TableCell>
-      <TableCell data-label="今日状态">
+      <TableCell column="status" data-label="今日状态">
         <TodayStatus site={site} id={account.account_id} emptyLabel={paused || '待签到'} />
         {state && paused && <small>{paused}</small>}
       </TableCell>
-      <TableCell data-label="余额（USD）">
+      <TableCell column="amount" data-label="余额（USD）">
         <BalanceValue site={site} reading={reading} />
       </TableCell>
-      <TableCell data-label="最近运行时间" className="account-run-time">
+      <TableCell column="time" data-label="最近运行时间">
         {account.last_run_at != null ? <RelativeTime at={account.last_run_at} zone={site.timezone} now={now} /> : <span className="muted">尚未运行</span>}
       </TableCell>
-      <TableCell data-label="下次运行时间" className="account-run-time">
+      <TableCell column="time" data-label="下次运行时间">
         {!paused && account.next_due_at != null ? <RelativeTime at={account.next_due_at} zone={site.timezone} now={now} /> :
           <span className="muted">{paused ? '已暂停' : '暂无计划'}</span>}
         <small className="account-plan" title={plan + ' · ' + planSource}>{plan} · {planSource}</small>
       </TableCell>
-      <TableCell className="account-action">
-        <div className="head-actions">
+      <TableCell column="actions">
+        <div className="row-actions">
           <Button
             variant="outline" size="sm"
             disabled={!!paused || working || done || resourceBusy(ui.busy, path, runOperation(site, account))}
@@ -197,11 +197,11 @@ export function Accounts() {
                 <TableRow>
                   <TableHead>账号名</TableHead>
                   <TableHead>站点</TableHead>
-                  <TableHead>今日状态</TableHead>
-                  <TableHead>余额（USD）</TableHead>
-                  <TableHead>最近运行时间</TableHead>
-                  <TableHead>下次运行时间</TableHead>
-                  <TableHead>操作</TableHead>
+                  <TableHead column="status">今日状态</TableHead>
+                  <TableHead column="amount">余额（USD）</TableHead>
+                  <TableHead column="time" data-field="last-run">最近运行时间</TableHead>
+                  <TableHead column="time" data-field="next-run">下次运行时间</TableHead>
+                  <TableHead column="actions">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

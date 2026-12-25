@@ -101,11 +101,6 @@ function PlatformForm({ platform: p, updated, reload }: {
         </div>
         <Switch aria-label={'启用 ' + name} checked={enabled} disabled={busy || testing} onCheckedChange={setEnabledDraft} />
       </div>
-      {!selfHosted && <div className="platform-balance">
-        <span>{p.provider === 'solverq' ? '剩余积分' : '剩余额度'}</span>
-        <strong className="numeric">{snapshot?.balance ?? '尚无读数'}</strong>
-        <small>{p.observed_at != null ? '更新于 ' + clock(p.observed_at, undefined, 'full') : '测试连接后获取最新额度'}</small>
-      </div>}
       <div className="platform-connection">
         <span className="shrink-0">最近测试</span>
         <Badge variant={p.last_result === 'ok' ? 'success' : p.last_result ? 'warning' : 'neutral'}
@@ -113,27 +108,35 @@ function PlatformForm({ platform: p, updated, reload }: {
           {p.last_result ? verificationResults[p.last_result] ?? label(p.last_result) : '尚未测试'}
         </Badge>
       </div>
-      {selfHosted && <div className="field">
-        <label htmlFor={id + 'url'}>API 地址</label>
-        <Input id={id + 'url'} className="font-mono" type="url" autoComplete="off" autoCapitalize="none" spellCheck={false}
-          value={address} disabled={busy} placeholder="http://cloudflare-solver:3000" required={enabled}
-          aria-describedby={id + 'url-hint'} onChange={e => setAddressDraft(e.target.value)} />
-        <small id={id + 'url-hint'}>由 SignPlex 服务端直接访问，浏览器能打开不代表服务端可以连接。跨主机访问建议使用 HTTPS。</small>
-      </div>}
-      {p.has_api_key && <div className="platform-credential"><span><KeyRound size={16} />密钥已配置</span><Button variant="link" size="inline" onClick={() => setConfiguring(v => !v)}>{configuring ? '收起' : '更换密钥'}</Button></div>}
-      {(configuring || !p.has_api_key) && <div className="field">
-        <label htmlFor={id + 'key'}>API Key</label>
-        <Input id={id + 'key'} type="password" autoComplete="new-password" spellCheck={false} value={key} disabled={busy}
-          placeholder={p.has_api_key ? '已配置，留空保留原密钥' : '填写 ' + name + ' 的 API Key'}
-          required={enabled && !p.has_api_key} aria-describedby={selfHosted ? id + 'key-hint' : undefined} onChange={e => setKey(e.target.value)} />
-        {selfHosted && <small id={id + 'key-hint'}>填写 Solver 部署时设置的 API_KEY。Solver 未设置 API_KEY 时会接受任意密钥。</small>}
-      </div>}
+      <div className="platform-fields">
+        {!selfHosted && <div className="platform-balance">
+          <span>{p.provider === 'solverq' ? '剩余积分' : '剩余额度'}</span>
+          <strong className="numeric">{snapshot?.balance ?? '尚无读数'}</strong>
+          <small>{p.observed_at != null ? '更新于 ' + clock(p.observed_at, undefined, 'full') : '测试连接后获取最新额度'}</small>
+        </div>}
+        {selfHosted && <div className="field">
+          <label htmlFor={id + 'url'}>API 地址</label>
+          <Input id={id + 'url'} className="font-mono" type="url" autoComplete="off" autoCapitalize="none" spellCheck={false}
+            value={address} disabled={busy} placeholder="http://cloudflare-solver:3000" required={enabled}
+            aria-describedby={id + 'url-hint'} onChange={e => setAddressDraft(e.target.value)} />
+          <small id={id + 'url-hint'}>由 SignPlex 服务端直接访问，浏览器能打开不代表服务端可以连接。跨主机访问建议使用 HTTPS。</small>
+        </div>}
+        {p.has_api_key && <div className="platform-credential"><span><KeyRound size={16} />密钥已配置</span><Button variant="link" size="inline" onClick={() => setConfiguring(v => !v)}>{configuring ? '收起' : '更换密钥'}</Button></div>}
+        {(configuring || !p.has_api_key) && <div className="field">
+          <label htmlFor={id + 'key'}>API Key</label>
+          <Input id={id + 'key'} type="password" autoComplete="new-password" spellCheck={false} value={key} disabled={busy}
+            placeholder={p.has_api_key ? '已配置，留空保留原密钥' : '填写 ' + name + ' 的 API Key'}
+            required={enabled && !p.has_api_key} aria-describedby={selfHosted ? id + 'key-hint' : undefined} onChange={e => setKey(e.target.value)} />
+          {selfHosted && <small id={id + 'key-hint'}>填写 Solver 部署时设置的 API_KEY。Solver 未设置 API_KEY 时会接受任意密钥。</small>}
+        </div>}
+      </div>
       <div className="head-actions">
         <Button type="button" variant="outline" disabled={ui.busy.has(url) || testing || !p.enabled || dirty} onClick={() => void test()}>
           {selfHosted ? (testing ? '正在测试…' : '测试连接') : (testing ? '正在查询…' : '测试并查询额度')}
         </Button>
       </div>
-      <SettingsDetails title={selfHosted ? '连接详情' : '额度明细与连接详情'}>
+      <div className="platform-footer">
+        <SettingsDetails title={selfHosted ? '连接详情' : '额度明细与连接详情'}>
           <dl className="detail-list">
             {p.last_http != null && <div><dt>HTTP 状态</dt><dd>{p.last_http}</dd></div>}
             {p.tested_at != null && <div><dt>测试时间</dt><dd>{clock(p.tested_at, undefined, 'full')}</dd></div>}
@@ -144,8 +147,9 @@ function PlatformForm({ platform: p, updated, reload }: {
           </dl>
           {!snapshot && !p.last_result && <p className="hint">{selfHosted ? '暂无连接记录。' : '暂无连接和额度记录。'}</p>}
           {p.has_api_key && <Button type="button" variant="destructive-ghost" size="inline" disabled={busy || testing} onClick={clear}>清除密钥并停用</Button>}
-      </SettingsDetails>
-      <SettingsActions dirty={dirty} busy={busy || testing} reset={() => { discard(); setConfiguring(!p.has_api_key) }} />
+        </SettingsDetails>
+        <SettingsActions dirty={dirty} busy={busy || testing} reset={() => { discard(); setConfiguring(!p.has_api_key) }} />
+      </div>
     </form></Card>
   )
 }

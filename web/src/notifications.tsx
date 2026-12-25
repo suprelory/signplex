@@ -99,12 +99,12 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
     {error && <Problem text={error} />}
     {channelError && <Problem text={channelError} />}
     {!showHistory && (!loaded ? !channelError && <Skeleton label="正在读取通知渠道…" shape="table" rows={3} /> : channels.length ? <div className="table-scroll">
-      <Table className="notification-table channel-table"><TableHeader><TableRow><TableHead>渠道</TableHead><TableHead>订阅</TableHead><TableHead>最近投递</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>
+      <Table className="notification-table channel-table"><TableHeader><TableRow><TableHead>渠道</TableHead><TableHead data-field="subscription">订阅</TableHead><TableHead column="time">最近投递</TableHead><TableHead column="actions">操作</TableHead></TableRow></TableHeader><TableBody>
         {channels.map(c => <TableRow key={c.id}>
           <TableCell><strong>{c.name}</strong><small>{kinds[c.kind]}</small><small>{c.target_summary}</small></TableCell>
           <TableCell data-label="订阅"><span>{c.site_scope === 'all' ? '全部站点' : `${c.site_ids.length} 个站点`}</span><small>{c.triggers.map(t => t === 'manual' ? '手动签到' : '定时签到').join(' · ')}</small><small className="notification-events">{c.events.map(e => <span key={e}>{events[e]}</span>)}</small></TableCell>
-          <TableCell data-label="最近投递"><span>{c.last_success_at ? clock(c.last_success_at, undefined, true) : '暂无成功记录'}</span>{c.last_error_code && <small>{errorText(c.last_error_code)}</small>}</TableCell>
-          <TableCell><div className="head-actions">
+          <TableCell column="time" data-label="最近投递"><span>{c.last_success_at ? clock(c.last_success_at, undefined, true) : '暂无成功记录'}</span>{c.last_error_code && <small>{errorText(c.last_error_code)}</small>}</TableCell>
+          <TableCell column="actions"><div className="row-actions">
             <Switch
               checked={c.enabled}
               disabled={busy}
@@ -134,11 +134,14 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
         <label className="field">任务编号<Input type="number" min="1" value={runID} onChange={e => filter(setRunID, e.target.value)} placeholder="全部任务" /></label>
       </div>
       {historyError && <Problem text={historyError} />}
-      {!page ? !historyError && <Skeleton label="正在读取投递记录…" shape="table" rows={paging.pageSize} /> : page.items.length ? <div className="table-scroll"><Table className="notification-table"><TableHeader><TableRow><TableHead>消息</TableHead><TableHead>状态</TableHead><TableHead>时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{page.items.map(d => <TableRow key={d.id}>
+      {!page ? !historyError && <Skeleton label="正在读取投递记录…" shape="table" rows={paging.pageSize} /> : page.items.length ? <div className="table-scroll"><Table className="notification-table"><TableHeader><TableRow><TableHead>消息</TableHead><TableHead column="status">状态</TableHead><TableHead column="time">时间</TableHead><TableHead column="actions">操作</TableHead></TableRow></TableHeader><TableBody>{page.items.map(d => <TableRow key={d.id}>
         <TableCell><strong>{d.channel_name}</strong><small>{events[d.kind]}{d.run_id && ` · 任务 #${d.run_id}`}</small></TableCell>
-        <TableCell data-label="状态">{states[d.state]}<small>{d.attempts} 次尝试{d.http_status && ` · HTTP ${d.http_status}`}</small>{d.error_code && <small>{errorText(d.error_code)}</small>}</TableCell>
-        <TableCell data-label="时间">{clock(d.created_at, undefined, true)}{d.state === 'retry_wait' && <small>重试：{clock(d.next_attempt_at, undefined, true)}</small>}</TableCell>
-        <TableCell><div className="head-actions"><Button variant="ghost" size="inline" onClick={() => setDetail(d.id)}>详情</Button>{d.can_retry && <Button variant="ghost" size="inline" disabled={busy} onClick={() => void act(async () => { await api('/notification-deliveries/' + d.id + '/retry', 'POST') })}>重投</Button>}</div></TableCell>
+        <TableCell column="status" data-label="状态">{states[d.state]}<small>{d.attempts} 次尝试{d.http_status && ` · HTTP ${d.http_status}`}</small>{d.error_code && <small>{errorText(d.error_code)}</small>}</TableCell>
+        <TableCell column="time" data-label="时间">{clock(d.created_at, undefined, true)}{d.state === 'retry_wait' && <small>重试：{clock(d.next_attempt_at, undefined, true)}</small>}</TableCell>
+        <TableCell column="actions"><div className="row-actions">
+          {d.can_retry && <Button variant="ghost" size="inline" disabled={busy} onClick={() => void act(async () => { await api('/notification-deliveries/' + d.id + '/retry', 'POST') })}>重投</Button>}
+          <Button variant="ghost" size="inline" onClick={() => setDetail(d.id)}>详情</Button>
+        </div></TableCell>
       </TableRow>)}</TableBody></Table></div> : <p className="hint">暂无符合条件的投递记录。</p>}
       <Pagination {...paging} />
     </div>}

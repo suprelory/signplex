@@ -14,7 +14,6 @@
 }
 body {
   margin: 0;
-  min-width: 320px;
 }
 /* Radix counts open scroll locks on the body, including nested dialogs and menus. */
 body[data-scroll-locked] {
@@ -432,7 +431,7 @@ h1 {
   font-size: var(--text-2xl);
   font-weight: var(--font-weight-semibold);
   line-height: 1.25;
-  letter-spacing: -0.025em;
+  letter-spacing: 0;
 }
 .page-heading p,
 .modal-head p,
@@ -952,42 +951,6 @@ td small,
   background: var(--muted);
   color: var(--muted-foreground);
 }
-.table-scroll {
-  max-width: 100%;
-  overflow-x: auto;
-  padding: 0 1px 2px;
-  border-radius: 0 0 var(--radius) var(--radius);
-}
-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--text-ui);
-}
-th,
-td {
-  text-align: left;
-  padding: 14px 16px;
-}
-th {
-  font-size: var(--text-xs);
-  color: var(--muted-foreground);
-  font-weight: var(--font-weight-medium);
-  background: var(--table-heading);
-  white-space: nowrap;
-}
-th:first-child,
-td:first-child {
-  padding-left: 24px;
-}
-td {
-  border-top: 1px solid var(--border);
-}
-td:last-child:not(:first-child) {
-  text-align: right;
-}
-tbody tr:hover {
-  background: var(--accent);
-}
 .identity {
   display: flex;
   align-items: center;
@@ -1001,16 +964,6 @@ a.identity:hover strong {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.accounts-panel .table-scroll {
-  border-radius: inherit;
-}
-.accounts-table th:last-child {
-  text-align: right;
-}
-.accounts-table td,
-:is(.proxy-table, .notification-table) :is(td, strong) {
-  overflow-wrap: break-word;
-}
 .account-name, .account-site-text > strong, .account-site-text > small {
   display: block;
   white-space: nowrap;
@@ -1019,18 +972,6 @@ a.identity:hover strong {
 }
 .account-site-text { min-width: 0; max-width: 16rem; }
 .account-site .site-icon { flex: none; }
-@media (min-width: 1081px) {
-  .accounts-table { table-layout: fixed; }
-  .accounts-table :is(th, td) { padding-inline: 10px; }
-  .accounts-table th:nth-child(1) { width: 14%; }
-  .accounts-table th:nth-child(2) { width: 19%; }
-  .accounts-table th:nth-child(3) { width: 11%; }
-  .accounts-table th:nth-child(4) { width: 12%; }
-  .accounts-table th:nth-child(5) { width: 11%; }
-  .accounts-table th:nth-child(6) { width: 15%; }
-  .accounts-table .account-run-time time { white-space: normal; }
-  .account-action .head-actions { justify-content: flex-end; }
-}
 .account-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1136,7 +1077,7 @@ a.identity:hover strong {
 .account-controls [data-slot='native-select-wrapper'] {
   max-width: 180px;
 }
-.attention-panel { margin-bottom: 20px; }
+.attention-panel { container-type: inline-size; margin-bottom: 20px; }
 .attention-panel.is-clear {
   display: flex;
   align-items: center;
@@ -1152,10 +1093,20 @@ a.identity:hover strong {
   color: var(--success-foreground);
 }
 .attention-panel ul { list-style: none; margin: 0; padding: 0 20px; }
-.attention-panel li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 12px 0; }
+.attention-panel li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 0;
+}
 .attention-panel li + li { border-top: 1px solid var(--border); }
-.attention-panel .head-actions { margin-left: auto; }
-.attention-identity { display: grid; min-width: 0; gap: 3px; }
+.attention-panel [data-slot='badge'] { justify-self: start; }
+.attention-identity { display: grid; min-width: 0; gap: 3px; overflow-wrap: anywhere; }
+@container (width < 650px) {
+  .attention-panel li { grid-template-columns: minmax(0, 1fr) 7rem; }
+  .attention-panel .head-actions { grid-column: 1 / -1; gap: 4px; }
+}
 .panel-note { padding: 14px 22px; color: var(--muted-foreground); }
 .history-panel .panel-heading { position: relative; }
 .history-loading {
@@ -1165,10 +1116,6 @@ a.identity:hover strong {
 .history-error { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; }
 .history-results[data-stale='true'] { opacity: .6; }
 .history-filters label { white-space: nowrap; }
-.history-table td { overflow-wrap: break-word; }
-.account-run-time time {
-  white-space: nowrap;
-}
 .account-plan {
   display: block;
   white-space: nowrap;
@@ -1302,12 +1249,15 @@ a.identity:hover strong {
   font-weight: var(--font-weight-semibold);
 }
 .account-grid {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
   gap: 14px;
   padding: 18px;
 }
 .account-card {
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--border);
   border-radius: var(--control-radius);
   overflow: hidden;
@@ -1316,6 +1266,7 @@ a.identity:hover strong {
 .account-head {
   display: flex;
   align-items: center;
+  overflow-wrap: anywhere;
   gap: 10px;
   padding: 16px 15px 11px;
 }
@@ -1330,6 +1281,9 @@ a.identity:hover strong {
 .account-info {
   padding: 6px 15px 12px;
 }
+.account-info:empty { display: none; }
+.account-info [data-slot='badge'] + small { display: block; }
+.account-info .inline-copy { flex-wrap: wrap; justify-content: flex-end; }
 .account-info > div,
 .detail-list > div {
   display: flex;
@@ -1350,7 +1304,26 @@ a.identity:hover strong {
   flex-shrink: 0;
 }
 .card-actions {
+  margin-block-start: auto;
   padding: 0 15px 14px;
+}
+/* Two 270px cards and a 14px gap. Share the heading, five common fields,
+   variable platform/diagnostic area, actions and footer within each row. */
+@supports (grid-template-rows: subgrid) {
+  @container (width >= 554px) {
+    .account-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-row: span 9;
+      grid-template-rows: subgrid;
+      row-gap: 0;
+    }
+    .account-common {
+      grid-row: span 5;
+      grid-template-rows: subgrid;
+    }
+    .account-common > div { align-items: start; }
+  }
 }
 .card-foot {
   justify-content: space-between;
@@ -1631,18 +1604,6 @@ legend,
 .proxy-panel {
   margin-top: 18px;
 }
-.proxy-table {
-  table-layout: fixed;
-}
-.proxy-table th:first-child {
-  width: 32%;
-}
-.proxy-table .head-actions {
-  justify-content: flex-end;
-}
-.proxy-table th:last-child {
-  text-align: right;
-}
 .proxy-table button.text-link {
   background: none;
   border: 0;
@@ -1740,6 +1701,7 @@ legend,
   color: var(--destructive);
 }
 .account-diag {
+  overflow-wrap: anywhere;
   margin: 0 15px 12px;
   padding: 8px 11px;
   border-radius: var(--input-radius);
@@ -2161,83 +2123,6 @@ form > .problem,
   .account-grid {
     padding: 12px;
   }
-  th,
-  td {
-    padding: 10px 12px;
-  }
-  td {
-    white-space: nowrap;
-  }
-  td .identity {
-    min-width: 130px;
-    max-width: 210px;
-    white-space: normal;
-  }
-  :is(.site-table, .accounts-table, .proxy-table),
-  :is(.site-table, .accounts-table, .proxy-table) tbody {
-    display: block;
-  }
-  :is(.site-table, .accounts-table, .proxy-table) thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  :is(.site-table, .accounts-table, .proxy-table) tbody tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: center;
-    gap: 12px 16px;
-    padding: 15px;
-  }
-  :is(.site-table, .accounts-table, .proxy-table) tr + tr {
-    border-top: 1px solid var(--border);
-  }
-  :is(.site-table, .accounts-table, .proxy-table) td {
-    padding: 0;
-    border: 0;
-    white-space: normal;
-  }
-  :is(.site-table, .accounts-table, .proxy-table) td:first-child strong {
-    font-size: var(--text-base);
-  }
-  :is(.site-table, .accounts-table, .proxy-table) td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    color: var(--muted-foreground);
-    font-size: var(--text-xs);
-    margin-bottom: 3px;
-  }
-  .site-table td:first-child,
-  .site-table .site-action {
-    grid-column: 1 / -1;
-  }
-  .site-table .site-action,
-  .proxy-table td:last-child,
-  .history-table td:last-child {
-    padding-top: 10px;
-    border-top: 1px solid var(--border);
-  }
-  .site-table .site-action .head-actions,
-  .proxy-table .head-actions {
-    justify-content: space-between;
-  }
-  .accounts-table .account-action {
-    grid-area: 1 / 2;
-  }
-  .proxy-table td:first-child, .proxy-table td:last-child { grid-column: 1 / -1; }
-  .accounts-table .account-site {
-    grid-column: 1 / -1;
-  }
-  .account-run-time time {
-    white-space: normal;
-  }
-  .accounts-table .identity,
-  .site-table .identity {
-    min-width: 0;
-    max-width: none;
-  }
   .search input {
     width: 104px;
   }
@@ -2245,20 +2130,10 @@ form > .problem,
   .pager {
     padding: 12px;
   }
-  .attention-panel .head-actions { width: 100%; margin-left: 0; gap: 4px; }
   .attention-panel ul { padding-inline: 14px; }
   .filter-sheet-fields { display: grid; padding: 0; }
   .filter-sheet-fields label { display: grid; gap: 5px; }
   .filter-sheet-fields :is(input, select, [data-slot='native-select-wrapper']) { max-width: none; width: 100%; }
-  .history-table, .history-table tbody { display: block; }
-  .history-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .history-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; padding: 15px; }
-  .history-table tr + tr { border-top: 1px solid var(--border); }
-  .history-table td { min-width: 0; padding: 0; border: 0; white-space: normal; }
-  .history-table td:not(:last-child)::before {
-    content: attr(data-label); display: block; margin-bottom: 4px; font-size: var(--text-xs); color: var(--muted-foreground);
-  }
-  .history-table td:last-child { grid-column: 1 / -1; text-align: right; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -2283,9 +2158,6 @@ form > .problem,
 /* Notification settings and delivery history share the existing panel controls. */
 .notification-history { padding: 20px 24px; }
 .notification-history { border-top: 1px solid var(--border); }
-.notification-table { width: 100%; }
-.notification-table td { vertical-align: top; }
-.notification-table td small { display: block; margin-top: 5px; }
 .notification-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
 .notification-fields { border: 0; margin: 0; min-width: 0; }
 .notification-destination { display: grid; gap: 14px; }
@@ -2299,7 +2171,6 @@ form > .problem,
 .notification-attempts small { display: block; margin-top: 4px; }
 @media (max-width: 760px) {
   .notification-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .notification-table { min-width: 660px; }
   .notification-history { padding: 16px; }
 }
 /* Version display and update check controls. */

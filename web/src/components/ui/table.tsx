@@ -57,12 +57,16 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   )
 }
 
-function TableHead({ className, ...props }: React.ComponentProps<"th">) {
+type TableColumn = "amount" | "count" | "switch" | "actions" | "status" | "date" | "time"
+
+function TableHead({ className, column, ...props }: React.ComponentProps<"th"> & { column?: TableColumn }) {
   return (
     <th
       data-slot="table-head"
+      data-column={column}
+      scope="col"
       className={cn(
-        "text-left align-middle font-medium whitespace-nowrap text-muted-foreground",
+        "font-medium whitespace-nowrap text-muted-foreground",
         className
       )}
       {...props}
@@ -70,14 +74,11 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   )
 }
 
-function TableCell({ className, ...props }: React.ComponentProps<"td">) {
+function TableCell({ column, ...props }: React.ComponentProps<"td"> & { column?: TableColumn }) {
   return (
     <td
       data-slot="table-cell"
-      className={cn(
-        "align-middle",
-        className
-      )}
+      data-column={column}
       {...props}
     />
   )

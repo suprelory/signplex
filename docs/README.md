@@ -26,5 +26,6 @@
 | 文档 | 说明 |
 | --- | --- |
 | [Web 前端开发](web-development.md) | 样式层级、主题变量、通用组件、状态管理、轮询与测试规范 |
+| [Web 行列对齐优化方案](web-alignment.md) | 表格、手机布局与并排卡片的实测偏差、对照图和验收标准 |
 | [验证平台 API 参考](verification-platforms-api.md) | Cloudflare Solver、PigeonW 与 SolverQ 上游接口、错误码与计费参考 |
 | [数据库迁移](../internal/store/migrations) | SQLite 表结构演进记录 |

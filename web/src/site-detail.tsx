@@ -60,28 +60,7 @@ function AccountCard({ site, account, reading }: { site: SiteView; account: Acco
         </div>
         <ResourceSwitch className="ml-auto" site={site} account={account} disabled={busy} />
       </div>
-      <dl className="account-info">
-        {site.kind === 'agentrouter' && <>
-          <div><dt>登录会话</dt><dd>{label(account.session_status)}</dd></div>
-          {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd className="inline-copy">{account.verified_user_id}<CopyButton value={account.verified_user_id} label="复制用户 ID" /></dd></div>}
-          {account.last_login_result && <div><dt>上次登录结果</dt><dd>{label(account.last_login_result)}</dd></div>}
-          <div><dt>最近成功登录</dt><dd>{account.last_login_at ? clock(account.last_login_at, site.timezone, 'full') : '尚无记录'}</dd></div>
-        </>}
-        {site.kind === 'anyrouter' && <>
-          <div><dt>账号凭据</dt><dd>Access Token · {label(account.session_status)}</dd></div>
-          <div><dt>站点用户 ID</dt><dd className="inline-copy">{account.remote_user_id || '待填写'}{account.remote_user_id && <CopyButton value={account.remote_user_id} label="复制站点用户 ID" />}<small> · New-Api-User</small></dd></div>
-          {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd className="inline-copy">{account.verified_user_id}<CopyButton value={account.verified_user_id} label="复制已核实用户 ID" /></dd></div>}
-          {account.credential_updated_at && <div><dt>凭据更新</dt><dd>{clock(account.credential_updated_at, site.timezone, 'full')}</dd></div>}
-        </>}
-        {site.kind === 'sub2api' && <>
-          <div><dt>会话续期</dt><dd>{account.needs_credentials ? '需更换凭据' : account.has_refresh_token ? '自动刷新' : '手动续期'}</dd></div>
-          <div><dt>令牌到期</dt><dd>{account.token_expires_at ? clock(account.token_expires_at / 1000, site.timezone, 'full') : '未知'}</dd></div>
-          {account.refresh_result && <div><dt>会话状态</dt><dd>{label(account.refresh_result)}{account.last_refresh_at && <small> · 上次刷新 {clock(account.last_refresh_at / 1000, site.timezone, true)}</small>}</dd></div>}
-        </>}
-        {site.kind === 'custom-http' && <>
-          <div><dt>账号凭据</dt><dd>{(site.custom_http?.credential_fields ?? []).map(field => (field.label || field.name) + (account.custom_credential_fields?.includes(field.name) ? ' · 已配置' : field.required ? ' · 待填写' : ' · 可选')).join('、') || '无需凭据'}</dd></div>
-          <div><dt>提交前检查</dt><dd>{site.custom_http?.status ? '本地记录和远端状态' : '本地记录'}</dd></div>
-        </>}
+      <dl className="account-info account-common">
         <div><dt>代理配置</dt><dd>{proxy?.name ?? '默认网络'}{!account.proxy_id && <small> · 继承</small>}</dd></div>
         <div>
           <dt>今日状态</dt>
@@ -109,17 +88,42 @@ function AccountCard({ site, account, reading }: { site: SiteView; account: Acco
           </dd>
         </div>
       </dl>
-      {diag && (
-        <div className={diag.error ? 'account-diag is-error' : 'account-diag'} role="status">
-          <span>{diag.text}</span>
-          <div className="head-actions">
-            <CopyButton value={diag.text} label="复制测试结果" />
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="清除测试结果" onClick={() => setDiag(null)}>
-              <X size={13} />
-            </Button>
+      <div className="account-details">
+        <dl className="account-info">
+          {site.kind === 'agentrouter' && <>
+            <div><dt>登录会话</dt><dd>{label(account.session_status)}</dd></div>
+            <div><dt>最近成功登录</dt><dd>{account.last_login_at ? clock(account.last_login_at, site.timezone, 'full') : '尚无记录'}</dd></div>
+            {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd className="inline-copy">{account.verified_user_id}<CopyButton value={account.verified_user_id} label="复制用户 ID" /></dd></div>}
+            {account.last_login_result && <div><dt>上次登录结果</dt><dd>{label(account.last_login_result)}</dd></div>}
+          </>}
+          {site.kind === 'anyrouter' && <>
+            <div><dt>账号凭据</dt><dd>Access Token · {label(account.session_status)}</dd></div>
+            <div><dt>站点用户 ID</dt><dd className="inline-copy">{account.remote_user_id || '待填写'}{account.remote_user_id && <CopyButton value={account.remote_user_id} label="复制站点用户 ID" />}<small> · New-Api-User</small></dd></div>
+            {account.verified_user_id && <div><dt>已核实用户 ID</dt><dd className="inline-copy">{account.verified_user_id}<CopyButton value={account.verified_user_id} label="复制已核实用户 ID" /></dd></div>}
+            {account.credential_updated_at && <div><dt>凭据更新</dt><dd>{clock(account.credential_updated_at, site.timezone, 'full')}</dd></div>}
+          </>}
+          {site.kind === 'sub2api' && <>
+            <div><dt>会话续期</dt><dd>{account.needs_credentials ? '需更换凭据' : account.has_refresh_token ? '自动刷新' : '手动续期'}</dd></div>
+            <div><dt>令牌到期</dt><dd>{account.token_expires_at ? clock(account.token_expires_at / 1000, site.timezone, 'full') : '未知'}</dd></div>
+            {account.refresh_result && <div><dt>会话状态</dt><dd>{label(account.refresh_result)}{account.last_refresh_at && <small> · 上次刷新 {clock(account.last_refresh_at / 1000, site.timezone, true)}</small>}</dd></div>}
+          </>}
+          {site.kind === 'custom-http' && <>
+            <div><dt>账号凭据</dt><dd>{(site.custom_http?.credential_fields ?? []).map(field => (field.label || field.name) + (account.custom_credential_fields?.includes(field.name) ? ' · 已配置' : field.required ? ' · 待填写' : ' · 可选')).join('、') || '无需凭据'}</dd></div>
+            <div><dt>提交前检查</dt><dd>{site.custom_http?.status ? '本地记录和远端状态' : '本地记录'}</dd></div>
+          </>}
+        </dl>
+        {diag && (
+          <div className={diag.error ? 'account-diag is-error' : 'account-diag'} role="status">
+            <span>{diag.text}</span>
+            <div className="head-actions">
+              <CopyButton value={diag.text} label="复制测试结果" />
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="清除测试结果" onClick={() => setDiag(null)}>
+                <X size={13} />
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
       <div className="card-actions">
         <Button
           variant="outline" size="sm"
@@ -157,15 +161,15 @@ function SiteAccountsTable({ site, accounts, balances }: { site: SiteView; accou
   const ui = useControls()
   return (
     <div className="table-scroll">
-      <Table aria-label="站内账号列表">
+      <Table className="site-accounts-table" aria-label="站内账号列表">
         <TableHeader>
           <TableRow>
             <TableHead>账号名</TableHead>
-            <TableHead>启用</TableHead>
-            <TableHead>今日状态</TableHead>
-            <TableHead>余额（USD）</TableHead>
-            <TableHead>下次执行</TableHead>
-            <TableHead aria-label="操作" />
+            <TableHead column="switch">启用</TableHead>
+            <TableHead column="status">今日状态</TableHead>
+            <TableHead column="amount">余额（USD）</TableHead>
+            <TableHead column="time">下次执行</TableHead>
+            <TableHead column="actions">操作</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -180,14 +184,14 @@ function SiteAccountsTable({ site, accounts, balances }: { site: SiteView; accou
                   <strong>{account.name}</strong>
                   <small>凭据 v{account.credential_version}</small>
                 </TableCell>
-                <TableCell data-label="启用">
+                <TableCell column="switch" data-label="启用">
                   <ResourceSwitch site={site} account={account} disabled={busy} />
                 </TableCell>
-                <TableCell><TodayStatus site={site} id={account.account_id} /></TableCell>
-                <TableCell><BalanceValue site={site} reading={balances[account.account_id]} /></TableCell>
-                <TableCell className="numeric">{account.next_due_at && on ? clock(account.next_due_at, site.timezone, true) : <span className="muted">已暂停</span>}</TableCell>
-                <TableCell>
-                  <div className="head-actions justify-end">
+                <TableCell column="status" data-label="今日状态"><TodayStatus site={site} id={account.account_id} /></TableCell>
+                <TableCell column="amount" data-label="余额（USD）"><BalanceValue site={site} reading={balances[account.account_id]} /></TableCell>
+                <TableCell column="time" data-label="下次执行">{account.next_due_at && on ? clock(account.next_due_at, site.timezone, true) : <span className="muted">已暂停</span>}</TableCell>
+                <TableCell column="actions">
+                  <div className="row-actions">
                     <Button variant="outline" size="sm" disabled={!on || working || resourceBusy(ui.busy, path, runOperation(site, account))} onClick={() => execute(ui, site, account)}>
                       <Play />
                       {working ? '签到中…' : '签到'}

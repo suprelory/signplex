@@ -25,18 +25,18 @@ import { replaceRunParams, useRouteSearch } from '@/lib/route'
 import { Skeleton } from '@/components/loading'
 import { usePolling } from '@/hooks/use-polling'
 
-function reward(run: Run) {
-  const value = run.reward_value
+function Reward({ run }: { run: Run }) {
+  const { reward_value: value, reward_source: source } = run
   if (value == null) return '—'
-  switch (run.reward_source) {
-    case 'quota_usd': return formatUSD(value)
-    case 'custom_usd': return formatUSD(value)
-    case 'log_usd': return formatUSD(value)
-    case 'sub2api_usd': return formatUSD(value)
-    case 'current_rate_usd': return formatUSD(value) + '（按当前比例）'
-    case 'quota': return BigInt(value).toLocaleString('en-US') + ' quota（美元换算比例不可用）'
-    default: return value
-  }
+  const usd = source === 'quota_usd' || source === 'custom_usd' || source === 'log_usd' ||
+    source === 'sub2api_usd' || source === 'current_rate_usd'
+  const amount = source === 'quota' ? BigInt(value).toLocaleString('en-US') + ' quota'
+    : usd ? formatUSD(value) : value
+  return <>
+    <span className="numeric">{amount}</span>
+    {source === 'current_rate_usd' && <span className="reward-note">（按当前比例）</span>}
+    {source === 'quota' && <span className="reward-note">（美元换算比例不可用）</span>}
+  </>
 }
 
 function receiptDateMessage(run: Run) {
@@ -64,23 +64,26 @@ function NewAPIDayHint({ run }: { run: Run }) {
   </>
 }
 
-const historyColumns = ['业务日期', '站点 / 账号', '签到状态', '触发方式', '签到奖励', '详情'] as const
+const historyColumns = [
+  ['业务日期', 'date'], ['站点 / 账号', undefined], ['签到状态', 'status'],
+  ['触发方式', undefined], ['签到奖励', 'amount'], ['详情', 'actions'],
+] as const
 
 function RunTable({ items, sites, open }: { items: Run[]; sites: SiteView[]; open: (id: number) => void }) {
   const names = new Map(sites.map(site => [site.site_id, site.name]))
   return <div className="table-scroll"><Table className="history-table" aria-label="签到记录">
-    <TableHeader><TableRow>{historyColumns.map(title => <TableHead key={title}>{title}</TableHead>)}</TableRow></TableHeader>
+    <TableHeader><TableRow>{historyColumns.map(([title, column]) => <TableHead key={title} column={column}>{title}</TableHead>)}</TableRow></TableHeader>
     <TableBody>{items.map(run => {
-      const cells: Record<typeof historyColumns[number], ReactNode> = {
+      const cells: Record<typeof historyColumns[number][0], ReactNode> = {
         '业务日期': <span className="numeric">{run.target_day}</span>,
         '站点 / 账号': <><strong>{run.account_name}</strong><small>{names.get(run.site_id)}</small></>,
         '签到状态': <><StateTag value={runState(run)} />{retrying(run) && <small>等待重试：{clock(run.next_try_at!, run.timezone, true)}</small>}{run.challenge && <small>{challengeKinds[run.challenge]}</small>}</>,
         '触发方式': run.first_trigger === 'manual' ? '手动' : '定时',
-        '签到奖励': <span className="numeric">{reward(run)}</span>,
+        '签到奖励': <Reward run={run} />,
         '详情': <Button variant="ghost" size="inline" onClick={() => open(run.run_id)}>详情<ChevronRight size={14} /></Button>,
       }
-      return <TableRow key={run.run_id}>{historyColumns.map(title =>
-        <TableCell key={title} data-label={title}>{cells[title]}</TableCell>)}</TableRow>
+      return <TableRow key={run.run_id}>{historyColumns.map(([title, column]) =>
+        <TableCell key={title} column={column} data-label={title}>{cells[title]}</TableCell>)}</TableRow>
     })}</TableBody>
   </Table></div>
 }
@@ -233,7 +236,7 @@ export function RunDetail({
               )}
               <div>
                 <dt>签到奖励</dt>
-                <dd>{reward(run)}</dd>
+                <dd><Reward run={run} /></dd>
               </div>
               {run.next_try_at && (
                 <div>
@@ -354,7 +357,7 @@ export function BatchResult({ id, close }: { id: string; close: () => void }) {
             <span>
               <strong>{r.account_name}</strong>
               <small>{receiptDateMessage(r) || (r.reason ? resultLabel(r.reason, r.challenge, r.site_kind) : r.target_day)}</small>
-              {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · {reward(r)}</small>}
+              {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · <Reward run={r} /></small>}
             </span>
             <StateTag value={runState(r)} />
             {retrying(r) && <small>等待重试</small>}

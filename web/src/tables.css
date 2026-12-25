@@ -1,0 +1,115 @@
+/* One card layout for all list tables. Tailwind expands it in the component
+   layer at each table's own container breakpoint. */
+@utility table-cards {
+  display: block;
+  & tbody { display: block; }
+  & thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  & tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 12px 16px;
+    padding: 15px;
+  }
+  & tr + tr { border-top: 1px solid var(--border); }
+  & tbody td { min-width: 0; border: 0; padding: 0; }
+  & td:not([data-label]), & td[data-column='actions'] { grid-column: 1 / -1; }
+  & td:first-child strong { font-size: var(--text-base); }
+  & td[data-column='switch'] { text-align: start; }
+  & td[data-column='actions'] { border-top: 1px solid var(--border); padding-top: 10px; }
+  & td[data-label]:not([data-column='actions'])::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 4px;
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+  }
+}
+
+@layer components {
+  .table-scroll {
+    container-type: inline-size;
+    max-width: 100%;
+    overflow-x: auto;
+    padding: 0 1px 2px;
+    border-radius: 0 0 var(--radius) var(--radius);
+  }
+  .accounts-panel .table-scroll { border-radius: inherit; }
+  th, td { text-align: start; padding: 14px 16px; }
+  th:first-child, td:first-child { padding-inline-start: 24px; }
+  th { font-size: var(--text-xs); background: var(--table-heading); }
+  td { border-top: 1px solid var(--border); vertical-align: middle; overflow-wrap: anywhere; }
+  tbody tr:hover { background: var(--accent); }
+  :is(th, td):is([data-column='amount'], [data-column='count'], [data-column='actions']) { text-align: end; }
+  :is(th, td)[data-column='switch'] { text-align: center; }
+  :is(td[data-column='amount'], td[data-column='count'], td[data-column='date'], td[data-column='time']) {
+    font-variant-numeric: tabular-nums;
+  }
+  td[data-column='amount'] .value-trigger {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: inherit;
+  }
+  .row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .site-table .row-actions > button:first-child { min-width: 6rem; }
+  .accounts-table .row-actions > button:first-child { min-width: 6.5rem; }
+  /* Reserve space for the longer pending labels on the run and test buttons. */
+  .site-accounts-table .row-actions > button:nth-child(-n+2) { min-width: 5.75rem; }
+  @container (width < 350px) {
+    .site-accounts-table .row-actions > button:nth-child(-n+2) { min-width: 4.375rem; }
+    .site-accounts-table .row-actions > [data-size='sm'] svg { display: none; }
+  }
+  .accounts-table, .proxy-table, .notification-table { table-layout: fixed; }
+  .accounts-table :is(th, td) { padding-inline: 10px; }
+  .accounts-table th[data-column='status'] { width: 8rem; }
+  .accounts-table th[data-column='amount'] { width: 7.625rem; }
+  .accounts-table th[data-field='last-run'] { width: 6.8125rem; }
+  .accounts-table th[data-field='next-run'] { width: 9rem; }
+  .accounts-table th[data-column='actions'] { width: 10.5rem; }
+  .accounts-table td, .history-table td, .notification-table td { vertical-align: top; }
+  .site-table td[data-column='count'], .history-table td[data-column='date'] { white-space: nowrap; }
+  .history-table .reward-note { display: block; color: var(--muted-foreground); font-size: var(--text-xs); }
+  :is(.proxy-table, .notification-table) td { padding-block: 20px; line-height: 1.6; }
+  :is(.proxy-table, .notification-table) :is(td, strong) { overflow-wrap: break-word; }
+  .proxy-table th:first-child { width: 32%; }
+  .channel-table th[data-field='subscription'] { width: 26%; }
+  .channel-table th[data-column='time'] { width: 20%; }
+  :is(.proxy-table, .channel-table) th[data-column='actions'] { width: 16.5rem; }
+  .notification-table td small { display: block; margin-top: 5px; }
+
+  /* The sidebar changes width independently of each panel. Measure the scroller. */
+  @container (width >= 900px) {
+    .site-accounts-table .row-actions { min-width: 19.5rem; }
+  }
+  @container (width < 900px) {
+    .accounts-table, .site-accounts-table { @apply table-cards; }
+  }
+  @container (560px <= width < 900px) {
+    .accounts-table tbody tr { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .accounts-table td:not([data-label]):not([data-column='actions']) { grid-column: span 2; }
+  }
+  @container (width < 880px) {
+    .proxy-table, .notification-table { @apply table-cards; }
+    .notification-history .notification-table tbody tr { padding-inline: 0; }
+  }
+  @container (width >= 720px) {
+    .site-table .row-actions { min-width: 9rem; }
+  }
+  @container (width < 720px) {
+    .site-table, .history-table { @apply table-cards; }
+    .site-table[data-summary] .site-plan, .history-table td[data-column='amount'] { grid-column: 1 / -1; }
+  }
+}

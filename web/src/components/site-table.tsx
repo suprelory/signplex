@@ -11,14 +11,14 @@ import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '.
 export function SiteTable({ sites, showKind = false }: { sites: SiteView[]; showKind?: boolean }) {
   const ui = useControls()
   return <div className="table-scroll">
-    <Table className="site-table">
+    <Table className="site-table" data-summary={!showKind || undefined}>
       <TableHeader><TableRow>
         <TableHead>站点名称</TableHead>
-        {showKind && <TableHead>站点类型</TableHead>}
-        <TableHead>启用</TableHead>
-        <TableHead>今日完成 / 启用账号</TableHead>
-        <TableHead>默认计划</TableHead>
-        <TableHead aria-label="操作" />
+        {showKind && <TableHead className="site-type">站点类型</TableHead>}
+        <TableHead column="switch">启用</TableHead>
+        <TableHead column="count">今日完成 / 启用账号</TableHead>
+        <TableHead className="site-plan">默认计划</TableHead>
+        <TableHead column="actions">操作</TableHead>
       </TableRow></TableHeader>
       <TableBody>{sites.map(site => {
         const accounts = eligible(site)
@@ -31,13 +31,13 @@ export function SiteTable({ sites, showKind = false }: { sites: SiteView[]; show
             <SiteIcon site={site} /><span><strong>{site.name}</strong><small>{site.base_url}</small></span>
           </a></TableCell>
           {showKind && <TableCell data-label="站点类型">{siteKindLabels[site.kind]}</TableCell>}
-          <TableCell data-label="启用">
+          <TableCell column="switch" data-label="启用">
             <ResourceSwitch site={site} disabled={busy} />
           </TableCell>
-          <TableCell data-label="今日完成" className="numeric">{accounts.filter(a => completed(site.today[a.account_id])).length}{' '}<span className="muted">/ {accounts.length}</span></TableCell>
-          <TableCell data-label="默认计划">{planLabel(site.default_cron, site.random_delay_minutes)}</TableCell>
-          <TableCell className="site-action">
-            <div className="head-actions justify-end">
+          <TableCell column="count" data-label="今日完成">{accounts.filter(a => completed(site.today[a.account_id])).length}{' '}<span className="muted">/ {accounts.length}</span></TableCell>
+          <TableCell className="site-plan" data-label="默认计划">{planLabel(site.default_cron, site.random_delay_minutes)}</TableCell>
+          <TableCell column="actions">
+            <div className="row-actions">
               <Button
                 variant="outline" size="sm"
                 disabled={disabled}

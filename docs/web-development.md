@@ -10,7 +10,7 @@
 | --- | --- |
 | Tailwind `theme` 层 | 默认设计变量、间距与标准断点 |
 | `src/theme.css` | 主题变量、工具类映射、字体与附加断点 |
-| `src/styles.css`、`components.css`、`loading.css`、`settings.css`（`components` 层） | 布局、shadcn 适配、骨架屏与设置页样式 |
+| `src/styles.css`、`tables.css`、`components.css`、`loading.css`、`settings.css`（`components` 层） | 布局、表格与卡片、shadcn 适配、骨架屏与设置页样式 |
 | Sonner 样式（`components` 层） | 操作提示定位与堆叠 |
 | Tailwind `utilities` 层 | 组件工具类，可覆盖普通组件样式 |
 
@@ -72,5 +72,13 @@
 ## 验证与浏览器
 
 - `pnpm test`：运行 Vitest 状态/轮询单测、样式 token 检查（`check-style-tokens.mjs`）以及依赖 chunk 稳定性校验（`check-vendor-chunks.mjs`）。
-- `pnpm test:ui`：构建前端与 Go 服务并运行 Playwright 端到端回归（需本机 Go 环境与 Chromium，可用 `SIGNPLEX_TEST_BROWSER` 指定浏览器路径），覆盖会话、弹窗、深色对比度、分包、轮询降频与设置页交互。
+- `pnpm test:ui`：构建前端与 Go 服务并运行 Playwright 端到端回归（需本机 Go 环境与 Chromium，可用 `SIGNPLEX_TEST_BROWSER` 指定浏览器路径），覆盖会话、弹窗、深色对比度、分包、轮询降频与设置页交互。内含 [行列对齐回归](../web/tests/ui-alignment.mjs)，按 12 种视口宽度验证 8 种表格，另测侧栏切换、键盘顺序和同排卡片。
 - 浏览器要求遵循 Tailwind CSS 4 基线（Chrome 111+、Safari 16.4+、Firefox 128+）。
+
+## 表格与同排卡片
+
+为同一列的 `TableHead` 和 `TableCell` 指定相同的 `column`。金额、计数和操作靠右，开关居中，其余列靠左。需要区分同类列时给表头添加稳定的 `data-field`。多按钮操作放进 `.row-actions`，常用入口固定在末端。
+
+[tables.css](../web/src/tables.css) 以 `.table-scroll` 的内容宽度决定何时使用 `table-cards`。站点和执行记录小于 720px 时切换，代理和通知小于 880px 时切换，两种账号表小于 900px 时切换。卡片中为属性单元格设置 `data-label`，身份与操作默认占整行。保留原生表头与 `scope="col"`。
+
+账号卡片和验证平台使用 `subgrid` 共享同排字段高度。新增公共字段时同步调整跨行数和布局测试。可选信息放在各自的可变区域中。详见[行列对齐方案](web-alignment.md)。
