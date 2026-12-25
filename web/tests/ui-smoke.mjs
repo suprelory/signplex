@@ -67,6 +67,12 @@ try {
   page.on('dialog', async dialog => { nativeDialogs.push(dialog.message()); await dialog.dismiss() })
   await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
   await page.goto('/#/sites')
+  // A cached pre-upgrade /mark.svg must not be used by the favicon or the login page.
+  const favicon = await page.locator('link[rel="icon"]').getAttribute('href')
+  assert.match(favicon, /^\/assets\/mark-[\w-]+\.svg$/)
+  const loginBrand = page.locator('.brand img').first()
+  await loginBrand.evaluate(img => img.decode())
+  assert.equal(await loginBrand.evaluate(img => img.currentSrc), new URL(favicon, baseURL).href)
   async function login() {
     await page.getByLabel('管理令牌', { exact: true }).fill(adminToken)
     await page.getByRole('button', { name: '登录工作区', exact: true }).click()
@@ -76,6 +82,9 @@ try {
   await page.getByRole('button', { name: '登录工作区', exact: true }).click()
   await page.getByRole('alert').filter({ hasText: '管理令牌不正确' }).waitFor()
   await login()
+  const sidebarBrand = page.locator('.sidebar .brand img')
+  await sidebarBrand.evaluate(img => img.decode())
+  assert.equal(await sidebarBrand.evaluate(img => img.currentSrc), new URL(favicon, baseURL).href)
   assert.ok((await context.cookies()).some(cookie => cookie.name === 'signplex_session' && cookie.httpOnly))
 
   // Native validation and Radix's form input must agree on the HTTP consent value.

@@ -12,10 +12,13 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { useDialogFocus } from '@/hooks/use-dialog-focus'
 import { CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useProxy } from '@/stores/workspace'
+
+const brandIcon = new URL('../mark.svg?no-inline', import.meta.url).href
+
 export function Brand() {
   return (
     <span className="brand">
-      <img src="/mark.svg" width="36" height="36" alt="" />
+      <img src={brandIcon} width="36" height="36" alt="" />
       <span>SignPlex</span>
     </span>
   )

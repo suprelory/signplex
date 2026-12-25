@@ -1,9 +1,20 @@
 import { defineConfig } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 
 export default defineConfig({
-  plugins: [tailwindcss()],
+  plugins: [
+    tailwindcss(),
+    {
+      // Older pages and external links may still request the original URL.
+      name: 'legacy-mark',
+      apply: 'build',
+      buildStart() {
+        this.emitFile({ type: 'asset', fileName: 'mark.svg', source: readFileSync(new URL('./mark.svg', import.meta.url)) })
+      },
+    },
+  ],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     dedupe: ['react', 'react-dom'],

@@ -26,7 +26,7 @@
 
 ## 通用组件与 CSP 约束
 
-- **应用图标**：使用 [mark.svg](../web/public/mark.svg)，另有外部展示用 [512px PNG](assets/signplex-icon.png) 与 [设计预览](assets/icon-preview.png)（源文件 [icon-preview.svg](assets/icon-preview.svg)）。
+- **应用图标**：使用 [mark.svg](../web/mark.svg)，另有外部展示用 [512px PNG](assets/signplex-icon.png) 与 [设计预览](assets/icon-preview.png)（源文件 [icon-preview.svg](assets/icon-preview.svg)）。
 - **基础组件**：`src/components/ui` 基于 shadcn/ui New York 样式（许可见 `public/shadcn-license.txt`），更新时需审查差异。
   - `Button` 默认 `type="button"`，提交按钮须显式声明 `type="submit"`。
   - `Input` / `Textarea` / `NativeSelect` 保留原生 `FormData` 行为；`Checkbox` 按 `checked === true` 处理。
