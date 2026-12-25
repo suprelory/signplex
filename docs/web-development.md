@@ -21,7 +21,7 @@
 - **色彩与深色模式**：采用 shadcn/ui neutral（zinc）令牌集，主题变量定义于 `src/theme.css` 的 `:root`（白色画布、浅灰 `--muted`/`--sidebar`、1px `--border`、近黑 `--primary`）。深色变量同时写在 `@media (prefers-color-scheme: dark)` 与 `:root[data-theme='dark']` 两处。`--input` 独立于 `--border`，输入框边界和关闭态开关轨道使用 `--input` 保持 ≥3:1 对比度。浅色 `--muted-foreground` 用 `#66666e` 以在 `--muted` 上保持 4.5:1。新增颜色需同时适配浅/深色并满足 4.5:1 对比度。透明深色站点图标在深色下自动加浅色底板。
 - **主题切换**：默认由 CSS 和 `theme-color` 媒体查询跟随系统。首帧前，同源脚本 `public/theme-init.js` 读取 `localStorage['signplex:theme']`，应用已保存的 `data-theme="light|dark"` 并监听属性变化以同步浏览器主题色。`src/lib/theme.ts` 负责手动切换和保存偏好，选择「跟随系统」时移除属性和存储键。视口宽度 ≤800px 时使用顶栏按钮，更宽时使用侧栏选项。
 - **核心语义类**：`bg-background`/`text-foreground`、`bg-card`/`bg-popover`、`bg-primary`/`bg-secondary`、`bg-muted`/`text-muted-foreground`、`text-destructive`、`border-border`/`border-input`/`outline-ring`、状态色（`success` / `warning` / `info` / `neutral`，失败使用 `bg-destructive-muted text-destructive`）与侧栏（`bg-sidebar`）。
-- **字体与圆角**：`font-sans` 依次使用 Geist、苹方、微软雅黑与 Noto/思源字体；字号使用 `--text-xs/ui/sm/base/lg/xl/2xl`（12–30px），圆角统一由 `--radius` 推导；动效遵守 `prefers-reduced-motion`。
+- **字体与圆角**：`font-sans` 优先使用本地 Noto Sans SC Variable，随后回退到 Geist、苹方、微软雅黑与系统 Noto/思源字体；字号使用 `--text-xs/ui/sm/base/lg/xl/2xl`（12–30px），圆角统一由 `--radius` 推导；动效遵守 `prefers-reduced-motion`。
 - **附加断点**：除 Tailwind 标准断点外，提供 `compact`（610px）、`tablet`（800px）、`desktop`（1080px）、`wide`（1500px）。
 
 ## 通用组件与 CSP 约束

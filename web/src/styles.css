@@ -2040,6 +2040,10 @@ form > .problem,
   .cleanup-toolbar {
     align-items: flex-start;
   }
+  .cleanup-status,
+  .cleanup-details summary {
+    min-height: 2lh;
+  }
   h1 {
     font-size: var(--text-xl);
   }
