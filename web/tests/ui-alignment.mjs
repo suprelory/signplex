@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 const widths = [1440, 1280, 1081, 1080, 1024, 801, 800, 768, 611, 610, 390, 320]
+const layoutWidths = [...widths, 540, 480, 430, 375]
 
 function fixtures() {
   const now = Math.floor(Date.now() / 1000)
@@ -48,9 +49,9 @@ function fixtures() {
   }))
   return {
     '/session': { protected: false, authenticated: true },
-    '/overview': { as_of: now, sites: [site, other], balances, proxies, activity: Array(7).fill({ total: 3, completed: 2, failed: 1 }) },
+    '/overview': { system: { version: 'v0.3.6', started_at: now }, as_of: now, sites: [site, other], balances, proxies, activity: Array(7).fill({ total: 3, completed: 2, failed: 1 }) },
     '/system/update': { current_version: 'v0.3.6', started_at: now, auto_check: false, comparison: 'up_to_date', has_update: false },
-    '/settings': { user_agent: 'Layout' }, '/settings/history-cleanup': { enabled: false, retention_days: 30 },
+    '/settings': { user_agent: 'Layout' }, '/settings/history-cleanup': { enabled: false, retention_days: 30, active_job: null, last_job: null },
     '/runs': { items: runs, total: runs.length, has_more: false },
     '/sites/s/accounts/a/test': { status: 'session_valid', detail: '验证结果'.repeat(16) },
     '/notification-channels': channels, '/notification-deliveries': { items: deliveries, total: 2, has_more: false },
@@ -150,6 +151,127 @@ async function measure(selector) {
   return issues
 }
 
+// Hold only the first response so measurements don't depend on network timing.
+async function holdResponse(page, path, json) {
+  const gate = Promise.withResolvers()
+  await page.route('**/api/v1' + path, async route => {
+    await gate.promise
+    await route.fulfill({ json })
+  }, { times: 1 })
+  return gate.resolve
+}
+
+async function controlPositions(page, viewports, ...selectors) {
+  const result = []
+  for (const width of viewports) {
+    await page.setViewportSize({ width, height: 844 })
+    const { boxes, overflow } = await page.evaluate(async selectors => {
+      await document.fonts.ready
+      // History switches between a filter sheet and inline fields on resize.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const boxes = selectors.map(selector => {
+        const element = document.querySelector(selector)
+        if (!element) throw new Error('Missing ' + selector + ' at ' + innerWidth + 'px')
+        const { left, top, right, height } = element.getBoundingClientRect()
+        return { left, top, right, height }
+      })
+      return { boxes, overflow: document.documentElement.scrollWidth - innerWidth }
+    }, selectors)
+    assert.ok(overflow <= 1, 'page overflow at ' + width + 'px: ' + overflow)
+    result.push({ width, boxes })
+  }
+  return result
+}
+
+async function checkCleanupLayout(page, api) {
+  const button = '.cleanup-toolbar > button'
+  const positions = () => controlPositions(page, layoutWidths, button, '.page-heading', '.history-panel .filters :is(button, select)')
+  await page.getByText('尚无清理记录', { exact: true }).waitFor()
+  const before = await positions()
+  for (const { width, boxes: [action, heading] } of before) {
+    const edge = width <= 610 ? 'left' : 'right'
+    assert.equal(action[edge], heading[edge], 'cleanup ' + edge + ' edge at ' + width + 'px')
+  }
+
+  const path = '/settings/history-cleanup'
+  const job = { id: 'last', state: 'succeeded', trigger: 'manual', deleted: 12345678, skipped: 123456, skip_reasons: { changed: 123456 }, finished_at: 1 }
+  const release = await holdResponse(page, path, { ...api[path], last_job: job })
+  await page.reload()
+  await page.getByText('正在读取清理状态…').waitFor()
+  assert.deepEqual(await positions(), before, 'cleanup and filter positions while loading')
+  release()
+  const summary = page.locator('.cleanup-details summary')
+  await summary.waitFor()
+  assert.deepEqual(await positions(), before, 'cleanup and filter positions after loading')
+  await summary.click()
+  await page.locator('.cleanup-result').waitFor()
+  const buttons = before.map(({ width, boxes }) => ({ width, boxes: [boxes[0]] }))
+  assert.deepEqual(await controlPositions(page, layoutWidths, button), buttons, 'cleanup button with expanded details')
+
+  const failed = { ...api[path], last_job: { ...job, state: 'failed' } }
+  await page.route('**/api/v1' + path, route => route.fulfill({ json: failed }), { times: 1 })
+  await page.reload()
+  await page.locator('.page-heading').getByRole('alert').waitFor()
+  assert.deepEqual(await controlPositions(page, layoutWidths, button), buttons, 'cleanup button with failure alert')
+}
+
+async function checkUpdateLayout(page, api) {
+  await page.goto('/#/sites/s')
+  const data = api['/overview']
+  const version = 'v0.3.6-rc.1+20261225'
+  const overview = await holdResponse(page, '/overview', {
+    ...data, system: { ...data.system, version }, sites: [{ ...data.sites[0], name: '超长站点名称'.repeat(10) }],
+  })
+  const update = await holdResponse(page, '/system/update', {
+    ...api['/system/update'], current_version: version, comparison: 'outdated', has_update: true, release: { tag_name: 'v0.4.0' },
+  })
+  await page.reload()
+  const trigger = page.locator('.topbar .update-trigger')
+  await trigger.waitFor()
+  const positions = () => controlPositions(page, layoutWidths,
+    '.update-trigger', '.update-trigger svg', '.update-trigger-version', '.topbar [aria-label="刷新数据"]')
+  const before = await positions()
+  overview()
+  await trigger.getByText(version, { exact: true }).waitFor({ state: 'attached' })
+  assert.ok((await trigger.getAttribute('title')).includes(version), 'full current version in tooltip')
+  assert.deepEqual(await positions(), before, 'topbar while waiting for the update check')
+  update()
+  await trigger.getByText('新版本', { exact: true }).waitFor({ state: 'attached' })
+  assert.deepEqual(await positions(), before, 'topbar with an update available')
+}
+
+async function checkProxyLayout(page, api) {
+  const overview = api['/overview']
+  const [proxy] = overview.proxies
+  await page.route('**/api/v1/overview', route => route.fulfill({ json: { ...overview, proxies: [{ ...proxy, location: null }] } }), { times: 1 })
+  const settings = await holdResponse(page, '/settings', api['/settings'])
+  const reading = {
+    ...proxy.location, observed_at: overview.as_of, region: 'California', city: 'San Francisco',
+    exit_ip: '2001:db8:1234:5678:9abc:def0:1234:5678',
+  }
+  const location = await holdResponse(page, '/proxies/p1/location/refresh', reading)
+  await page.reload()
+  await page.getByRole('button', { name: '正在定位' }).waitFor()
+  assert.ok(await page.locator('#user-agent').isDisabled())
+  const positions = () => controlPositions(page, layoutWidths, '.proxy-panel .panel-heading button', '.proxy-table .row-actions button')
+  const before = await positions()
+  settings()
+  await page.locator('#user-agent:enabled').waitFor()
+  assert.equal(await page.locator('#user-agent').inputValue(), api['/settings'].user_agent)
+  assert.deepEqual(await positions(), before, 'proxy actions after loading request settings')
+  location()
+  await page.locator('.proxy-location-details').waitFor()
+  assert.deepEqual(await positions(), before, 'proxy actions after resolving location')
+
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.locator('.proxy-location-details summary').click()
+  const result = page.locator('.proxy-location')
+  await result.getByText(reading.exit_ip, { exact: true }).waitFor()
+  await result.getByText(reading.city, { exact: false }).waitFor()
+  assert.ok(await result.evaluate(element => [...element.children].every(child => child.scrollWidth <= child.clientWidth + 1)),
+    'expanded location must show the full city and IPv6 address')
+}
+
 export async function checkAlignment(browser, baseURL) {
   const context = await browser.newContext({ baseURL, reducedMotion: 'reduce', viewport: { width: 1440, height: 1000 } })
   try {
@@ -194,8 +316,10 @@ export async function checkAlignment(browser, baseURL) {
     assert.match(history, /\$0\.123456\s*（按当前比例）/)
     assert.match(history, /1,000,000 quota\s*（美元换算比例不可用）/)
     assert.match(history, /自定义积分/)
+    await checkCleanupLayout(page, api)
     await visit('', '.site-table[data-summary]')
     await visit('settings/network', '.proxy-table')
+    await checkProxyLayout(page, api)
     await visit('settings/notifications', '.channel-table')
     await visit('settings/notifications', '.notification-history .notification-table', '投递历史')
     const retry = page.getByRole('button', { name: '重投', exact: true })
@@ -211,8 +335,9 @@ export async function checkAlignment(browser, baseURL) {
     await form.locator('.settings-actions').waitFor()
     await check('.platform-form', 1440)
     await check('.platform-form', 390)
+    await checkUpdateLayout(page, api)
     assert.deepEqual(errors, [])
-    console.log('PASS: 8 table views at 12 widths, column edges, sidebar resizing, keyboard order and adjacent cards.')
+    console.log('PASS: 8 table views at 12 widths, cleanup, update and proxy loading at ' + layoutWidths.length + ' widths, column edges, sidebar resizing, keyboard order and adjacent cards.')
   } finally {
     await context.close()
   }

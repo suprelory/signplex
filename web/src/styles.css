@@ -395,13 +395,13 @@ time,
   color: var(--muted-foreground);
   font-size: var(--text-ui);
   min-width: 0;
+  white-space: nowrap;
 }
 .crumb strong {
   color: var(--foreground-strong);
   font-weight: var(--font-weight-semibold);
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .crumb a:hover,
 .back:hover {
@@ -454,6 +454,16 @@ h1 {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+/* Keep the title and action anchored when the summary or an alert arrives. */
+.page-heading:has(.cleanup-toolbar) {
+  align-items: flex-start;
+}
+.page-heading > .head-actions:has(> .cleanup-toolbar) {
+  flex: 0 0 min(50%, 420px);
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+}
 .cleanup-toolbar {
   display: flex;
   flex-direction: column;
@@ -466,8 +476,13 @@ h1 {
   border-top: 1px solid var(--border);
   padding-top: 16px;
 }
+.cleanup-status,
+.cleanup-details summary {
+  line-height: 1.5;
+}
 .cleanup-details {
-  max-width: 420px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .cleanup-details summary {
   cursor: pointer;
@@ -2019,6 +2034,12 @@ form > .problem,
     margin-bottom: 17px;
     flex-wrap: wrap;
   }
+  .page-heading > .head-actions:has(> .cleanup-toolbar) {
+    flex-basis: 100%;
+  }
+  .cleanup-toolbar {
+    align-items: flex-start;
+  }
   h1 {
     font-size: var(--text-xl);
   }
@@ -2228,13 +2249,11 @@ form > .problem,
   color: var(--foreground);
 }
 .update-trigger-version {
-  max-width: 120px;
+  width: 12ch;
+  text-align: start;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.update-trigger-badge {
-  padding-inline: 6px;
 }
 .update-trigger-dot {
   display: none;

@@ -46,7 +46,7 @@ interface CleanupSettings {
 }
 
 const settingsPath = '/settings/history-cleanup'
-const pending = (job: CleanupJob | null) => job?.state === 'queued' || job?.state === 'running'
+const pending = (job: CleanupJob | null | undefined) => job?.state === 'queued' || job?.state === 'running'
 const states = { preview: '待确认', queued: '等待执行', running: '正在清理', succeeded: '清理完成', failed: '清理失败', canceled: '已停止' }
 const reasons: Record<string, string> = { current_day: '当天或未来记录', running: '正在执行', unfinished: '任务尚未结束', notifications: '通知尚未处理完成', changed: '记录已删除或范围已变更' }
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -141,7 +141,7 @@ export function HistoryCleanup({ sites, siteID, accountID, changed }: { sites: S
   const revision = useWorkspaceStore(state => state.revision)
   const [reload, setReload] = useState(0)
   const [open, setOpen] = useState(false)
-  const [job, setJob] = useState<CleanupJob | null>(null)
+  const [job, setJob] = useState<CleanupJob | null>()
   const [error, setError] = useState('')
   const changedRef = useRef(changed)
   changedRef.current = changed
@@ -158,6 +158,7 @@ export function HistoryCleanup({ sites, siteID, accountID, changed }: { sites: S
   return <>
     <div className="cleanup-toolbar">
       <Button variant="destructive-outline" disabled={pending(job)} onClick={() => setOpen(true)}><Eraser />批量清理</Button>
+      {!job && !error && <span className="cleanup-status" role="status">{job === undefined ? '正在读取清理状态…' : '尚无清理记录'}</span>}
       {job && <details className="cleanup-details"><summary>{states[job.state]} · 已清理 {job.deleted} 条 · 跳过 {job.skipped} 条</summary><JobResult job={job} /></details>}
     </div>
     {error && <Problem text={error} />}

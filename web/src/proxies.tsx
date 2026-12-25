@@ -90,14 +90,16 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
                 <TableRow key={proxy.proxy_id}>
                   <TableCell><strong>{proxy.name}</strong><small className="font-mono">{proxy.address}</small>
                     <small>{proxy.authenticated ? '已配置认证' : '未配置认证'}</small></TableCell>
-                  <TableCell data-label="出口地理位置"><LocationValue proxy={proxy} reading={reading} compact /></TableCell>
+                  <TableCell data-label="出口地理位置">
+                    <div className="proxy-location"><LocationValue proxy={proxy} reading={reading} compact /></div>
+                  </TableCell>
                   <TableCell column="count" data-label="引用账号">
                     <Button variant="link" size="inline" className="px-0 border-x-0" onClick={() => setReferenceID(proxy.proxy_id)}>{references?.accounts ?? 0} 个账号</Button>
                     <small>{references?.defaults ?? 0} 个默认站点 · {proxy.notification_channels} 个通知渠道</small>
                   </TableCell>
                   <TableCell column="actions"><div className="row-actions">
                     <Button variant="ghost" size="inline" disabled={locating} onClick={() => void load(proxy, true)}>
-                      <RefreshCw className={locating ? 'spin' : ''} />{locating ? '定位中' : '刷新位置'}
+                      <RefreshCw className={locating ? 'spin' : ''} />{locating ? '正在定位' : '刷新位置'}
                     </Button>
                     <Button variant="ghost" size="inline" disabled={busy} onClick={() => ui.open({ kind: 'proxy', proxy })}><Pencil /> 编辑</Button>
                     <Button variant="ghost" size="inline" disabled={busy} onClick={() => remove(proxy)}><Trash2 /> 删除</Button>

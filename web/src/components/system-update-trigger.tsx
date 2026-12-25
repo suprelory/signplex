@@ -14,7 +14,7 @@ function updateDescription(update: ReturnType<typeof useSystemUpdate>) {
   if (update.snapshot?.error_code) {
     return `${base}（检查更新失败）`
   }
-  return base
+  return `检查更新，当前版本：${version}`
 }
 
 export function TopbarUpdateTrigger() {
@@ -44,11 +44,9 @@ export function TopbarUpdateTrigger() {
         <Info size={15} aria-hidden="true" />
       )}
       <span className="update-trigger-version font-mono">{version}</span>
-      {update.shouldNotify && (
-        <Badge variant="info" className="update-trigger-badge">
-          新版本
-        </Badge>
-      )}
+      <Badge variant={update.shouldNotify ? 'info' : 'ghost'} className="update-trigger-badge w-14 px-0" aria-hidden="true">
+        {update.shouldNotify ? '新版本' : '检查更新'}
+      </Badge>
       {update.shouldNotify && <span className="update-trigger-dot" aria-hidden="true" />}
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}
