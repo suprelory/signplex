@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { clock, message } from './api'
 import { Brand, Empty, Problem } from './ui'
+import '@fontsource-variable/noto-sans-sc'
 import './app.css'
 import { Button } from '@/components/ui/button'
 import { PasswordInput } from '@/components/password-input'
