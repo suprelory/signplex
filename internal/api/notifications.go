@@ -76,6 +76,27 @@ func (s server) notificationDelivery(w http.ResponseWriter, r *http.Request) {
 	v, e := s.notifications().Delivery(r.Context(), chi.URLParam(r, "delivery"))
 	s.result(w, r, 200, v, e)
 }
+func (s server) deleteNotificationDelivery(w http.ResponseWriter, r *http.Request) {
+	e := s.notifications().DeleteDelivery(r.Context(), chi.URLParam(r, "delivery"))
+	if e != nil {
+		s.result(w, r, http.StatusNoContent, nil, e)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (s server) deleteNotificationDeliveries(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		IDs []string `json:"ids"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if err := s.notifications().DeleteDeliveries(r.Context(), input.IDs); err != nil {
+		s.result(w, r, http.StatusNoContent, nil, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
 func (s server) retryNotificationDelivery(w http.ResponseWriter, r *http.Request) {
 	e := s.notifications().Retry(r.Context(), chi.URLParam(r, "delivery"))
 	s.result(w, r, 202, map[string]string{"delivery_id": chi.URLParam(r, "delivery")}, e)

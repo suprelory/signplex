@@ -22,6 +22,8 @@
   & td:not([data-label]), & td[data-column='actions'] { grid-column: 1 / -1; }
   & td:first-child strong { font-size: var(--text-base); }
   & td[data-column='switch'] { text-align: start; }
+  &:is(.accounts-table, .site-accounts-table) td[data-column='amount'],
+  &.site-table td[data-column='count'] { text-align: start; }
   & td[data-column='actions'] { border-top: 1px solid var(--border); padding-top: 10px; }
   & td[data-label]:not([data-column='actions'])::before {
     content: attr(data-label);

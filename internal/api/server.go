@@ -101,7 +101,9 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 			r.Delete("/notification-channels/{channel}", s.deleteNotificationChannel)
 			r.Post("/notification-channels/{channel}/test", s.testNotificationChannel)
 			r.Get("/notification-deliveries", s.notificationDeliveries)
+			r.Post("/notification-deliveries/batch-delete", s.deleteNotificationDeliveries)
 			r.Get("/notification-deliveries/{delivery}", s.notificationDelivery)
+			r.Delete("/notification-deliveries/{delivery}", s.deleteNotificationDelivery)
 			r.Post("/notification-deliveries/{delivery}/retry", s.retryNotificationDelivery)
 			r.Route("/verification-platforms", func(r chi.Router) {
 				r.Get("/", s.verificationPlatforms)
@@ -193,7 +195,7 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 	case errors.Is(err, checkin.ErrSiteDisabled), errors.Is(err, checkin.ErrAccountDisabled), errors.Is(err, service.ErrSiteHasAccounts), errors.Is(err, service.ErrDeletionBusy),
 		errors.Is(err, service.ErrProxyInUse), errors.Is(err, service.ErrProxyChanged), errors.Is(err, service.ErrProxyName),
 		errors.Is(err, service.ErrPlatformDisabled), errors.Is(err, service.ErrPlatformChanged),
-		errors.Is(err, notification.ErrChanged), errors.Is(err, notification.ErrRetry),
+		errors.Is(err, notification.ErrChanged), errors.Is(err, notification.ErrRetry), errors.Is(err, notification.ErrDeliveryActive),
 		errors.Is(err, historycleanup.ErrBusy), errors.Is(err, historycleanup.ErrChanged), errors.Is(err, historycleanup.ErrPreviewExpired):
 		fail(w, 409, err.Error())
 	case errors.As(err, &dbErr) && dbErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY:

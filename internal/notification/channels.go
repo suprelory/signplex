@@ -23,6 +23,7 @@ import (
 
 var ErrChanged = errors.New("通知配置已更改，请刷新后重试")
 var ErrRetry = errors.New("此消息当前不能重投，可能已在发送、正文已清理或接收端已更改")
+var ErrDeliveryActive = errors.New("投递仍在处理，完成后才能删除")
 
 type Manager struct{ service.Config }
 

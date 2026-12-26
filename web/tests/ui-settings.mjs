@@ -61,9 +61,45 @@ export async function checkSettings(browser, baseURL, adminToken) {
       }
       await route.fulfill({ json: new URL(route.request().url()).pathname.endsWith('/notification-channels') ? [channel] : channel })
     })
-    await page.route('**/api/v1/notification-deliveries?*', route => route.fulfill({ json: {
-      items: [{ id: 'settings-delivery', channel_name: channel.name, kind: 'batch.summary', state: 'sent', attempts: 1, created_at: 1795914000, http_status: 200, can_retry: false }], total: 1, has_more: false,
-    } }))
+    const active = { id: 'active-delivery', channel_name: '发送中的通知', kind: 'batch.summary', state: 'sending', attempts: 1, created_at: 1795914000, can_retry: false }
+    const sent = { ...active, id: 'settings-delivery', channel_name: channel.name, state: 'sent', http_status: 200 }
+    const failed = { ...active, id: 'batch-failed', channel_name: '失败通知', state: 'failed' }
+    const canceled = { ...active, id: 'batch-canceled', channel_name: '已取消通知', state: 'canceled' }
+    const queued = Array.from({ length: 7 }, (_, index) => ({
+      ...active, id: 'queued-' + index, channel_name: '队列通知 ' + index,
+      state: index % 2 ? 'pending' : 'retry_wait', next_attempt_at: 1795914300,
+    }))
+    const later = { ...sent, id: 'next-page', channel_name: '第二页通知' }
+    let deliveries = [sent, failed, canceled, active, ...queued, later]
+    let deliveryDeleted = false
+    let batchConflict = false
+    const batchRequests = []
+    await page.route('**/api/v1/notification-deliveries/settings-delivery', route => {
+      assert.equal(route.request().method(), 'DELETE')
+      deliveryDeleted = true
+      deliveries = deliveries.filter(delivery => delivery.id !== sent.id)
+      return route.fulfill({ status: 204 })
+    })
+    await page.route('**/api/v1/notification-deliveries/batch-delete', route => {
+      batchRequests.push({ method: route.request().method(), body: route.request().postDataJSON() })
+      const { ids } = batchRequests.at(-1).body
+      if (batchConflict) {
+        deliveries = deliveries.map(delivery => ids.includes(delivery.id) ? { ...delivery, state: 'pending' } : delivery)
+        return route.fulfill({ status: 409, json: { error: '记录仍在投递中' } })
+      }
+      deliveries = deliveries.filter(delivery => !ids.includes(delivery.id))
+      return route.fulfill({ status: 204 })
+    })
+    await page.route('**/api/v1/notification-deliveries?*', route => {
+      const params = new URL(route.request().url()).searchParams
+      const offset = Number(params.get('offset'))
+      const limit = Number(params.get('limit'))
+      const state = params.get('state')
+      const matching = deliveries.filter(delivery => !state || delivery.state === state)
+      return route.fulfill({ json: {
+        items: matching.slice(offset, offset + limit), total: matching.length, has_more: offset + limit < matching.length,
+      } })
+    })
 
     // Category navigation keeps drafts in memory and supports history/deep links.
     await page.goto('/#/settings')
@@ -212,6 +248,97 @@ export async function checkSettings(browser, baseURL, adminToken) {
     await page.locator('.notification-history tbody').getByText(channel.name, { exact: true }).waitFor()
     assert.equal(await page.locator('.channel-table').count(), 0)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.table-scroll')].every(e => e.scrollWidth <= e.clientWidth)), true)
+    const deliveryRows = page.locator('.notification-history tbody tr')
+    const activeDelivery = deliveryRows.filter({ hasText: '发送中的通知' })
+    assert.equal(await activeDelivery.getByRole('button', { name: '删除', exact: true }).count(), 0)
+    const sentDelivery = deliveryRows.filter({ hasText: channel.name })
+    const deleteDelivery = sentDelivery.getByRole('button', { name: '删除', exact: true })
+    await deleteDelivery.click()
+    await confirm.getByRole('heading', { name: '删除投递记录', exact: true }).waitFor()
+    await confirm.getByRole('button', { name: '取消', exact: true }).click()
+    await confirm.waitFor({ state: 'detached' })
+    assert.equal(deliveryDeleted, false)
+    await deleteDelivery.click()
+    await confirm.getByRole('button', { name: '确认删除', exact: true }).click()
+    await page.locator('[data-sonner-toast]').filter({ hasText: '投递记录已删除' }).waitFor()
+    await confirm.waitFor({ state: 'detached' })
+    await activeDelivery.waitFor()
+    assert.equal(await sentDelivery.count(), 0)
+    assert.equal(deliveryDeleted, true)
+
+    const history = page.locator('.notification-history')
+    const selection = history.locator('.delivery-selection')
+    const selectAll = selection.getByRole('checkbox', { name: '全选本页', exact: true })
+    const batchDelete = selection.getByRole('button', { name: '批量删除', exact: true })
+    const failedDelivery = deliveryRows.filter({ hasText: failed.channel_name })
+    const canceledDelivery = deliveryRows.filter({ hasText: canceled.channel_name })
+    const laterDelivery = deliveryRows.filter({ hasText: later.channel_name })
+    assert.equal(await batchDelete.isDisabled(), true)
+    assert.equal(await deliveryRows.locator('[role="checkbox"]:disabled').count(), 8)
+    await failedDelivery.getByRole('checkbox').check()
+    await selection.getByText('已选 1 条', { exact: true }).waitFor()
+    assert.equal(await selectAll.getAttribute('aria-checked'), 'mixed')
+    await selectAll.click()
+    await selection.getByText('已选 2 条', { exact: true }).waitFor()
+    assert.equal(await selectAll.isChecked(), true)
+    assert.equal(await deliveryRows.locator('[role="checkbox"][aria-checked="true"]').count(), 2)
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 })
+      assert.equal(await selection.evaluate(el => {
+        const tableScroll = el.nextElementSibling
+        return el.scrollWidth <= el.clientWidth + 1 && tableScroll.scrollWidth <= tableScroll.clientWidth + 1 &&
+          document.documentElement.scrollWidth <= innerWidth
+      }), true, '投递历史不应在 ' + width + 'px 下横向溢出')
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await batchDelete.click()
+    await confirm.getByRole('heading', { name: '批量删除投递记录', exact: true }).waitFor()
+    await confirm.getByText(/选中的 2 条/).waitFor()
+    await confirm.getByRole('button', { name: '取消', exact: true }).click()
+    await confirm.waitFor({ state: 'detached' })
+    assert.deepEqual(batchRequests, [])
+    assert.equal(await selectAll.isChecked(), true)
+
+    await history.getByRole('button', { name: '下一页', exact: true }).click()
+    await laterDelivery.waitFor()
+    await selection.getByText('已选 0 条', { exact: true }).waitFor()
+    assert.equal(await batchDelete.isDisabled(), true)
+    await laterDelivery.getByRole('checkbox').check()
+    await history.getByRole('button', { name: '上一页', exact: true }).click()
+    await failedDelivery.waitFor()
+    await selection.getByText('已选 0 条', { exact: true }).waitFor()
+
+    await selectAll.click()
+    const stateFilter = history.getByLabel('状态', { exact: true })
+    await stateFilter.selectOption('failed')
+    await canceledDelivery.waitFor({ state: 'detached' })
+    await failedDelivery.waitFor()
+    await selection.getByText('已选 0 条', { exact: true }).waitFor()
+    await stateFilter.selectOption('')
+    await canceledDelivery.waitFor()
+    await selectAll.click()
+    await batchDelete.click()
+    await confirm.getByRole('button', { name: '确认删除', exact: true }).click()
+    await page.locator('[data-sonner-toast]').filter({ hasText: '已删除 2 条投递记录' }).waitFor()
+    await confirm.waitFor({ state: 'detached' })
+    await activeDelivery.waitFor()
+    await laterDelivery.waitFor()
+    await selection.getByText('已选 0 条', { exact: true }).waitFor()
+    assert.equal(await failedDelivery.count() + await canceledDelivery.count(), 0)
+    assert.deepEqual(batchRequests, [{ method: 'POST', body: { ids: [failed.id, canceled.id] } }])
+
+    // A delivery can be requeued elsewhere while the confirmation is open.
+    await laterDelivery.getByRole('checkbox').check()
+    await batchDelete.click()
+    batchConflict = true
+    await confirm.getByRole('button', { name: '确认删除', exact: true }).click()
+    await page.getByText('所选记录已发生变化，本次未删除任何记录。请取消后重新选择。', { exact: true }).first().waitFor()
+    await confirm.getByRole('button', { name: '取消', exact: true }).click()
+    await confirm.waitFor({ state: 'detached' })
+    await laterDelivery.locator('[data-label="状态"]').filter({ hasText: '待发送' }).waitFor()
+    await selection.getByText('已选 0 条', { exact: true }).waitFor()
+    assert.equal(await laterDelivery.getByRole('checkbox').isDisabled(), true)
+
     await page.getByRole('button', { name: '返回渠道', exact: true }).click()
     for (const label of ['网络设置', '记录清理', '验证平台', '消息通知']) {
       await page.getByRole('tab', { name: label, exact: true }).click()
@@ -233,7 +360,7 @@ export async function checkSettings(browser, baseURL, adminToken) {
     await page.waitForURL('**/#/settings/cleanup')
     await page.getByRole('switch', { name: '启用自动清理' }).waitFor()
     assert.deepEqual(errors, [])
-    console.log('PASS: settings draft retention, history/deep links, keyboard tabs, real saves, failed-save recovery, credential validation/reset and mobile notification actions/history.')
+    console.log('PASS: settings drafts, history/deep links, keyboard tabs, saves, credential validation/reset, and responsive notification history with single and bulk deletion.')
   } finally {
     await context.close()
   }

@@ -117,7 +117,8 @@ async function measure(selector) {
       } else if (column === 'amount') {
         const amounts = cells.map(e => e.querySelector('.numeric')).filter(e => e && rect(e).width)
         if (amounts.length < 2) issues.push('missing comparison amounts')
-        aligned('amount', [...edges, ...amounts.map(e => rect(e).right)])
+        const amountEdge = table.matches('.accounts-table, .site-accounts-table') && grid ? 'left' : 'right'
+        aligned('amount', [...edges, ...amounts.map(e => rect(e)[amountEdge])])
       } else if (column === 'switch' && !grid) {
         const center = b => b.left + b.width / 2
         aligned('switch', [center(text(head)), ...cells.map(e => center(rect(e.querySelector('[role=switch]'))))])

@@ -3,10 +3,13 @@ package notification
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 
 	"signplex/internal/service"
 )
+
+const maxDeliveryPageSize = 100
 
 type DeliveryFilter struct {
 	ChannelID, BatchID, State string
@@ -29,10 +32,10 @@ func scanDelivery(row interface{ Scan(...any) error }) (d Delivery, err error) {
 
 func (m Manager) Deliveries(ctx context.Context, f DeliveryFilter) (page DeliveryPage, err error) {
 	page.Items = []Delivery{}
-	if f.Limit < 1 || f.Limit > 100 || f.Offset < 0 || f.Offset > 1000000 || f.RunID < 0 {
+	if f.Limit < 1 || f.Limit > maxDeliveryPageSize || f.Offset < 0 || f.Offset > 1000000 || f.RunID < 0 {
 		return page, service.InvalidInput("分页或任务编号无效")
 	}
-	clauses := []string{"1=1"}
+	clauses := []string{"d.history_deleted_at IS NULL"}
 	args := []any{}
 	for _, p := range []struct{ column, value string }{{"d.channel_id", f.ChannelID}, {"d.batch_id", f.BatchID}, {"d.state", f.State}} {
 		if p.value != "" {
@@ -82,7 +85,7 @@ func (m Manager) Deliveries(ctx context.Context, f DeliveryFilter) (page Deliver
 func (m Manager) Delivery(ctx context.Context, id string) (d Delivery, err error) {
 	err = m.Read(ctx, func(tx *sql.Tx) error {
 		var err error
-		d, err = scanDelivery(tx.QueryRowContext(ctx, deliverySelect+" WHERE d.id=?", m.Now().Unix()-30*24*3600, id))
+		d, err = scanDelivery(tx.QueryRowContext(ctx, deliverySelect+" WHERE d.id=? AND d.history_deleted_at IS NULL", m.Now().Unix()-30*24*3600, id))
 		if err != nil {
 			return err
 		}
@@ -110,7 +113,7 @@ func (m Manager) Delivery(ctx context.Context, id string) (d Delivery, err error
 
 func (m Manager) Retry(ctx context.Context, id string) error {
 	err := m.Write(ctx, func(tx *sql.Tx) error {
-		d, err := scanDelivery(tx.QueryRowContext(ctx, deliverySelect+" WHERE d.id=?", m.Now().Unix()-30*24*3600, id))
+		d, err := scanDelivery(tx.QueryRowContext(ctx, deliverySelect+" WHERE d.id=? AND d.history_deleted_at IS NULL", m.Now().Unix()-30*24*3600, id))
 		if err != nil {
 			return err
 		}
@@ -124,4 +127,44 @@ func (m Manager) Retry(ctx context.Context, id string) error {
 		m.NotificationWake.Notify()
 	}
 	return err
+}
+
+func (m Manager) DeleteDelivery(ctx context.Context, id string) error {
+	return m.DeleteDeliveries(ctx, []string{id})
+}
+
+func (m Manager) DeleteDeliveries(ctx context.Context, ids []string) error {
+	if len(ids) == 0 || len(ids) > maxDeliveryPageSize {
+		return service.InvalidInput("每次请选择 1 至 100 条投递记录")
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" || seen[id] {
+			return service.InvalidInput("投递记录编号不能为空或重复")
+		}
+		seen[id] = true
+	}
+	raw, _ := json.Marshal(ids)
+	keys := string(raw)
+	return m.Write(ctx, func(tx *sql.Tx) error {
+		// Check the entire selection under the write lock, including any concurrent retries.
+		var found, removable int
+		err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE state IN ('sent','failed','canceled'))
+			FROM notification_deliveries WHERE history_deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`, keys).Scan(&found, &removable)
+		if err != nil {
+			return err
+		}
+		if found != len(ids) {
+			return sql.ErrNoRows
+		}
+		if removable != found {
+			return ErrDeliveryActive
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM notification_delivery_attempts WHERE delivery_id IN (SELECT value FROM json_each(?))", keys); err != nil {
+			return err
+		}
+		// Keep the event key and state for deduplication and recovery notifications.
+		_, err = tx.ExecContext(ctx, "UPDATE notification_deliveries SET history_deleted_at=?,payload=NULL WHERE id IN (SELECT value FROM json_each(?))", m.Now().Unix(), keys)
+		return err
+	})
 }

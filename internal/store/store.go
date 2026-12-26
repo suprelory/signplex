@@ -89,6 +89,9 @@ var customHTTPRetriesMigration string
 //go:embed migrations/025_cloudflare_solver.sql
 var cloudflareSolverMigration string
 
+//go:embed migrations/026_notification_history.sql
+var notificationHistoryMigration string
+
 type Store struct {
 	DB     *sql.DB
 	ReadDB *sql.DB
@@ -289,7 +292,13 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		if _, err = tx.ExecContext(ctx, cloudflareSolverMigration); err != nil {
 			return nil, err
 		}
+		fallthrough
 	case 25:
+		if _, err = tx.ExecContext(ctx, notificationHistoryMigration); err != nil {
+			return nil, err
+		}
+		fallthrough
+	case 26:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}

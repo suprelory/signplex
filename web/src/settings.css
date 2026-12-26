@@ -67,8 +67,17 @@
 .platform-credential > span { display: flex; align-items: center; gap: 8px; }
 .settings-page .notification-history { border: 0; padding: 24px; }
 .settings-page .notification-filters { margin-top: 0; margin-bottom: 24px; gap: 16px; }
-.settings-page .notification-table small.notification-events { display: flex; flex-wrap: wrap; gap: 4px 8px; }
-.notification-events > span { white-space: nowrap; }
+.delivery-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; font-size: var(--text-ui); }
+.delivery-selection > span { color: var(--muted-foreground); }
+.delivery-selection > button { margin-inline-start: auto; }
+.delivery-message { display: flex; align-items: flex-start; gap: 10px; }
+.delivery-message > [data-slot='checkbox'] { margin-top: 3px; }
+.delivery-message > span { min-width: 0; overflow-wrap: anywhere; }
+.settings-page .notification-table .channel-subscription-details { display: grid; gap: 6px; margin: 8px 0 0; }
+.channel-subscription-details > div { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: start; gap: 8px; }
+.channel-subscription-details dt, .channel-subscription-details dd { min-width: 0; font-size: var(--text-xs); line-height: 1.55; }
+.channel-subscription-details dt { color: var(--muted-foreground); }
+.channel-subscription-details dd { margin: 0; overflow-wrap: anywhere; }
 /* Keep the place, exit IP and details rows, including their 3px and 6px gaps. */
 .proxy-location { min-height: calc(3lh + 9px); }
 .proxy-location > span { display: block; }
