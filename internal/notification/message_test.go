@@ -20,7 +20,13 @@ func TestSummaryGroupsAccountsAndPreservesResults(t *testing.T) {
 		t.Fatalf("abnormal site should sort first: %+v", msg.Sites)
 	}
 	text := renderTelegramHTML(msg)
-	for _, want := range []string{"⚠️ SignPlex · 签到汇总（1 项异常 / 共 3 个）", "定时签到 · 3 个账号", "新签 1 · 已签 1 · 待确认 1", "本批新领奖励 <code>$0.25</code>", "主账号 · <code>$0.25</code>", "备用账号 · <code>$9</code>", "原站回执计入 2026-11-29", "#811"} {
+	for _, want := range []string{
+		"⚠️ SignPlex · 签到汇总（1 项异常 / 共 3 个）",
+		"方式：定时签到\n完成：新签 1 · 已签 1\n异常：待确认 1\n本批新领：<code>$0.25</code>",
+		"<b>站点：另一站</b>\n目标日：2026-11-30\n时区：America/New_York\n账号：日常账号",
+		"原因：<i>原站回执日期与目标日期不一致</i>\n回执日：2026-11-29\n任务：<code>#811</code>",
+		"账号：主账号\n状态：✅ 新签\n奖励：<code>$0.25</code>\n\n账号：备用账号\n状态：☑️ 已签\n奖励：<code>$9</code>",
+	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %s", want, text)
 		}
@@ -43,7 +49,7 @@ func TestSummaryGroupsAccountsAndPreservesResults(t *testing.T) {
 			t.Fatal("account name was not hidden", hidden)
 		}
 	}
-	if !strings.Contains(hidden, "\\#811") || strings.Count(hidden, "#811") != 1 {
+	if !strings.Contains(hidden, "任务：#811\n状态：") || strings.Count(hidden, "#811") != 1 {
 		t.Fatal("hidden account repeated its task ID", hidden)
 	}
 }
@@ -51,7 +57,7 @@ func TestSummaryGroupsAccountsAndPreservesResults(t *testing.T) {
 func TestRunMessagesRetainActionAndExactAmounts(t *testing.T) {
 	r := RunView{ID: 812, Site: "示例站", Account: "工作账号", Kind: "custom-http", Day: "2026-12-01", Timezone: "Asia/Shanghai", State: "unknown", Reason: "no_record"}
 	_, text := renderDingTalkMarkdown(Message{Type: "run.alert", Trigger: "manual", Run: &r}, "签到助手")
-	for _, want := range []string{"手动签到", "状态查询仍显示未签到", "执行记录", "任务 `#812`"} {
+	for _, want := range []string{"方式：手动签到", "原因：状态查询仍显示未签到", "执行记录", "任务：`#812`"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %s", want, text)
 		}
@@ -76,7 +82,7 @@ func TestRunMessagesRetainActionAndExactAmounts(t *testing.T) {
 	}
 	r.RemoteDay = "2026-11-30"
 	text = feishuJSON(t, Message{Type: "run.alert", Run: &r}, "")
-	if !strings.Contains(text, "2026-12-01") || !strings.Contains(text, "原站回执计入 2026-11-30") || !strings.Contains(text, "只读核对") {
+	if !strings.Contains(text, "目标日：2026-12-01\\n回执日：2026-11-30\\n时区：Asia/Shanghai") || !strings.Contains(text, "只读核对") {
 		t.Fatal("date reconciliation details were lost", text)
 	}
 	r.RemoteDay, r.State, r.Reason = r.Day, "confirmed", ""
@@ -120,13 +126,13 @@ func TestSub2APIRewardMessages(t *testing.T) {
 				t.Fatal("incorrect Sub2API total", msg.NewRewardUSD, tc.total)
 			}
 			if tc.state == "signed" {
-				if !strings.Contains(text, "本批新领奖励 <code>"+tc.total+"</code>") {
+				if !strings.Contains(text, "本批新领：<code>"+tc.total+"</code>") {
 					t.Fatal("missing Sub2API reward line", text)
 				}
-			} else if strings.Contains(text, "本批新领奖励") {
+			} else if strings.Contains(text, "本批新领") {
 				t.Fatal("unexpected reward line without newly signed runs", text)
 			}
-			if tc.detail != "" && !strings.Contains(text, "主账号 · <code>"+tc.detail+"</code>") {
+			if tc.detail != "" && !strings.Contains(text, "账号：主账号\n状态："+stateText(r)+"\n奖励：<code>"+tc.detail+"</code>") {
 				t.Fatal("missing Sub2API reward", text)
 			}
 			if tc.detail == "" && msg.Sites[0].Runs[0].RewardValue != nil {
@@ -182,10 +188,10 @@ func TestSummaryDynamicTitlesSharedDateAndSeverityOrder(t *testing.T) {
 	if !strings.HasPrefix(okText, "<b>✅ SignPlex · 签到汇总（2/2 完成）</b>") {
 		t.Fatalf("unexpected all-ok title: %s", okText)
 	}
-	if strings.Count(okText, "2026-12-01 · Asia/Shanghai") != 1 {
+	if strings.Count(okText, "目标日：2026-12-01\n时区：Asia/Shanghai") != 1 {
 		t.Fatalf("shared day/timezone should appear once: %s", okText)
 	}
-	if strings.Contains(okText, "本批新领奖励") {
+	if strings.Contains(okText, "本批新领") {
 		t.Fatalf("reward line should be omitted when no runs are newly signed: %s", okText)
 	}
 	if strings.Index(okText, "A站") > strings.Index(okText, "B站") {
@@ -239,7 +245,7 @@ func TestPlatformRichRenderersAndEscaping(t *testing.T) {
 	if dtTitle != "⚠️ SignPlex · 签到汇总（1 项异常 / 共 2 个）" {
 		t.Fatalf("unexpected dingtalk title: %q", dtTitle)
 	}
-	if !strings.HasSuffix(dtText, "\n\n— 签到_关键词") || !strings.Contains(dtText, "#### &lt;主站&gt; \\*A\\* & \\[B\\]") || !strings.Contains(dtText, "`$1.5`") {
+	if !strings.HasSuffix(dtText, "\n\n— 签到_关键词") || !strings.Contains(dtText, "#### 站点：&lt;主站&gt; \\*A\\* & \\[B\\]  \n账号：") || !strings.Contains(dtText, "  \n奖励：`$1.5`") {
 		t.Fatalf("unexpected dingtalk markdown: %s", dtText)
 	}
 

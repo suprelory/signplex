@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"strconv"
@@ -25,31 +26,168 @@ func escapeMarkdown(s string) string {
 	return markdownEscaper.Replace(s)
 }
 
-// Each header includes its leading separator. An account and its details are
-// indivisible, and a site's header is charged only for its first retained row.
-type summaryFormat struct {
-	size   func(string) int
-	header func(SiteGroup) string
-	row    func(RunView) string
-	notice string
+// The same fields and paragraph boundaries are used by all four chat channels.
+// Only trusted markup belongs in the format strings. Escape dynamic values first.
+type messageFormat struct {
+	lineBreak, site, task, reward, reason, notice string
+	escape                                        func(string) string
+	state                                         func(RunView) string
+	size                                          func(string) int
 }
 
 func byteSize(s string) int { return len(s) }
 
-func (f summaryFormat) render(msg Message, available int) (body, notice string) {
+func cardTextSize(s string) int {
+	// JSON escaping can substantially expand names containing '&' or quotes.
+	encoded, _ := json.Marshal(s)
+	return len(encoded) - 2
+}
+
+var telegramFormat = messageFormat{
+	lineBreak: "\n", site: "<b>站点：%s</b>", task: "<code>%s</code>",
+	reward: "<code>%s</code>", reason: "<i>%s</i>", notice: "\n\n<i>另有 %d 个账号，详见执行记录。</i>",
+	escape: html.EscapeString, state: stateText, size: utf8.RuneCountInString,
+}
+
+var wecomFormat = messageFormat{
+	lineBreak: "\n", site: "**站点：%s**", task: "%s",
+	reward: "`%s`", reason: "<font color=\"comment\">%s</font>", notice: "\n\n<font color=\"comment\">另有 %d 个账号，详见执行记录。</font>",
+	escape: escapeMarkdown, state: wecomStateText, size: byteSize,
+}
+
+var dingTalkFormat = messageFormat{
+	lineBreak: "  \n", site: "#### 站点：%s", task: "`%s`",
+	reward: "`%s`", reason: "%s", notice: "\n\n另有 %d 个账号，详见执行记录。",
+	escape: escapeMarkdown, state: stateText, size: byteSize,
+}
+
+var feishuFormat = messageFormat{
+	lineBreak: "\n", site: "**站点：%s**", task: "%s",
+	reward: "**%s**", reason: "<font color='grey'>%s</font>", notice: "另有 %d 个账号，详见执行记录。",
+	escape: escapeMarkdown, state: stateText, size: cardTextSize,
+}
+
+func (f messageFormat) dates(day, remote, zone string) []string {
+	var lines []string
+	if day != "" {
+		lines = append(lines, "目标日："+f.escape(day))
+	}
+	if remote != "" {
+		lines = append(lines, "回执日："+f.escape(remote))
+	}
+	if zone != "" {
+		lines = append(lines, "时区："+f.escape(zone))
+	}
+	return lines
+}
+
+func (f messageFormat) account(r RunView, event string) string {
+	id := "#" + strconv.FormatInt(r.ID, 10)
+	task := "任务：" + fmt.Sprintf(f.task, id)
+	masked := r.Account == id
+	var lines []string
+	if masked {
+		lines = append(lines, task)
+	} else {
+		lines = append(lines, "账号："+f.escape(r.Account))
+	}
+	lines = append(lines, "状态："+f.state(r))
+	if reward := rewardText(r); reward != "" {
+		lines = append(lines, "奖励："+fmt.Sprintf(f.reward, f.escape(reward)))
+	}
+	alert := event == "run.alert"
+	if event != "run.recovered" {
+		if reason := runDetail(r, alert); reason != "" {
+			lines = append(lines, "原因："+fmt.Sprintf(f.reason, f.escape(reason)))
+		}
+		if r.mismatchedDay() {
+			if alert {
+				lines = append(lines, f.dates(r.Day, r.RemoteDay, r.Timezone)...)
+			} else {
+				// The summary already shows the target date and zone.
+				lines = append(lines, "回执日："+f.escape(r.RemoteDay))
+			}
+		}
+		if next := r.retryTime(); next != "" {
+			lines = append(lines, "下次重试："+next)
+		}
+		if alert {
+			lines = append(lines, "建议："+f.escape(alertAdvice(r)))
+		}
+	}
+	var counts Counts
+	counts.add(r)
+	if !masked && (event != "batch.summary" || counts.issues() > 0) {
+		lines = append(lines, task)
+	}
+	return strings.Join(lines, f.lineBreak)
+}
+
+func (f messageFormat) single(msg Message) string {
+	r := msg.Run
+	if r == nil {
+		return "通知渠道已连接。" + f.lineBreak + "签到结果将按订阅设置发送到这里。"
+	}
+	text := fmt.Sprintf(f.site, f.escape(r.Site)) + f.lineBreak + f.account(*r, msg.Type)
+	var context []string
+	if trigger := triggerText(msg.Trigger); trigger != "" {
+		context = append(context, "方式："+trigger)
+	}
+	if msg.Type != "run.alert" || !r.mismatchedDay() {
+		context = append(context, f.dates(r.Day, "", r.Timezone)...)
+	}
+	if len(context) > 0 {
+		text += "\n\n" + strings.Join(context, f.lineBreak)
+	}
+	return text
+}
+
+func (f messageFormat) summary(msg Message, available int) (meta, body, notice string) {
+	c := *msg.Counts
+	var lines []string
+	if trigger := triggerText(msg.Trigger); trigger != "" {
+		lines = append(lines, "方式："+trigger)
+	}
+	// The issue and all-complete titles already show the batch size.
+	if c.issues() == 0 && (c.Total == 0 || c.completed() != c.Total) {
+		lines = append(lines, fmt.Sprintf("总计：%d 个账号", c.Total))
+	}
+	day, zone, shared := msg.sharedDayZone()
+	if shared {
+		lines = append(lines, f.dates(day, "", zone)...)
+	}
+	lines = append(lines, countLines(c)...)
+	if c.Signed > 0 {
+		lines = append(lines, "本批新领："+fmt.Sprintf(f.reward, f.escape(money(msg.NewRewardUSD))))
+	}
+	meta = strings.Join(lines, f.lineBreak)
+	body, notice = f.groups(msg, shared, available-f.size(meta))
+	return meta, body, notice
+}
+
+// Rank globally, then display by site. Charge the header only when retaining
+// its first account, and reserve a blank line between subsequent accounts.
+func (f messageFormat) groups(msg Message, shared bool, available int) (body, notice string) {
+	const gap = "\n\n"
 	order := rankedRuns(msg.Sites)
 	omitted := msg.OmittedCount + len(order)
 	headers := make([]string, len(msg.Sites))
 	rows := make([]string, len(order))
 	total := 0
+	gapSize := f.size(gap)
 	for i, site := range msg.Sites {
-		if len(site.Runs) > 0 {
-			headers[i] = "\n\n" + f.header(site)
-			total += f.size(headers[i])
+		if len(site.Runs) == 0 {
+			continue
 		}
+		lines := []string{fmt.Sprintf(f.site, f.escape(site.Name))}
+		if !shared {
+			lines = append(lines, f.dates(site.Day, "", site.Timezone)...)
+		}
+		headers[i] = gap + strings.Join(lines, f.lineBreak) + f.lineBreak
+		total += f.size(headers[i]) + (len(site.Runs)-1)*gapSize
 	}
 	for i, ref := range order {
-		rows[i] = "\n" + f.row(msg.Sites[ref.site].Runs[ref.run])
+		rows[i] = f.account(msg.Sites[ref.site].Runs[ref.run], "batch.summary")
 		total += f.size(rows[i])
 	}
 	if total > available || msg.OmittedCount > 0 {
@@ -58,16 +196,15 @@ func (f summaryFormat) render(msg Message, available int) (body, notice string) 
 	groups := make([]strings.Builder, len(msg.Sites))
 	for i, ref := range order {
 		group := &groups[ref.site]
-		cost := f.size(rows[i])
+		separator := gap
 		if group.Len() == 0 {
-			cost += f.size(headers[ref.site])
+			separator = headers[ref.site]
 		}
+		cost := f.size(separator) + f.size(rows[i])
 		if cost > available {
 			continue
 		}
-		if group.Len() == 0 {
-			group.WriteString(headers[ref.site])
-		}
+		group.WriteString(separator)
 		group.WriteString(rows[i])
 		available -= cost
 		omitted--
@@ -82,94 +219,17 @@ func (f summaryFormat) render(msg Message, available int) (body, notice string) 
 	return text.String(), notice
 }
 
-func telegramAccount(r RunView) string {
-	line := html.EscapeString(stateText(r)) + " · " + html.EscapeString(r.Account)
-	if reward := rewardText(r); reward != "" {
-		line += " · <code>" + html.EscapeString(reward) + "</code>"
+func (f messageFormat) render(msg Message, title, footer string, budget int) string {
+	if msg.Counts == nil {
+		return title + "\n\n" + f.single(msg) + footer
 	}
-	return line
-}
-
-func markdownAccount(r RunView, label, marker string) string {
-	line := label + " · " + escapeMarkdown(r.Account)
-	if reward := rewardText(r); reward != "" {
-		line += " · " + marker + escapeMarkdown(reward) + marker
-	}
-	return line
-}
-
-func markdownDetail(r RunView) string {
-	detail := escapeMarkdown(runDetail(r))
-	if detail != "" && r.Account != "#"+strconv.FormatInt(r.ID, 10) {
-		detail += fmt.Sprintf(" · #%d", r.ID)
-	}
-	return detail
+	prefix := title + f.lineBreak
+	meta, body, notice := f.summary(msg, budget-f.size(prefix)-f.size(footer))
+	return prefix + meta + body + notice + footer
 }
 
 func renderTelegramHTML(msg Message) string {
-	const budget = 3800
-	prefix := "<b>" + html.EscapeString(messageTitle(msg)) + "</b>"
-	trigger := triggerText(msg.Trigger)
-	if msg.Counts != nil {
-		prefix += "\n"
-		if trigger != "" {
-			prefix += html.EscapeString(trigger) + " · "
-		}
-		prefix += fmt.Sprintf("%d 个账号", msg.Counts.Total)
-		sharedDay, sharedTZ, shared := sharedDayZone(msg.Sites)
-		if shared {
-			prefix += "\n" + html.EscapeString(sharedDay+" · "+sharedTZ)
-		}
-		if counts := countText(*msg.Counts); counts != "" {
-			prefix += "\n" + html.EscapeString(counts)
-		}
-		if msg.Counts.Signed > 0 {
-			prefix += "\n本批新领奖励 <code>" + html.EscapeString(money(msg.NewRewardUSD)) + "</code>"
-		}
-		format := summaryFormat{
-			size:   utf8.RuneCountInString,
-			notice: "\n\n<i>另有 %d 个账号，详见执行记录。</i>",
-			header: func(g SiteGroup) string {
-				header := "<b>" + html.EscapeString(g.Name) + "</b>"
-				if !shared {
-					header += "\n" + html.EscapeString(g.Day+" · "+g.Timezone)
-				}
-				return header
-			},
-			row: func(r RunView) string {
-				line := telegramAccount(r)
-				if detail := runDetail(r); detail != "" {
-					line += "\n  <i>" + html.EscapeString(detail) + "</i>"
-					if r.Account != "#"+strconv.FormatInt(r.ID, 10) {
-						line += fmt.Sprintf(" · <code>#%d</code>", r.ID)
-					}
-				}
-				return line
-			},
-		}
-		body, notice := format.render(msg, budget-format.size(prefix))
-		return prefix + body + notice
-	}
-	if msg.Run != nil {
-		r := msg.Run
-		if trigger != "" {
-			prefix += "\n" + html.EscapeString(trigger)
-		}
-		line := telegramAccount(*r)
-		prefix += "\n\n<b>" + html.EscapeString(r.Site) + "</b>\n" + html.EscapeString(r.Day+" · "+r.Timezone) + "\n" + line
-		if detail := runDetail(*r); detail != "" {
-			prefix += "\n\n<i>" + html.EscapeString(detail) + "</i>"
-		}
-		if msg.Type == "run.alert" || (r.RemoteDay != "" && r.RemoteDay != r.Day) {
-			prefix += "\n" + html.EscapeString(alertAdvice(*r))
-		}
-		if r.Account != "#"+strconv.FormatInt(r.ID, 10) {
-			prefix += fmt.Sprintf("\n\n任务 <code>#%d</code>", r.ID)
-		}
-	} else {
-		prefix += "\n\n通知渠道已连接。\n签到结果将按订阅设置发送到这里。"
-	}
-	return prefix
+	return telegramFormat.render(msg, "<b>"+html.EscapeString(messageTitle(msg))+"</b>", "", 3800)
 }
 
 func wecomStateText(r RunView) string {
@@ -191,135 +251,16 @@ func wecomStateText(r RunView) string {
 }
 
 func renderWeComMarkdown(msg Message) string {
-	// WeCom markdown supports up to 4096 UTF-8 bytes.
-	const budget = 3800
-	prefix := "### " + messageTitle(msg)
-	trigger := triggerText(msg.Trigger)
-	if msg.Counts != nil {
-		meta := fmt.Sprintf("**%d** 个账号", msg.Counts.Total)
-		if trigger != "" {
-			meta = trigger + " · " + meta
-		}
-		prefix += "\n> " + meta
-		sharedDay, sharedTZ, shared := sharedDayZone(msg.Sites)
-		if shared {
-			prefix += fmt.Sprintf("\n> <font color=\"comment\">%s · %s</font>", escapeMarkdown(sharedDay), escapeMarkdown(sharedTZ))
-		}
-		if counts := countText(*msg.Counts); counts != "" {
-			prefix += "\n> " + counts
-		}
-		if msg.Counts.Signed > 0 {
-			prefix += "\n> 本批新领奖励 **" + escapeMarkdown(money(msg.NewRewardUSD)) + "**"
-		}
-		format := summaryFormat{
-			size:   byteSize,
-			notice: "\n\n<font color=\"comment\">另有 %d 个账号，详见执行记录。</font>",
-			header: func(g SiteGroup) string {
-				header := "**" + escapeMarkdown(g.Name) + "**"
-				if !shared {
-					header += fmt.Sprintf(" <font color=\"comment\">%s · %s</font>", escapeMarkdown(g.Day), escapeMarkdown(g.Timezone))
-				}
-				return header
-			},
-			row: func(r RunView) string {
-				line := markdownAccount(r, wecomStateText(r), "`")
-				if detail := markdownDetail(r); detail != "" {
-					line += "\n> <font color=\"comment\">" + detail + "</font>"
-				}
-				return line
-			},
-		}
-		body, notice := format.render(msg, budget-len(prefix))
-		return prefix + body + notice
-	}
-	if msg.Run != nil {
-		r := msg.Run
-		if trigger != "" {
-			prefix += "\n<font color=\"comment\">" + trigger + "</font>"
-		}
-		line := markdownAccount(*r, wecomStateText(*r), "`")
-		prefix += fmt.Sprintf("\n\n**%s**\n<font color=\"comment\">%s · %s</font>\n%s", escapeMarkdown(r.Site), escapeMarkdown(r.Day), escapeMarkdown(r.Timezone), line)
-		if detail := runDetail(*r); detail != "" {
-			prefix += "\n\n> " + escapeMarkdown(detail)
-		}
-		if msg.Type == "run.alert" || (r.RemoteDay != "" && r.RemoteDay != r.Day) {
-			prefix += "\n> <font color=\"comment\">" + escapeMarkdown(alertAdvice(*r)) + "</font>"
-		}
-		if r.Account != "#"+strconv.FormatInt(r.ID, 10) {
-			prefix += fmt.Sprintf("\n\n<font color=\"comment\">任务 #%d</font>", r.ID)
-		}
-	} else {
-		prefix += "\n\n通知渠道已连接。\n<font color=\"comment\">签到结果将按订阅设置发送到这里。</font>"
-	}
-	return prefix
+	return wecomFormat.render(msg, "### "+messageTitle(msg), "", 3800)
 }
 
 func renderDingTalkMarkdown(msg Message, keyword string) (string, string) {
-	const budget = 3500
 	title := messageTitle(msg)
-	prefix := "### " + title
 	footer := ""
 	if keyword != "" {
 		footer = "\n\n— " + safeText(keyword, 50)
 	}
-	trigger := triggerText(msg.Trigger)
-	if msg.Counts != nil {
-		meta := fmt.Sprintf("**%d** 个账号", msg.Counts.Total)
-		if trigger != "" {
-			meta = trigger + " · " + meta
-		}
-		prefix += "\n\n> " + meta
-		sharedDay, sharedTZ, shared := sharedDayZone(msg.Sites)
-		if shared {
-			prefix += "  \n> " + escapeMarkdown(sharedDay+" · "+sharedTZ)
-		}
-		if counts := countText(*msg.Counts); counts != "" {
-			prefix += "  \n> " + counts
-		}
-		if msg.Counts.Signed > 0 {
-			prefix += "  \n> 本批新领奖励 **" + escapeMarkdown(money(msg.NewRewardUSD)) + "**"
-		}
-		format := summaryFormat{
-			size:   byteSize,
-			notice: "\n\n另有 %d 个账号，详见执行记录。",
-			header: func(g SiteGroup) string {
-				header := "#### " + escapeMarkdown(g.Name)
-				if !shared {
-					header += "\n" + escapeMarkdown(g.Day+" · "+g.Timezone)
-				}
-				return header + "\n"
-			},
-			row: func(r RunView) string {
-				line := "- " + markdownAccount(r, stateText(r), "`")
-				if detail := markdownDetail(r); detail != "" {
-					line += "  \n  " + detail
-				}
-				return line
-			},
-		}
-		body, notice := format.render(msg, budget-len(prefix)-len(footer))
-		return title, prefix + body + notice + footer
-	}
-	if msg.Run != nil {
-		r := msg.Run
-		if trigger != "" {
-			prefix += "\n\n" + trigger
-		}
-		line := markdownAccount(*r, stateText(*r), "`")
-		prefix += fmt.Sprintf("\n\n#### %s\n\n%s · %s  \n%s", escapeMarkdown(r.Site), escapeMarkdown(r.Day), escapeMarkdown(r.Timezone), line)
-		if detail := runDetail(*r); detail != "" {
-			prefix += "\n\n> " + escapeMarkdown(detail)
-		}
-		if msg.Type == "run.alert" || (r.RemoteDay != "" && r.RemoteDay != r.Day) {
-			prefix += "\n\n" + escapeMarkdown(alertAdvice(*r))
-		}
-		if r.Account != "#"+strconv.FormatInt(r.ID, 10) {
-			prefix += fmt.Sprintf("\n\n任务 `#%d`", r.ID)
-		}
-	} else {
-		prefix += "\n\n通知渠道已连接。  \n签到结果将按订阅设置发送到这里。"
-	}
-	return title, prefix + footer
+	return title, dingTalkFormat.render(msg, "### "+title, footer, 3500)
 }
 
 func feishuHeaderTemplate(msg Message) string {
@@ -352,7 +293,7 @@ func feishuHeaderTemplate(msg Message) string {
 func renderFeishuCard(msg Message, keyword string) map[string]any {
 	const budget = 3500
 	title := messageTitle(msg)
-	trigger := triggerText(msg.Trigger)
+	keyword = safeText(keyword, 50)
 	elements := []map[string]any{}
 	notes := []string{}
 	md := func(content string) map[string]any {
@@ -360,73 +301,20 @@ func renderFeishuCard(msg Message, keyword string) map[string]any {
 	}
 
 	if msg.Counts != nil {
-		var summary []string
-		meta := fmt.Sprintf("**%d** 个账号", msg.Counts.Total)
-		if trigger != "" {
-			meta = trigger + " · " + meta
-		}
-		summary = append(summary, meta)
-		sharedDay, sharedTZ, shared := sharedDayZone(msg.Sites)
-		if shared {
-			summary = append(summary, escapeMarkdown(sharedDay+" · "+sharedTZ))
-		}
-		if counts := countText(*msg.Counts); counts != "" {
-			summary = append(summary, counts)
-		}
-		if msg.Counts.Signed > 0 {
-			summary = append(summary, "本批新领奖励 **"+escapeMarkdown(money(msg.NewRewardUSD))+"**")
-		}
-		summaryContent := strings.Join(summary, "\n")
-		elements = append(elements, md(summaryContent))
-		format := summaryFormat{
-			size:   byteSize,
-			notice: "另有 %d 个账号，详见执行记录。",
-			header: func(g SiteGroup) string {
-				header := "**" + escapeMarkdown(g.Name) + "**"
-				if !shared {
-					header += "\n<font color='grey'>" + escapeMarkdown(g.Day+" · "+g.Timezone) + "</font>"
-				}
-				return header
-			},
-			row: func(r RunView) string {
-				line := markdownAccount(r, stateText(r), "**")
-				if detail := markdownDetail(r); detail != "" {
-					line += "\n  <font color='grey'>" + detail + "</font>"
-				}
-				return line
-			},
-		}
-		body, notice := format.render(msg, budget-len(summaryContent)-len(safeText(keyword, 50)))
+		meta, body, notice := feishuFormat.summary(msg, budget-cardTextSize(title)-cardTextSize(keyword))
+		elements = append(elements, md(meta))
 		if body != "" {
 			elements = append(elements, map[string]any{"tag": "hr"}, md(strings.TrimPrefix(body, "\n\n")))
 		}
 		if notice != "" {
 			notes = append(notes, notice)
 		}
-	} else if msg.Run != nil {
-		r := msg.Run
-		var parts []string
-		if trigger != "" {
-			parts = append(parts, "<font color='grey'>"+trigger+"</font>")
-		}
-		line := markdownAccount(*r, stateText(*r), "**")
-		parts = append(parts, "**"+escapeMarkdown(r.Site)+"**\n<font color='grey'>"+escapeMarkdown(r.Day+" · "+r.Timezone)+"</font>\n"+line)
-		if detail := runDetail(*r); detail != "" {
-			parts = append(parts, escapeMarkdown(detail))
-		}
-		if msg.Type == "run.alert" || (r.RemoteDay != "" && r.RemoteDay != r.Day) {
-			parts = append(parts, "<font color='grey'>"+escapeMarkdown(alertAdvice(*r))+"</font>")
-		}
-		elements = append(elements, md(strings.Join(parts, "\n\n")))
-		if r.Account != "#"+strconv.FormatInt(r.ID, 10) {
-			notes = append(notes, fmt.Sprintf("任务 #%d", r.ID))
-		}
 	} else {
-		elements = append(elements, md("通知渠道已连接。\n签到结果将按订阅设置发送到这里。"))
+		elements = append(elements, md(feishuFormat.single(msg)))
 	}
 
 	if keyword != "" {
-		notes = append(notes, safeText(keyword, 50))
+		notes = append(notes, keyword)
 	}
 	if len(notes) > 0 {
 		noteEls := make([]map[string]any, 0, len(notes))

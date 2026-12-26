@@ -171,12 +171,6 @@ func safeReason(s string) string {
 	}
 	return "other"
 }
-func reasonText(s string) string {
-	if v, ok := reasons[s]; ok {
-		return v
-	}
-	return "请在面板执行记录中查看结果"
-}
 
 func (c Counts) issues() int {
 	return c.Failed + c.NeedsAction + c.Unknown + c.Expired
@@ -334,21 +328,27 @@ func encodeMessage(msg Message) ([]byte, error) {
 	return best, nil
 }
 
-func countText(c Counts) string {
-	var parts []string
-	for _, item := range []struct {
+func countLines(c Counts) []string {
+	type item struct {
 		label string
 		count int
-	}{
-		{"新签", c.Signed}, {"已签", c.AlreadySigned}, {"已核实", c.Confirmed},
-		{"失败", c.Failed}, {"需处理", c.NeedsAction}, {"待确认", c.Unknown},
-		{"过期", c.Expired}, {"已暂停", c.Paused}, {"处理中", c.Pending},
-	} {
-		if item.count > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", item.label, item.count))
+	}
+	var lines []string
+	add := func(label string, items ...item) {
+		var parts []string
+		for _, it := range items {
+			if it.count > 0 {
+				parts = append(parts, fmt.Sprintf("%s %d", it.label, it.count))
+			}
+		}
+		if len(parts) > 0 {
+			lines = append(lines, label+"："+strings.Join(parts, " · "))
 		}
 	}
-	return strings.Join(parts, " · ")
+	add("完成", item{"新签", c.Signed}, item{"已签", c.AlreadySigned}, item{"已核实", c.Confirmed})
+	add("异常", item{"失败", c.Failed}, item{"需处理", c.NeedsAction}, item{"待确认", c.Unknown}, item{"过期", c.Expired})
+	add("进度", item{"处理中", c.Pending}, item{"已暂停", c.Paused})
+	return lines
 }
 
 func amountText(value string) string {
@@ -379,8 +379,10 @@ func summaryTitle(c Counts) string {
 	return "📋 SignPlex · 签到汇总"
 }
 
-func sharedDayZone(sites []SiteGroup) (string, string, bool) {
-	if len(sites) == 0 || sites[0].Day == "" || sites[0].Timezone == "" {
+func (msg Message) sharedDayZone() (string, string, bool) {
+	// A truncated snapshot may have dropped entire sites in other time zones.
+	sites := msg.Sites
+	if msg.Truncated || msg.OmittedCount != 0 || len(sites) == 0 || sites[0].Day == "" || sites[0].Timezone == "" {
 		return "", "", false
 	}
 	day, tz := sites[0].Day, sites[0].Timezone
@@ -392,8 +394,34 @@ func sharedDayZone(sites []SiteGroup) (string, string, bool) {
 	return day, tz, true
 }
 
+func (r RunView) mismatchedDay() bool {
+	if r.RemoteDay == "" || r.RemoteDay == r.Day {
+		return false
+	}
+	_, err := time.Parse(time.DateOnly, r.RemoteDay)
+	return err == nil
+}
+
+func (r RunView) retryTime() string {
+	if !r.retrying() || *r.NextTry <= 0 || r.Timezone == "" {
+		return ""
+	}
+	loc, err := time.LoadLocation(r.Timezone)
+	if err != nil {
+		return ""
+	}
+	next := time.Unix(*r.NextTry, 0).In(loc)
+	if next.Year() > 9999 || next.Year() < 1 {
+		return ""
+	}
+	if next.Format(time.DateOnly) == r.Day {
+		return next.Format("15:04")
+	}
+	return next.Format("2006-01-02 15:04")
+}
+
 func alertAdvice(r RunView) string {
-	if r.RemoteDay != "" && r.RemoteDay != r.Day {
+	if r.mismatchedDay() {
 		return "目标日记录出现后，可在「执行记录」中点「只读核对」。"
 	}
 	switch r.Reason {
@@ -433,17 +461,21 @@ func triggerText(trigger string) string {
 	return map[string]string{"manual": "手动签到", "scheduled": "定时签到"}[trigger]
 }
 
-func runDetail(r RunView) string {
-	if r.RemoteDay != "" && r.RemoteDay != r.Day {
-		return "原站回执计入 " + r.RemoteDay + "，目标日仍待核对"
-	}
-	if r.Reason == "" || r.Reason == "paused" || runresult.Complete(r.State) {
+func runDetail(r RunView, alert bool) string {
+	if r.Reason == "paused" || runresult.Complete(r.State) {
 		return ""
+	}
+	if r.mismatchedDay() {
+		return reasons["date_mismatch"]
 	}
 	if r.Kind == "custom-http" && r.Reason == "no_record" {
 		return "状态查询仍显示未签到"
 	}
-	return reasonText(r.Reason)
+	if reason := reasons[r.Reason]; reason != "" || alert || r.Reason == "" {
+		// An alert already directs the reader to the run history in its advice.
+		return reason
+	}
+	return "请在面板执行记录中查看结果"
 }
 
 func rewardText(r RunView) string {

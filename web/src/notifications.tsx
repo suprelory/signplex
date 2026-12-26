@@ -209,20 +209,39 @@ function ChannelEditor({ channel, sites, close, saved }: { channel?: Channel; si
       <label className="check"><Checkbox checked={hideAccount} onCheckedChange={checked => setHideAccount(checked === true)} />使用任务编号代替账号显示名</label>
       <label className="check"><Checkbox name="enabled" defaultChecked={channel?.enabled ?? false} />启用正式通知</label>
       <p className="hint">保存后可先发送测试消息。正式通知仅订阅启用后新建的签到任务。</p>
-      <details><summary>消息样例</summary><pre className="notification-preview">{`⚠️ SignPlex · 签到汇总（1 项异常 / 共 4 个）
-定时签到 · 4 个账号
-2026-12-01 · Asia/Shanghai
-新签 1 · 已签 1 · 已核实 1 · 待确认 1
-本批新领奖励 $0.25
-
-示例站
-⏳ 待确认 · ${hideAccount ? '#812' : '工作账号'}
-  网络连接失败${hideAccount ? '' : ' · #812'}
-✅ 新签 · ${hideAccount ? '#809' : '主账号'} · $0.25
-✅ 已核实 · ${hideAccount ? '#811' : '日常账号'}
-☑️ 已签 · ${hideAccount ? '#810' : '备用账号'}`}</pre></details>
+      <details>
+        <summary>消息样例</summary>
+        {kind === 'webhook' && <p className="hint">以下为聊天渠道的汇总样例。通用 Webhook 接收结构化 JSON。</p>}
+        <pre className="notification-preview">{summaryExample(hideAccount)}</pre>
+      </details>
     </fieldset><FormEnd {...form} action="保存渠道" /></form>
   </Modal>
+}
+
+function summaryExample(hideAccount: boolean) {
+  return `⚠️ SignPlex · 签到汇总（1 项异常 / 共 4 个）
+方式：定时签到
+目标日：2026-12-26
+时区：Asia/Shanghai
+完成：新签 1 · 已签 1 · 已核实 1
+异常：需处理 1
+本批新领：$0.25
+
+站点：星河 API
+${hideAccount ? '任务：#812' : '账号：工作账号'}
+状态：⚠️ 需处理
+原因：凭据无效${hideAccount ? '' : '\n任务：#812'}
+
+${hideAccount ? '任务：#809' : '账号：主账号'}
+状态：✅ 新签
+奖励：$0.25
+
+站点：云帆服务
+${hideAccount ? '任务：#811' : '账号：日常账号'}
+状态：✅ 已核实
+
+${hideAccount ? '任务：#810' : '账号：备用账号'}
+状态：☑️ 已签`
 }
 
 function DeliveryDetail({ id, close }: { id: string; close: () => void }) {

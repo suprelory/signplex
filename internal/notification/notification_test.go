@@ -23,9 +23,10 @@ import (
 
 type fixture struct {
 	Manager
-	dir   string
-	clock *atomic.Int64
-	site  service.Site
+	dir        string
+	clock      *atomic.Int64
+	site       service.Site
+	accountSeq atomic.Uint64
 }
 
 func setup(t *testing.T) *fixture {
@@ -44,7 +45,7 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{m, dir, clock, s}
+	return &fixture{Manager: m, dir: dir, clock: clock, site: s}
 }
 func (f *fixture) channel(t *testing.T, endpoint string, events ...string) Channel {
 	t.Helper()
@@ -59,7 +60,8 @@ func (f *fixture) channel(t *testing.T, endpoint string, events ...string) Chann
 }
 func (f *fixture) run(t *testing.T, site service.Site) int64 {
 	t.Helper()
-	a, err := f.CreateAccount(t.Context(), site.ID, fmt.Sprintf("账号%d", time.Now().UnixNano()), "", 0, "", service.AccountTokens{Token: fmt.Sprintf("token%d", time.Now().UnixNano())})
+	seq := f.accountSeq.Add(1)
+	a, err := f.CreateAccount(t.Context(), site.ID, fmt.Sprintf("账号%d", seq), "", 0, "", service.AccountTokens{Token: fmt.Sprintf("token%d", seq)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +318,7 @@ func TestRecoveryIncludesOnlyCurrentReward(t *testing.T) {
 					if msg.Run.RewardValue != nil {
 						t.Fatal("recovery reused a corrected result's reward", msg.Run)
 					}
-				} else if msg.Run.RewardValue == nil || *msg.Run.RewardValue != "25" || msg.Run.RewardSource != "sub2api_usd" || !strings.Contains(renderTelegramHTML(msg), " · <code>$25</code>") {
+				} else if msg.Run.RewardValue == nil || *msg.Run.RewardValue != "25" || msg.Run.RewardSource != "sub2api_usd" || !strings.Contains(renderTelegramHTML(msg), "\n奖励：<code>$25</code>") {
 					t.Fatal("recovery lost the committed reward", msg.Run)
 				}
 				f.exec(t, `UPDATE runs SET reward_value='99' WHERE id=?`, id)
@@ -621,7 +623,7 @@ func TestMessageTruncationAndUntrustedReward(t *testing.T) {
 		t.Fatal(msg.Counts, msg.OmittedCount)
 	}
 	text := renderWeComMarkdown(msg)
-	if len(text) > 3800 || !strings.Contains(text, "**700** 个账号") || !strings.Contains(text, "另有") {
+	if len(text) > 3800 || !strings.Contains(text, "700/700 完成") || !strings.Contains(text, "另有") {
 		t.Fatal(text)
 	}
 }
@@ -629,6 +631,51 @@ func TestMessageTruncationAndUntrustedReward(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func TestSendMaskedSummary(t *testing.T) {
+	now := time.Unix(1795910400, 0)
+	runs := []RunView{
+		{ID: 812, SiteID: "s", Site: "星河 API", Account: "工作账号", State: "needs_action", Reason: "auth_invalid", Day: "2026-12-26", Timezone: "UTC"},
+		{ID: 809, SiteID: "s", Site: "星河 API", Account: "主账号", State: "already_signed", Day: "2026-12-26", Timezone: "UTC"},
+	}
+	msg := summaryMessage("batch", "scheduled", now.Unix(), runs, true)
+	msg.EventID = "summary"
+	payload, err := encodeMessage(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dest := Destination{URL: "https://example.invalid/hook", ChatID: "-100", BotToken: "123:fixture"}
+	for _, kind := range []string{"telegram", "dingtalk", "wecom", "feishu", "webhook"} {
+		t.Run(kind, func(t *testing.T) {
+			transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				body, err := io.ReadAll(req.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if bytes.Contains(body, []byte("工作账号")) || bytes.Contains(body, []byte("主账号")) {
+					t.Fatal("account name in masked request")
+				}
+				if kind == "webhook" {
+					if !bytes.Equal(body, payload) {
+						t.Fatal("webhook changed the queued JSON")
+					}
+				} else {
+					// JSON preserves the blank line between account paragraphs.
+					for _, field := range []string{"站点：星河 API", "#812", "凭据无效", `\n\n任务：`, "#809"} {
+						if bytes.Count(body, []byte(field)) != 1 {
+							t.Errorf("expected one %q in %s", field, body)
+						}
+					}
+				}
+				const reply = `{"ok":true,"result":{"message_id":81},"code":0,"errcode":0}`
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(reply))}, nil
+			})
+			if out := send(t.Context(), kind, dest, payload, now, transport); out.Code != "" {
+				t.Fatal(out)
+			}
+		})
+	}
+}
 
 func TestSendWireFormatsAndBusinessErrors(t *testing.T) {
 	now := time.Unix(1795910400, 0)
