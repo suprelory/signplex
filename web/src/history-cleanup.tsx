@@ -46,6 +46,7 @@ interface CleanupSettings {
 }
 
 const settingsPath = '/settings/history-cleanup'
+const cleanupWarning = '清理范围包括失败、需处理、待确认和已过期的记录，即使仍在等待重试。签到记录及其请求和验证详情将永久删除，无法再重试或核对。清理会影响对应日期的历史统计。'
 const pending = (job: CleanupJob | null | undefined) => job?.state === 'queued' || job?.state === 'running'
 const states = { preview: '待确认', queued: '等待执行', running: '正在清理', succeeded: '清理完成', failed: '清理失败', canceled: '已停止' }
 const reasons: Record<string, string> = { current_day: '当天或未来记录', running: '正在执行', unfinished: '任务尚未结束', notifications: '通知尚未处理完成', changed: '记录已删除或范围已变更' }
@@ -118,7 +119,7 @@ export function HistoryCleanupSettings({ active = true }: { active?: boolean }) 
         <Switch id="cleanup-enabled" aria-label="启用自动清理" checked={enabled} disabled={!settings || saving} onCheckedChange={enabled => change({ enabled })} />
       </div>
       <div className="cleanup-policy"><DaysInput value={days} change={days => change({ days })} disabled={!settings || saving} /></div>
-      <p className="settings-notice">符合期限的签到记录将被永久删除，无法恢复。正在执行的任务及通知未完成的记录会跳过。</p>
+      <p className="settings-notice">超过保留期限的记录将永久删除，包括等待重试的异常记录。正在执行的任务及通知未完成的记录会跳过。</p>
       {settings && <div className="settings-status-grid">
         <div className="settings-status"><Clock3 /><div><span>下次自动清理</span><strong>{settings.enabled ? settings.active_job?.trigger === 'automatic' ? '本次任务结束后安排' : timeLabel(settings.next_run_at) : '未启用'}</strong></div></div>
         <div className="settings-status"><History /><div><span>最近清理</span><strong>{settings.last_job ? `${states[settings.last_job.state]} · 已清理 ${settings.last_job.deleted} 条 · 跳过 ${settings.last_job.skipped} 条` : '尚无清理记录'}</strong>{settings.last_job?.finished_at != null && <small>{timeLabel(settings.last_job.finished_at)}</small>}</div></div>
@@ -127,7 +128,7 @@ export function HistoryCleanupSettings({ active = true }: { active?: boolean }) 
       {settings?.last_job?.state === 'failed' && <Problem text="上次清理未全部完成，请展开清理详情查看结果。" />}
       <SettingsDetails title="清理规则与执行详情">
         <p className="hint">严格清理截止日期之前的记录，当天记录保留。修改策略后在下一轮后台检查时生效。</p>
-        <p className="hint">范围包含已停止重试的失败、需处理和结果未知记录及其请求、验证详情。清理后无法继续核对，并影响对应日期的历史统计。账号配置、余额快照和通知投递历史保留。</p>
+        <p className="hint">{cleanupWarning}账号配置、余额快照和通知投递历史保留。</p>
         {settings?.last_job && <JobResult job={settings.last_job} />}
       </SettingsDetails>
       <div className="settings-field-hint"><small>需要按站点或指定日期清理？</small><Button variant="link" size="inline" asChild><a href="#/runs">前往执行记录批量清理</a></Button></div>
@@ -212,7 +213,7 @@ function CleanupDialog({ sites, initialSite, initialAccount, close, started }: {
         <div className="cleanup-cutoffs">{preview.cutoffs.map(c => <p key={c.timezone}>{c.timezone}：清理 {c.before_date} 之前的记录（不含当天）</p>)}</div>
         <p className="cleanup-count">匹配 {preview.matched} 条 · 可清理 <strong>{preview.eligible}</strong> 条</p>
         <SkipDetails job={preview} />
-        <p className="hint">永久删除这些签到记录及其请求、验证详情，包括已停止重试的失败、需处理和结果未知记录，无法撤销或继续核对。清理会影响对应日期的历史统计。</p>
+        <p className="hint">{cleanupWarning}</p>
         <p className="hint">预览有效期为 15 分钟。执行前会重新检查任务状态，实际数量可能减少；关闭页面后后台继续执行。</p>
       </>}
       {error && <Problem text={error} />}

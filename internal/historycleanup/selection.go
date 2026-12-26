@@ -136,7 +136,8 @@ func selection(j Job, now time.Time, onlyItems string) (string, []any) {
  SELECT r.id,CASE
  WHEN r.target_day>=rb.today OR r.target_day>=sb.today THEN 'current_day'
  WHEN COALESCE(r.lease_until,0)>? OR COALESCE(k.lease_until,0)>? OR COALESCE(g.lease_until,0)>? OR COALESCE(p.lease_until_ms,0)>? THEN 'running'
- WHEN r.state IN ('pending','checking','submitting','verifying') OR r.next_try_at IS NOT NULL THEN 'unfinished'
+ WHEN r.state IN ('pending','checking','submitting','verifying')
+ OR (r.next_try_at IS NOT NULL AND r.state NOT IN ('failed','needs_action','unknown','expired')) THEN 'unfinished'
  WHEN EXISTS(SELECT 1 FROM notification_run_changes WHERE run_id=r.id AND processed_at IS NULL)
  OR EXISTS(SELECT 1 FROM notification_batch_members m JOIN notification_batches b ON b.id=m.batch_id WHERE m.run_id=r.id AND b.closed_at IS NULL)
  OR EXISTS(SELECT 1 FROM notification_deliveries d WHERE d.run_id=r.id AND d.state IN ('pending','sending','retry_wait'))

@@ -207,7 +207,7 @@ func TestCleanupScopeAndProtectedStates(t *testing.T) {
 	f.exec(t, "UPDATE runs SET lease_id='live',lease_until=? WHERE id=?", f.Now().Add(time.Minute).Unix(), running)
 	retry := f.run(t, f.account, "2026-10-21", "UTC", "failed")
 	f.exec(t, "UPDATE runs SET next_try_at=1 WHERE id=?", retry)
-	f.run(t, f.account, "2026-11-29", "UTC", "signed")
+	f.run(t, f.account, "2026-11-29", "UTC", "needs_action")
 	f.run(t, f.account, "2026-11-30", "UTC", "signed")
 	other, err := f.CreateAccount(t.Context(), f.site.ID, "other", "", 0, "", service.AccountTokens{Token: "other-token"})
 	if err != nil {
@@ -215,19 +215,54 @@ func TestCleanupScopeAndProtectedStates(t *testing.T) {
 	}
 	f.run(t, other, "2026-10-01", "UTC", "signed")
 	j := f.preview(t, Scope{SiteID: f.site.ID, AccountID: f.account.ID, BeforeDate: "2026-12-01"})
-	if j.Eligible != 7 || j.SkipReasons["unfinished"] != 5 || j.SkipReasons["running"] != 1 || j.SkipReasons["current_day"] != 2 {
+	if j.Eligible != 8 || j.SkipReasons["unfinished"] != 4 || j.SkipReasons["running"] != 1 || j.SkipReasons["current_day"] != 2 {
 		t.Fatal(j)
 	}
 	f.start(t, j)
 	f.process(t)
-	f.count(t, 9, "SELECT COUNT(*) FROM runs")
+	if got := f.job(t, j.ID); got.Deleted != 8 || got.Skipped != 7 {
+		t.Fatal(got)
+	}
+	f.count(t, 8, "SELECT COUNT(*) FROM runs")
+	f.count(t, 0, "SELECT COUNT(*) FROM runs WHERE id=?", retry)
 	f.count(t, 1, "SELECT COUNT(*) FROM runs WHERE account_id=?", other.ID)
+	f.foreignKeys(t)
+}
+
+func TestAutomaticCleanupIncludesAbnormalRunsWithRetryTime(t *testing.T) {
+	f := setup(t)
+	for i, state := range []string{"failed", "needs_action", "unknown", "expired"} {
+		f.run(t, f.account, fmt.Sprintf("2026-10-%02d", i+1), "UTC", state)
+	}
+	f.run(t, f.account, "2026-10-30", "UTC", "failed") // exact cutoff
+	f.run(t, f.account, "2026-10-05", "UTC", "verifying")
+	f.exec(t, "UPDATE runs SET next_try_at=?", f.Now().Add(time.Hour).Unix())
+	s, err := f.Settings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.SaveSettings(t.Context(), SettingsInput{Enabled: new(true), RetentionDays: 30, Revision: s.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	f.process(t)
+	s, err = f.Settings(t.Context())
+	if err != nil || s.Last == nil || s.Last.Trigger != "automatic" || s.Last.State != "succeeded" {
+		t.Fatal(s, err)
+	}
+	if j := s.Last; j.Matched != 5 || j.Eligible != 4 || j.Deleted != 4 || j.Skipped != 1 || j.SkipReasons["unfinished"] != 1 {
+		t.Fatal(j)
+	}
+	f.count(t, 1, "SELECT COUNT(*) FROM runs WHERE target_day='2026-10-30'")
+	f.count(t, 1, "SELECT COUNT(*) FROM runs WHERE state='verifying'")
+	f.count(t, 2, "SELECT COUNT(*) FROM attempts")
+	f.count(t, 2, "SELECT COUNT(*) FROM verification_tasks")
 	f.foreignKeys(t)
 }
 
 func TestCleanupRechecksEligibilityAndDoesNotExpandPreview(t *testing.T) {
 	f := setup(t)
-	id := f.run(t, f.account, "2026-10-01", "UTC", "signed")
+	id := f.run(t, f.account, "2026-10-01", "UTC", "failed")
+	f.exec(t, "UPDATE runs SET next_try_at=1 WHERE id=?", id)
 	pending := f.run(t, f.account, "2026-10-02", "UTC", "pending")
 	j := f.preview(t, Scope{OlderThanDays: 30})
 	f.exec(t, "UPDATE runs SET lease_id='live',lease_until=? WHERE id=?", f.Now().Add(time.Minute).Unix(), id)
