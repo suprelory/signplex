@@ -148,7 +148,15 @@ type change struct {
 // Materialize consumes changes and closes summaries atomically. No network I/O is
 // allowed in this transaction: Store uses a single connection per process.
 func (m Manager) Materialize(ctx context.Context) error {
-	return m.Write(ctx, func(tx *sql.Tx) error {
+	_, err := m.materializeBatch(ctx)
+	return err
+}
+
+// After a full page, scan again without waiting for another local wakeup.
+// Each page commits separately so other writers can make progress.
+func (m Manager) materializeBatch(ctx context.Context) (more bool, err error) {
+	const changeLimit, batchLimit = 1000, 100
+	err = m.Write(ctx, func(tx *sql.Tx) error {
 		now := m.Now().Unix()
 		// Recover expired sends once per scan, before generating or claiming work.
 		// Reuse the event ID because the receiver may already have accepted it.
@@ -161,7 +169,7 @@ func (m Manager) Materialize(ctx context.Context) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE notification_deliveries SET state='canceled',finished_at=?,last_error_code='dependency_failed' WHERE state IN ('pending','retry_wait') AND depends_on IN (SELECT id FROM notification_deliveries WHERE state IN ('failed','canceled'))`, now); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,run_id,state,reason,remote_day,occurred_at,next_try_at FROM notification_run_changes WHERE processed_at IS NULL ORDER BY id LIMIT 1000`)
+		rows, err := tx.QueryContext(ctx, `SELECT id,run_id,state,reason,remote_day,occurred_at,next_try_at FROM notification_run_changes WHERE processed_at IS NULL ORDER BY id LIMIT ?`, changeLimit)
 		if err != nil {
 			return err
 		}
@@ -184,7 +192,7 @@ func (m Manager) Materialize(ctx context.Context) error {
 				return err
 			}
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT id,trigger FROM notification_batches b WHERE closed_at IS NULL AND (first_pass_at IS NOT NULL OR deadline_at<=?) AND NOT EXISTS(SELECT 1 FROM notification_run_changes c JOIN notification_batch_members m ON m.run_id=c.run_id WHERE m.batch_id=b.id AND c.processed_at IS NULL) AND (deadline_at<=? OR NOT EXISTS(SELECT 1 FROM notification_batch_members m JOIN runs r ON r.id=m.run_id WHERE m.batch_id=b.id AND (r.lease_id IS NOT NULL OR r.state IN ('pending','checking','submitting','verifying') OR (r.state='failed' AND r.next_try_at IS NOT NULL)))) ORDER BY created_at LIMIT 100`, now, now)
+		rows, err = tx.QueryContext(ctx, `SELECT id,trigger FROM notification_batches b WHERE closed_at IS NULL AND (first_pass_at IS NOT NULL OR deadline_at<=?) AND NOT EXISTS(SELECT 1 FROM notification_run_changes c JOIN notification_batch_members m ON m.run_id=c.run_id WHERE m.batch_id=b.id AND c.processed_at IS NULL) AND (deadline_at<=? OR NOT EXISTS(SELECT 1 FROM notification_batch_members m JOIN runs r ON r.id=m.run_id WHERE m.batch_id=b.id AND (r.lease_id IS NOT NULL OR r.state IN ('pending','checking','submitting','verifying') OR (r.state='failed' AND r.next_try_at IS NOT NULL)))) ORDER BY created_at LIMIT ?`, now, now, batchLimit)
 		if err != nil {
 			return err
 		}
@@ -233,8 +241,10 @@ func (m Manager) Materialize(ctx context.Context) error {
 				return e
 			}
 		}
+		more = len(changes) == changeLimit || len(batches) == batchLimit
 		return nil
 	})
+	return more && err == nil, err
 }
 
 // prune expires message bodies and attempts while retaining deduplication state.

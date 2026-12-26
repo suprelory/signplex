@@ -36,17 +36,23 @@ func nextAttempt(now time.Time, attempt int, minimum time.Duration) int64 {
 	return now.Add(delay).Unix() + 1
 }
 
+// Use the same eligibility checks for claiming now and looking ahead. A blocked
+// dependency or an in-flight send must not keep waking the worker immediately.
+const deliveryCandidates = ` FROM notification_deliveries d
+   JOIN notification_channels c ON c.id=d.channel_id
+   JOIN notification_rate_limits l ON l.rate_key=c.rate_key
+   WHERE d.state IN ('pending','retry_wait') AND d.next_attempt_at<=? AND d.payload IS NOT NULL
+   AND c.deleted_at IS NULL AND c.routing_epoch=d.routing_epoch AND ((d.kind='channel.test' AND d.revision=c.revision) OR (d.kind<>'channel.test' AND c.enabled=1))
+   AND l.next_at<=? AND l.cooldown_until<=?
+   AND NOT EXISTS(SELECT 1 FROM notification_deliveries active WHERE active.channel_id=d.channel_id AND active.state='sending')
+   AND (d.depends_on IS NULL OR EXISTS(SELECT 1 FROM notification_deliveries parent WHERE parent.id=d.depends_on AND parent.state='sent'))`
+
 func (w Worker) claim(ctx context.Context) (d deliveryClaim, err error) {
 	err = w.Write(ctx, func(tx *sql.Tx) error {
 		now := w.Now()
 		stamp := now.Unix()
 		var id string
-		e := tx.QueryRowContext(ctx, `SELECT d.id FROM notification_deliveries d JOIN notification_channels c ON c.id=d.channel_id JOIN notification_rate_limits l ON l.rate_key=c.rate_key
-   WHERE d.state IN ('pending','retry_wait') AND d.next_attempt_at<=? AND d.payload IS NOT NULL
-   AND c.deleted_at IS NULL AND c.routing_epoch=d.routing_epoch AND ((d.kind='channel.test' AND d.revision=c.revision) OR (d.kind<>'channel.test' AND c.enabled=1))
-   AND l.next_at<=? AND l.cooldown_until<=?
-   AND NOT EXISTS(SELECT 1 FROM notification_deliveries active WHERE active.channel_id=d.channel_id AND active.state='sending')
-   AND (d.depends_on IS NULL OR EXISTS(SELECT 1 FROM notification_deliveries parent WHERE parent.id=d.depends_on AND parent.state='sent'))
+		e := tx.QueryRowContext(ctx, `SELECT d.id`+deliveryCandidates+`
    ORDER BY CASE d.kind WHEN 'run.alert' THEN 0 WHEN 'run.recovered' THEN 1 ELSE 2 END,d.created_at,d.id LIMIT 1`, stamp, stamp, stamp).Scan(&id)
 		if e == sql.ErrNoRows {
 			return nil
@@ -161,12 +167,32 @@ func (w Worker) deliver(ctx context.Context, d deliveryClaim) error {
 	return err
 }
 
-// Run coordinates queue scans and performs up to four independent sends.
-// Local commits wake the dispatcher. Polling also discovers work from other
-// processes and due retries, with database leases coordinating every claim.
+const fallbackPollInterval = 30 * time.Second
+
+// A delivery needs all three clocks to be ready. Batch deadlines and expired
+// leases still need processing when every local send slot is occupied.
+func (w Worker) nextDelay(ctx context.Context, pollAt time.Time, canSend bool) (time.Duration, error) {
+	limit := pollAt.Unix()
+	var due sql.NullInt64
+	err := w.Reader().QueryRowContext(ctx, `SELECT MIN(due) FROM (
+   SELECT MIN(deadline_at) AS due FROM notification_batches WHERE closed_at IS NULL
+   UNION ALL SELECT MIN(lease_until) FROM notification_deliveries WHERE state='sending'
+   UNION ALL SELECT MIN(MAX(d.next_attempt_at,l.next_at,l.cooldown_until))`+deliveryCandidates+` AND ?
+ )`, limit, limit, limit, canSend).Scan(&due)
+	if err != nil {
+		return 0, err
+	}
+	if due.Valid && due.Int64 <= limit {
+		pollAt = time.Unix(due.Int64, 0)
+	}
+	return max(0, min(fallbackPollInterval, pollAt.Sub(w.Now()))), nil
+}
+
+// Run scans on startup, local commits and known deadlines. The fallback
+// discovers work committed by other processes without a local wakeup.
 func (w Worker) Run(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+	timer := time.NewTimer(fallbackPollInterval)
+	defer timer.Stop()
 	maintenance := time.NewTicker(time.Hour)
 	defer maintenance.Stop()
 	var wg sync.WaitGroup
@@ -178,16 +204,19 @@ func (w Worker) Run(ctx context.Context) {
 		w.logError(ctx, err)
 	}
 	scan := true
+	var pollAt time.Time
 	for ctx.Err() == nil {
+		var more bool
+		var scanErr error
 		if scan {
-			if err := w.Materialize(ctx); err != nil {
-				w.logError(ctx, err)
-			}
+			more, scanErr = w.materializeBatch(ctx)
+			// Completions refill slots but must not postpone a full scan.
+			pollAt = w.Now().Add(fallbackPollInterval)
 		}
 		for active < cap(completed) && ctx.Err() == nil {
 			d, err := w.claim(ctx)
 			if err != nil {
-				w.logError(ctx, err)
+				scanErr = errors.Join(scanErr, err)
 				break
 			}
 			if d.id == "" {
@@ -196,6 +225,19 @@ func (w Worker) Run(ctx context.Context) {
 			active++
 			wg.Go(func() { completed <- w.deliver(ctx, d) })
 		}
+		if ctx.Err() != nil {
+			return
+		}
+		var delay time.Duration
+		if scanErr == nil && !more {
+			delay, scanErr = w.nextDelay(ctx, pollAt, active < cap(completed))
+		}
+		if scanErr != nil {
+			w.logError(ctx, scanErr)
+			// A failed scan may leave overdue work in place. Avoid a tight loop.
+			delay = 5 * time.Second
+		}
+		timer.Reset(delay)
 		select {
 		case <-ctx.Done():
 			return
@@ -204,10 +246,10 @@ func (w Worker) Run(ctx context.Context) {
 			if err != nil {
 				w.logError(ctx, err)
 			}
-			scan = false
+			scan = more
 		case <-w.NotificationWake:
 			scan = true
-		case <-ticker.C:
+		case <-timer.C:
 			scan = true
 		case <-maintenance.C:
 			if err := w.prune(ctx); err != nil {
