@@ -1,7 +1,7 @@
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table'
 import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/loading'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, Bell, History, MoreHorizontal, Pencil, Plus, Send, Trash2 } from 'lucide-react'
 import { api, APIError, clock, message } from './api'
@@ -67,6 +67,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
   const [result, setResult] = useState<{ query: string; data: DeliveryPage } | null>(null)
   const [selected, setSelected] = useState<string[]>([])
   const [historyVersion, setHistoryVersion] = useState(0)
+  const historyRef = useRef<HTMLDivElement>(null)
   const paging = usePagination(result?.data.total)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -116,6 +117,11 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
       title: id ? '删除投递记录' : '批量删除投递记录',
       description: '确认删除' + (id ? '这条' : '选中的 ' + ids.length + ' 条') + '投递记录及其消息正文和发送尝试详情？删除后无法恢复。',
       actionLabel: '确认删除',
+      restoreFocus: event => {
+        if (!historyRef.current) return
+        event.preventDefault()
+        historyRef.current.focus()
+      },
       work: async () => {
         try {
           if (id) await api(resource, 'DELETE')
@@ -175,7 +181,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
         </TableRow>)}
       </TableBody></Table>
     </div> : <Empty icon={Bell} title="还没有通知渠道" detail="添加接收端并发送测试消息，启用后接收新签到任务的汇总和异常提醒。" />)}
-    {showHistory && <div className="notification-history">
+    {showHistory && <div className="notification-history" ref={historyRef} role="region" aria-label="通知投递历史记录" tabIndex={-1}>
       <div className="notification-filters">
         <label className="field">渠道<NativeSelect value={channelID} onChange={e => filter(setChannelID, e.target.value)}><option value="">全部渠道（含已删除）</option>{channels.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</NativeSelect></label>
         <label className="field">状态<NativeSelect aria-label="状态" value={state} onChange={e => filter(setState, e.target.value)}><option value="">全部状态</option>{Object.entries(states).map(([key, text]) => <option key={key} value={key}>{text}</option>)}</NativeSelect></label>

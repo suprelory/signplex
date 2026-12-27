@@ -40,7 +40,7 @@ export function ConfirmDialog({ request, close, refreshed }: {
     }
   }
   return <AlertDialog open onOpenChange={open => { if (!open && !pending.current) close() }}>
-    <AlertDialogContent onCloseAutoFocus={restoreFocus} onEscapeKeyDown={event => { if (pending.current) event.preventDefault() }} aria-busy={busy}>
+    <AlertDialogContent onCloseAutoFocus={event => { if (request.restoreFocus) request.restoreFocus(event); else restoreFocus(event) }} onEscapeKeyDown={event => { if (pending.current) event.preventDefault() }} aria-busy={busy}>
       <AlertDialogHeader>
         <AlertDialogTitle>{request.title}</AlertDialogTitle>
         <AlertDialogDescription className="whitespace-pre-line break-words leading-relaxed">{request.description}</AlertDialogDescription>

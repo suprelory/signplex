@@ -31,6 +31,31 @@ func TestDeleteDeliveryPreservesNotificationDependencies(t *testing.T) {
 	}
 }
 
+func TestDeleteDeliveryRemovesItFromChannelSummaries(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	channel := f.channel(t, "https://receiver.invalid")
+	f.exec(t, `INSERT INTO notification_deliveries(id,channel_id,routing_epoch,event_key,kind,payload,state,next_attempt_at,created_at,finished_at,sent_at)
+		VALUES('old-success',?,1,'old-success','batch.summary',NULL,'sent',0,10,10,10)`, channel.ID)
+	f.exec(t, `INSERT INTO notification_deliveries(id,channel_id,routing_epoch,event_key,kind,payload,state,next_attempt_at,last_error_code,created_at,finished_at)
+		VALUES('old-failure',?,1,'old-failure','batch.summary',NULL,'failed',0,'network',20,20)`, channel.ID)
+	f.exec(t, `INSERT INTO notification_deliveries(id,channel_id,routing_epoch,event_key,kind,payload,state,next_attempt_at,created_at,finished_at,sent_at)
+		VALUES('new-success',?,1,'new-success','batch.summary',NULL,'sent',0,30,30,30)`, channel.ID)
+	f.exec(t, `INSERT INTO notification_deliveries(id,channel_id,routing_epoch,event_key,kind,payload,state,next_attempt_at,last_error_code,created_at,finished_at)
+		VALUES('new-failure',?,1,'new-failure','batch.summary',NULL,'failed',0,'timeout',40,40)`, channel.ID)
+
+	if err := f.DeleteDeliveries(ctx, []string{"new-success", "new-failure"}); err != nil {
+		t.Fatal(err)
+	}
+	channels, err := f.Channels(ctx)
+	if err != nil || len(channels) != 1 {
+		t.Fatalf("channels = %+v, err = %v", channels, err)
+	}
+	if channels[0].LastSuccess == nil || *channels[0].LastSuccess != 10 || channels[0].LastError != "network" {
+		t.Fatalf("deleted deliveries remain in channel summary: success=%v error=%q", channels[0].LastSuccess, channels[0].LastError)
+	}
+}
+
 func TestDeleteDeliveriesIsAtomic(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()

@@ -25,6 +25,7 @@ export interface Confirmation {
   title: string
   description: string
   actionLabel: string
+  restoreFocus?: (event: Event) => void
   work: () => Promise<void>
 }
 

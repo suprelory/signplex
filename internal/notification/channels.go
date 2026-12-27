@@ -96,8 +96,8 @@ type Channel struct {
 }
 
 const channelSelect = `SELECT c.id,c.kind,c.name,c.enabled,c.revision,c.routing_epoch,COALESCE(c.proxy_id,''),c.filters_json,c.config_box,c.rate_key,
- (SELECT MAX(sent_at) FROM notification_deliveries WHERE channel_id=c.id),
- COALESCE((SELECT last_error_code FROM notification_deliveries WHERE channel_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1),'')
+ (SELECT MAX(sent_at) FROM notification_deliveries WHERE channel_id=c.id AND history_deleted_at IS NULL),
+ COALESCE((SELECT last_error_code FROM notification_deliveries WHERE channel_id=c.id AND history_deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1),'')
  FROM notification_channels c`
 
 func (m Manager) readChannel(row interface{ Scan(...any) error }) (c Channel, err error) {

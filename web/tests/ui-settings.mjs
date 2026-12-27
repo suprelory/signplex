@@ -263,6 +263,7 @@ export async function checkSettings(browser, baseURL, adminToken) {
     await page.locator('[data-sonner-toast]').filter({ hasText: '投递记录已删除' }).waitFor()
     await confirm.waitFor({ state: 'detached' })
     await activeDelivery.waitFor()
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '通知投递历史记录')
     assert.equal(await sentDelivery.count(), 0)
     assert.equal(deliveryDeleted, true)
 
@@ -323,6 +324,7 @@ export async function checkSettings(browser, baseURL, adminToken) {
     await confirm.waitFor({ state: 'detached' })
     await activeDelivery.waitFor()
     await laterDelivery.waitFor()
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '通知投递历史记录')
     await selection.getByText('已选 0 条', { exact: true }).waitFor()
     assert.equal(await failedDelivery.count() + await canceledDelivery.count(), 0)
     assert.deepEqual(batchRequests, [{ method: 'POST', body: { ids: [failed.id, canceled.id] } }])
