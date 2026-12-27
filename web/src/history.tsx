@@ -10,7 +10,7 @@ import {
   LoaderCircle,
   RotateCw,
 } from 'lucide-react'
-import { api, canRetry, challengeKinds, clock, completed, formatUSD, message, networkCauses, resultLabel, retrying, running, runState } from './api'
+import { api, canRetry, challengeKinds, clock, completed, formatDecimal, formatUSD, formatUSDExact, message, networkCauses, resultLabel, retrying, running, runState } from './api'
 import type { Attempt, Page, Run, SiteView } from './api'
 import { Pagination, usePagination } from './pagination'
 import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
@@ -24,18 +24,27 @@ import { CopyButton } from '@/components/copy-button'
 import { replaceRunParams, useRouteSearch } from '@/lib/route'
 import { Skeleton } from '@/components/loading'
 import { usePolling } from '@/hooks/use-polling'
+import { ValueDetails } from '@/components/time-value'
 
-function Reward({ run }: { run: Run }) {
+function Reward({ run, interactive = true }: { run: Run; interactive?: boolean }) {
   const { reward_value: value, reward_source: source } = run
   if (value == null) return '—'
   const usd = source === 'quota_usd' || source === 'custom_usd' || source === 'log_usd' ||
     source === 'sub2api_usd' || source === 'current_rate_usd'
   const amount = source === 'quota' ? BigInt(value).toLocaleString('en-US') + ' quota'
-    : usd ? formatUSD(value) : value
+    : usd ? formatUSD(value) : formatDecimal(value)
+  const exact = source === 'quota' ? value + ' quota' : usd ? formatUSDExact(value) : value
+  const note = source === 'current_rate_usd' ? '按当前比例' : source === 'quota' ? '美元换算比例不可用' : ''
+  const notes = note ? '（' + note + '）' : ''
   return <>
-    <span className="numeric">{amount}</span>
-    {source === 'current_rate_usd' && <span className="reward-note">（按当前比例）</span>}
-    {source === 'quota' && <span className="reward-note">（美元换算比例不可用）</span>}
+    {interactive ? <ValueDetails
+      detail={'原始签到奖励 · ' + exact + (notes ? ' · ' + note : '')}
+      label={'签到奖励，' + amount + notes}
+      title="签到奖励"
+      items={[{ label: '原始数值', value: exact }]}
+      note={note || undefined}
+    ><span className="numeric">{amount}</span></ValueDetails> : <span className="numeric">{amount}</span>}
+    {note && <span className="reward-note">{notes}</span>}
   </>
 }
 
@@ -339,13 +348,26 @@ export function BatchResult({ id, close }: { id: string; close: () => void }) {
   if (!batch) return null
   const processed = batch.accounts.filter(r => !running(runState(r))).length
   const summary = batch.running ? [`已处理 ${processed} / ${batch.total} 个账号`] : [`完成 ${batch.completed} / ${batch.total} 个账号`]
+  let summaryContent: ReactNode = summary.join(' · ')
   if (!batch.running && batch.accounts.some((r) => r.site_kind === 'new-api' || r.site_kind === 'sub2api' || r.reward_source === 'custom_usd')) {
-    summary.push(batch.new_reward_usd == null ? '本次新领奖励暂无法换算为 USD' : '本次新领 ' + formatUSD(batch.new_reward_usd))
+    if (batch.new_reward_usd == null) {
+      summary.push('本次新领奖励暂无法换算为 USD')
+      summaryContent = summary.join(' · ')
+    } else {
+      const amount = formatUSD(batch.new_reward_usd)
+      summary.push('本次新领 ' + amount)
+      summaryContent = <>{summary[0]} · 本次新领 <ValueDetails
+        detail={'原始新领奖励 · ' + formatUSDExact(batch.new_reward_usd)}
+        label={'本次新领奖励，' + amount}
+        title="本次新领奖励"
+        items={[{ label: '原始数值', value: formatUSDExact(batch.new_reward_usd) }]}
+      ><span className="numeric">{amount}</span></ValueDetails></>
+    }
   }
   return (
     <Modal
       title={batch.running ? '正在签到' : '签到结果'}
-      sub={summary.join(' · ')}
+      sub={summaryContent}
       close={close}
     >
       <div className="form-body batch-list" aria-busy={batch.running}>
@@ -357,7 +379,7 @@ export function BatchResult({ id, close }: { id: string; close: () => void }) {
             <span>
               <strong>{r.account_name}</strong>
               <small>{receiptDateMessage(r) || (r.reason ? resultLabel(r.reason, r.challenge, r.site_kind) : r.target_day)}</small>
-              {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · <Reward run={r} /></small>}
+              {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · <Reward run={r} interactive={false} /></small>}
             </span>
             <StateTag value={runState(r)} />
             {retrying(r) && <small>等待重试</small>}

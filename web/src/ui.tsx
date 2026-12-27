@@ -190,7 +190,7 @@ export function Modal({
   variant = 'modal',
 }: {
   title: string
-  sub?: string
+  sub?: ReactNode
   children: ReactNode
   close: () => void
   busy?: boolean
@@ -216,7 +216,7 @@ export function Modal({
         <div className="modal-head">
           <div>
             <DialogTitle>{title}</DialogTitle>
-            {sub && <DialogDescription id={descriptionID}>{sub}</DialogDescription>}
+            {sub && <DialogDescription asChild><div id={descriptionID}>{sub}</div></DialogDescription>}
           </div>
           <Button variant="ghost" size="icon-sm" aria-label="关闭" disabled={busy} onClick={close}>
             <X size={19} />

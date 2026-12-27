@@ -64,7 +64,7 @@ export async function checkLists(browser, baseURL) {
       timezone: 'UTC', kind: 'new-api', proxy_id: '', default_cron: '0 8 * * *', random_delay_minutes: 0, enabled: true,
       accounts: [account, { ...account, account_id: 'b', name: '已签账号' }], today: { a: 'failed', b: 'signed' }, today_run_ids: { a: 11, b: 2 } }
     const activity = [...Array.from({ length: 6 }, () => ({ total: 2, completed: 1 })), { total: 5, completed: 2, failed: 1, attention: 1 }]
-    const overview = { as_of: now, sites: [site], balances: { a: { balance_usd: '12.50', balance_at: now, rate_source: 'site' } }, proxies: [], activity }
+    const overview = { as_of: now, sites: [site], balances: { a: { balance_usd: '12.345678', balance_at: now, rate_source: 'site' } }, proxies: [], activity }
     const runs = Array.from({ length: 21 }, (_, i) => ({ run_id: i + 1, account_id: 'a', account_name: '历史账号 ' + (i + 1), site_id: 's', site_kind: 'new-api',
       target_day: '2026-11-30', timezone: 'UTC', first_trigger: 'manual', state: i === 10 ? 'failed' : 'signed', reward_value: null, next_try_at: null }))
     // The manual run returns at once; the second progress read reports the finished batch.
@@ -105,8 +105,10 @@ export async function checkLists(browser, baseURL) {
     assert.ok(await table.evaluate(e => e.parentElement.scrollWidth <= e.parentElement.clientWidth + 1))
     const row = table.locator('tbody tr').filter({ hasText: account.name })
     const balance = row.getByRole('button', { name: /余额明细/ })
+    await balance.getByText('$12.35', { exact: true }).waitFor()
     await balance.click()
     await page.locator('[popover]:popover-open').filter({ hasText: '站点公布比例' }).waitFor()
+    await page.locator('[popover]:popover-open').getByText('$12.345678', { exact: true }).waitFor()
     await page.keyboard.press('Escape')
     const relative = row.locator('[data-label="下次运行时间"] button')
     assert.match(await relative.innerText(), /2\s*小时后/)

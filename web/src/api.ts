@@ -432,10 +432,30 @@ export function updateErrorMessage(code?: string) {
   }
 }
 export const number = (value: number) => value.toLocaleString('zh-CN')
+export function formatDecimal(amount: string) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(amount)
+  if (!match) return amount
+  const [, sign, whole, fraction = ''] = match
+  const meaningful = fraction.replace(/0+$/, '')
+  if (meaningful.length <= 2) return (sign ? '-' : '') + whole + (meaningful ? '.' + meaningful : '')
+
+  let scaled = BigInt(whole) * 100n + BigInt(fraction.slice(0, 2).padEnd(2, '0'))
+  if (fraction[2] >= '5') scaled++
+  const roundedWhole = scaled / 100n
+  const roundedFraction = (scaled % 100n).toString().padStart(2, '0').replace(/0+$/, '')
+  const negative = sign === '-' && scaled !== 0n
+  return (negative ? '-' : '') + roundedWhole + (roundedFraction ? '.' + roundedFraction : '')
+}
+
+export function formatUSDExact(amount: string) {
+  return amount.startsWith('-') ? '-$' + amount.slice(1) : '$' + amount
+}
+
 export function formatUSD(amount: string) {
-  const negative = amount.startsWith('-')
-  const [whole, fraction = ''] = (negative ? amount.slice(1) : amount).split('.')
-  const decimals = fraction.replace(/0+$/, '').padEnd(2, '0')
+  const rounded = formatDecimal(amount)
+  const negative = rounded.startsWith('-')
+  const [whole, fraction = ''] = (negative ? rounded.slice(1) : rounded).split('.')
+  const decimals = fraction.padEnd(2, '0')
   return (negative ? '-$' : '$') + BigInt(whole).toLocaleString('en-US') + '.' + decimals
 }
 

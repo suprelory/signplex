@@ -1,4 +1,4 @@
-import { clock, formatUSD, label } from '@/api'
+import { clock, formatUSD, formatUSDExact, label } from '@/api'
 import type { AccountBalance, SiteView } from '@/api'
 import { ValueDetails, type DetailItem } from '@/components/time-value'
 
@@ -16,6 +16,8 @@ export function BalanceValue({ site, reading }: { site: Pick<SiteView, 'kind' | 
           ? '默认比例 · 500,000 quota/USD'
           : ''
     const items: DetailItem[] = []
+    const exactAmount = formatUSDExact(balance_usd)
+    items.push({ label: '原始余额', value: exactAmount })
     if (reading.balance_at != null) {
       items.push({ label: reading.stale ? '上次余额' : '读取时间', value: clock(reading.balance_at, site.timezone, 'full') })
       items.push({ label: '站点时区', value: site.timezone })
@@ -24,6 +26,7 @@ export function BalanceValue({ site, reading }: { site: Pick<SiteView, 'kind' | 
     if (reading.quota != null) items.push({ label: '原始额度', value: reading.quota })
     const note = reading.stale && reason ? error : undefined
     const detail = [
+      '原始余额 · ' + exactAmount,
       reading.balance_at != null && (reading.stale ? '上次余额' : '读取于') + ' · ' + clock(reading.balance_at, site.timezone, 'full') + ' · ' + site.timezone,
       note,
       rateLabel,
