@@ -2,7 +2,7 @@
 
 代码基线为 `0366925`（2026-12-27）。初稿整理于 2026-12-28，复核于 2026-12-29。
 
-**前两批和部署相关共 10 项已在本地通过验收。** 已统一 Cron 预览与保存，优化独立读、历史索引、总览查询、代理复用和历史汇率查询。管理面板新增登录限频、会话上限、可信反代与 Cookie 策略、请求异常恢复和可选访问日志。其余 5 项按实际部署和维护需求推进。
+**15 项优化中，12 项已在本地通过验收。** 已统一 Cron 预览与保存，优化独立读、历史索引、总览查询、代理复用和历史汇率查询。管理面板新增登录限频、会话上限、可信反代与 Cookie 策略、请求异常恢复和可选访问日志。第四批补充更新检查的代理配置、存活与就绪探针及镜像健康检查。剩余 3 项涉及中文字体、SQLite 参数和大文件拆分。
 
 ## 排期与进度
 
@@ -20,8 +20,8 @@
 | [OPT-08](#opt-08-批量读取总览数据) | 第二批 | P1 | 成立 | 已完成，非空总览固定 5 次查询，按各站点当地日期统计 |
 | [OPT-10](#opt-10-复用同版本代理连接) | 第二批 | P1 | 成立 | 已完成，连接按代理版本复用，保留账号隔离和独立拨号策略 |
 | [OPT-11](#opt-11-缩短历史汇率查询等待) | 第二批 | P1/P2 | 需修正 | 已完成，临时故障时历史查询退避，保留实时刷新能力 |
-| [OPT-12](#opt-12-说明更新检查的代理配置) | 按需 | P2 | 需修正 | 先说明环境变量，再评估独立节点选择 |
-| [OPT-14](#opt-14-区分存活和就绪探针) | 按需 | P2 | 成立 | 容器需要探测时增加独立端点 |
+| [OPT-12](#opt-12-说明更新检查的代理配置) | 第四批 | P2 | 需修正 | 已完成，补齐进程和 Compose 配置及代理选择测试 |
+| [OPT-14](#opt-14-区分存活和就绪探针) | 第四批 | P2 | 成立 | 已完成，分开探测 HTTP 响应和 SQLite 读取，镜像使用就绪检查 |
 | [OPT-13](#opt-13-衡量中文字体的发布成本) | 按需 | P2 | 需修正 | 按包体目标和跨平台显示效果取舍 |
 | [OPT-07](#opt-07-评估-sqlite-参数与空间回收) | 按需 | P2 | 工程取舍 | 保留持久性默认值，按指标决定是否调整 |
 | [OPT-15](#opt-15-按职责拆分大文件) | 按需 | P2 | 工程取舍 | 随功能迭代拆分，单独提交纯移动 |
@@ -47,7 +47,7 @@
 | `0 8 31 2 *` | 有效，缺少下次时间 | 拒绝不可达计划 |
 | `0 8 * * *` 配无效时区 | 回退到 UTC | 拒绝无效时区 |
 
-[鉴权路由](internal/api/server.go#L88-L91)提供 `POST /api/v1/schedule/preview`。请求包含生效的 `cron`、`timezone` 和 `random_delay_minutes`。服务端按当前时间返回下一次基础触发时间 `next_at`（Unix 秒）及延迟上限。预览不抽取随机数，也不改动账号已排定的任务。
+[鉴权路由](internal/api/server.go#L90-L93)提供 `POST /api/v1/schedule/preview`。请求包含生效的 `cron`、`timezone` 和 `random_delay_minutes`。服务端按当前时间返回下一次基础触发时间 `next_at`（Unix 秒）及延迟上限。预览不抽取随机数，也不改动账号已排定的任务。
 
 - [x] **验收**　[固定时钟测试](internal/api/schedule_test.go)逐行比较预览和保存，涵盖夏令时跳时、账号继承与覆盖、跨日延迟和无效输入。[鉴权测试](internal/api/server_test.go)覆盖未登录请求。
 
@@ -64,7 +64,7 @@
 [SQLite 连接池](internal/store/store.go)保留单写连接与最多四个只读连接。基线占住写连接后，读取 User-Agent 超过 80 ms 截止时间。现在独立读取通过 `Reader()` 查询，涉及多次查询且需要一致视图的操作通过 `Read()` 使用同一快照。
 
 - [站点、代理、账号归属与余额](internal/api/server.go)、[图标缓存](internal/api/site_icon.go)、[User-Agent](internal/service/settings.go)、[代理配置](internal/service/proxies.go)、[批次状态](internal/checkin/batches.go)和[渠道列表](internal/notification/channels.go)已迁移。暂不增加设置缓存。
-- [站点检查与账号列表](internal/api/server.go#L369-L382)共用只读事务。[账号测试](internal/checkin/worker.go#L778-L801)在同一快照读取账号和站点，发起网络请求前释放事务。
+- [站点检查与账号列表](internal/api/server.go#L371-L384)共用只读事务。[账号测试](internal/checkin/worker.go#L778-L801)在同一快照读取账号和站点，发起网络请求前释放事务。
 - 写事务内的读取、`UPDATE … RETURNING`、任务认领和[通知发送前的版本与租约复核](internal/notification/worker.go#L129-L143)保持原有顺序。
 
 **本地并发实验**　在 v26 临时库中同时清理 2,000 条记录、对 20 个账号发起签到，并用 4 个并发客户端请求站点、账号、代理、渠道和设置共 600 次。三轮中位数如下，计时包括本地 HTTP 处理，不含网络往返。
@@ -177,23 +177,23 @@
 
 - [x] **验收**　[客户端测试](internal/newapi/balance_test.go)覆盖同键合并、取消、退避到期、秒数和 HTTP 日期两种限流提示、代理版本和部署路径隔离。[历史分页测试](internal/checkin/rewards_test.go)核对上游请求次数、快照与临时换算结果，确认历史回执未被改写。
 
-## 按需推进 · 部署、体积与维护
+## 第四批 · 更新检查与健康探针
 
 ### OPT-12 说明更新检查的代理配置
 
-[更新检查器](internal/update/checker.go#L93-L149)默认沿用 Go 标准 Transport。测试进程中已验证 GitHub 地址会选用 `HTTPS_PROXY`，未访问真实 GitHub。当前缺少面板内独立指定代理节点的选项。
+[更新检查器](internal/update/checker.go#L93-L150)沿用 Go 默认传输配置，自动和手动检查都遵循 `HTTPS_PROXY` 与 `NO_PROXY`。[Compose](compose.yml) 通过 `SIGNPLEX_HTTPS_PROXY` 和 `SIGNPLEX_NO_PROXY` 显式传入这两个变量。示例见[环境模板](.env.example)和[更新检查与代理](docs/usage.md#更新检查与代理)。其他使用默认网络的 HTTPS 请求也可能受影响，面板暂不提供更新检查专用的代理选择。
 
-**实施**　先在部署文档说明如何向进程或容器传入 `HTTPS_PROXY` 和 `NO_PROXY`，提醒环境代理也会影响其他默认客户端。仅在更新检查需要独立出口时增加面板选项。
-
-- [ ] **验收**　验证默认配置、环境代理和排除规则，保留超时、HTTPS 同主机重定向限制及失败冷却。
+- [x] **验收**　[代理测试](internal/update/proxy_test.go)在独立进程中拦截拨号，验证直连、使用代理和排除 GitHub 的行为，并检查 10 秒超时、HTTPS 同主机重定向限制和失败冷却。测试未连接外部服务。
 
 ### OPT-14 区分存活和就绪探针
 
-[现有路由](internal/api/server.go#L80-L161)和[镜像](Dockerfile#L23-L34)没有专用探针与 `HEALTHCHECK`。基础 TCP 或 HTTP 探测无法确认 SQLite 业务表可读。
+[探针路由](internal/api/server.go#L81-L85)保留主机访问限制，无需管理会话。`GET /healthz` 仅确认 HTTP 服务能响应。`GET /readyz` 通过[只读查询](internal/api/health.go)检查 `settings` 固定行，超时设为 500 毫秒。读就绪不保证数据库可写或外部站点可用。
 
-**实施**　有编排需求时，在保留主机访问限制的前提下提供无需管理会话的最小响应。`/healthz` 只检查进程能否响应。`/readyz` 用短超时从读池查询 settings 固定行，可读返回 200，失败返回 503。容器可用轻量子命令调用本地端点，按实际监听地址配置。
+[镜像](Dockerfile#L29-L35)内置 [`signplex healthcheck`](cmd/signplex/healthcheck.go)，根据监听地址直连 `/readyz`，不使用环境代理或跟随重定向。[运维指南](docs/usage.md#健康检查)说明了检查范围和异常处理。
 
-- [ ] **验收**　数据库不可读时就绪检查失败，进程存活检查仍正常。探针不返回版本、配置或内部错误详情，说明读就绪不保证写入成功。
+- [x] **验收**　[探针测试](internal/api/health_test.go)覆盖管理鉴权、主机限制、写连接占用、读池超时与恢复、配置行缺失和读池关闭。读失败时就绪返回 503，存活仍返回 200，响应不含内部信息。[命令测试](cmd/signplex/healthcheck_test.go)覆盖实际服务、监听地址、超时、重定向和异常正文。
+
+## 按需推进 · 体积与维护
 
 ### OPT-13 衡量中文字体的发布成本
 
@@ -219,6 +219,7 @@ Vite 内存构建共 5,425,947 字节，其中 98 个 Noto 字体文件占 4,491
 
 ## 验证范围与后续复测
 
+- 第四批通过 `go test -count=1 ./...`、`go vet ./...`、`go test -race -count=1 -timeout=10m ./...` 和 Windows、Linux amd64 构建。实测服务就绪和停止时，`signplex healthcheck` 退出码分别为 0 和 1。已核对 Compose 变量、镜像检查命令、CI 脚本语法和发布包文档链接。本机缺少容器运行环境，[容器测试](.github/workflows/ci.yml)将在 CI 中验证启动和重启后的健康状态。
 - 部署相关改动通过 `go test ./... -count=1`、`go vet ./...`、`go test -race -count=1 ./cmd/signplex ./internal/api` 和 `git diff --check`。本地启动子进程验证了 HTTP 回源的会话 Cookie 与访问日志。已核对 Compose YAML 和环境变量模板，未启动 Docker 容器或接入生产反代。
 - 前两批回归通过 `go test ./... -count=1`、`go vet ./...` 和 `git diff --check`。API、签到、通知、配置服务、存储、出站连接、New API、站点图标和自定义 HTTP 九个包还通过了 `-race` 竞态检查。
 - `web` 下通过 `pnpm run test`（样式、分包检查和 68 个单元测试）、生产构建及 `node tests/ui-smoke.mjs` 浏览器回归。另用本地实例检查了时区切换和跨日预览。

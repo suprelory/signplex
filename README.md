@@ -42,10 +42,13 @@ SignPlex 是自托管的 HTTP 自动签到面板。单实例可管理多个站�
 | `SIGNPLEX_LOG_LEVEL` | 结构化日志级别（`WARN` / `INFO` / `DEBUG`） | `WARN` |
 | `SIGNPLEX_ACCESS_LOG` | 独立输出 HTTP 访问日志，记录请求 ID、方法、路由模板、状态码与耗时 | `false` |
 | `SIGNPLEX_UPDATE_CHECK` | 是否自动向 GitHub 检查新版本（设为 `false` 可关闭自动检查，仍支持手动检查） | `true` |
+| `HTTPS_PROXY` / `NO_PROXY` | 版本检查等默认 HTTPS 请求使用的代理地址与直连列表，详见[更新检查与代理](docs/usage.md#更新检查与代理) | 继承进程环境 |
 
 远程部署请配置 `SIGNPLEX_ADMIN_TOKEN` 并通过 HTTPS 反向代理访问，保留原始 `Host`。仅通过 HTTPS 访问时建议设置 `SIGNPLEX_SECURE_COOKIE=true`。如需按真实客户端 IP 限制登录失败次数，请先按[反向代理说明](docs/usage.md#反向代理与管理会话)配置代理覆盖转发头，再设置可信来源。
 
-站点凭据与派生会话均以 AES-GCM 加密保存在本地 SQLite。面板会话、日志排错与备份升级说明见 [运维与安全](docs/usage.md#会话日志与运维)。命令行支持 `signplex help` 和 `signplex version`。
+站点凭据与派生会话均以 AES-GCM 加密保存在本地 SQLite。面板会话、日志排错与备份升级说明见 [运维与安全](docs/usage.md#会话日志与运维)。使用 `signplex help` 查看帮助，`signplex version` 查看版本。
+
+用 `GET /healthz` 检查进程存活，用 `GET /readyz` 或 `signplex healthcheck` 检查服务能否读取 SQLite。两条探针均无需登录，详见[健康检查](docs/usage.md#健康检查)。
 
 ### Docker Compose
 
@@ -65,7 +68,9 @@ sudo install -d -m 0700 -o 10001 -g 10001 ./data
 docker compose up -d
 ```
 
-打开 <http://127.0.0.1:8080> 登录（端口冲突可在 `.env` 中调整 `SIGNPLEX_HOST_PORT`）。查看日志用 `docker compose logs -f signplex`，升级镜像运行：
+打开 <http://127.0.0.1:8080> 登录（端口冲突可在 `.env` 中调整 `SIGNPLEX_HOST_PORT`）。需要代理时，在 `.env` 设置 `SIGNPLEX_HTTPS_PROXY` 和 `SIGNPLEX_NO_PROXY`，再运行 `docker compose up -d`。
+
+用 `docker compose ps` 查看镜像内置的健康检查状态，用 `docker compose logs -f signplex` 查看日志。升级镜像时执行以下命令。
 
 ```sh
 docker compose pull signplex

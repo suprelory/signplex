@@ -134,6 +134,7 @@ func defaultHTTPClient(endpoint string) *http.Client {
 	if parsed, err := url.Parse(endpoint); err == nil && parsed.Hostname() != "" {
 		allowedHost = strings.ToLower(parsed.Hostname())
 	}
+	// Leave Transport unset so Go applies HTTPS_PROXY and NO_PROXY.
 	return &http.Client{
 		Timeout: RequestTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {

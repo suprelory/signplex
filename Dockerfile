@@ -31,4 +31,5 @@ ENV SIGNPLEX_DATA_DIR=/data SIGNPLEX_LISTEN=0.0.0.0:8080
 EXPOSE 8080
 VOLUME ["/data"]
 USER signplex
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/usr/local/bin/signplex", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/signplex"]

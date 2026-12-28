@@ -30,9 +30,10 @@ var version = "dev"
 
 const usage = `SignPlex · 自动签到管理面板
 
-  signplex          启动 Web 面板和签到调度器
-  signplex help     显示使用说明
-  signplex version  显示版本
+  signplex              启动 Web 面板和签到调度器
+  signplex healthcheck  检查本机服务是否就绪
+  signplex help         显示使用说明
+  signplex version      显示版本
 
 默认访问 http://127.0.0.1:8080
 SIGNPLEX_LISTEN           监听地址，默认 127.0.0.1:8080
@@ -43,7 +44,8 @@ SIGNPLEX_DATA_DIR         SQLite 和主密钥的数据目录
 SIGNPLEX_KEY_FILE         独立的主密钥路径
 SIGNPLEX_LOG_LEVEL        日志级别，默认 WARN
 SIGNPLEX_ACCESS_LOG       独立输出 HTTP 访问日志，默认 false
-SIGNPLEX_UPDATE_CHECK     自动检查版本更新，默认 true`
+SIGNPLEX_UPDATE_CHECK     自动检查版本更新，默认 true
+HTTPS_PROXY / NO_PROXY    更新检查等默认 HTTPS 请求使用的代理和直连列表`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -61,6 +63,12 @@ func entry(ctx context.Context, args []string, out, stderr io.Writer) int {
 		case "version", "--version":
 			fmt.Fprintln(out, version)
 			return 0
+		case "healthcheck":
+			if !healthcheck(ctx, listenAddress()) {
+				fmt.Fprintln(stderr, "SignPlex 未就绪")
+				return 1
+			}
+			return 0
 		}
 	}
 	if len(args) != 0 {
@@ -74,12 +82,15 @@ func entry(ctx context.Context, args []string, out, stderr io.Writer) int {
 	return 0
 }
 
-func serve(ctx context.Context, out, stderr io.Writer) error {
-	addr := os.Getenv("SIGNPLEX_LISTEN")
-	if addr == "" {
-		addr = "127.0.0.1:8080"
+func listenAddress() string {
+	if addr := os.Getenv("SIGNPLEX_LISTEN"); addr != "" {
+		return addr
 	}
-	ln, err := net.Listen("tcp", addr)
+	return "127.0.0.1:8080"
+}
+
+func serve(ctx context.Context, out, stderr io.Writer) error {
+	ln, err := net.Listen("tcp", listenAddress())
 	if err != nil {
 		return err
 	}

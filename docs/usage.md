@@ -92,6 +92,34 @@ proxy_set_header X-Forwarded-Proto $scheme;
 
 **管理会话**　连续空闲 12 小时后过期，单次登录最长有效 7 天。前台点击、键盘、表单输入和手动滚动会续期（每分钟最多上报一次），自动轮询与悬停不续期。每个进程最多保留 64 个会话，成功登录时先清理过期项，仍满时淘汰最久未续期的会话。多标签页共享会话与登出状态。重启服务或容器会清空限频记录和会话，需要重新登录。
 
+### 更新检查与代理
+
+自动和手动检查版本都访问 `api.github.com`。设置 `SIGNPLEX_UPDATE_CHECK=false` 可关闭自动检查，仍可手动检查。更新检查使用服务进程的环境代理，面板中为站点或账号选择的代理不会用于检查版本。其他使用 Go 默认网络配置的 HTTPS 请求也可能走同一代理。
+
+直接运行时，在启动服务前设置 `HTTPS_PROXY=http://proxy.example:8080` 和 `NO_PROXY=localhost,127.0.0.1,internal.example`。用 `docker run` 启动时，可通过 `-e HTTPS_PROXY -e NO_PROXY` 传入已导出的变量。
+
+使用项目提供的 Compose 文件时，将下面两行写入 `.env`，把示例地址替换为容器可以访问的代理地址。容器中的 `127.0.0.1` 指向容器自身。
+
+```dotenv
+SIGNPLEX_HTTPS_PROXY=http://proxy.example:8080
+SIGNPLEX_NO_PROXY=localhost,127.0.0.1,internal.example
+```
+
+Compose 将这两个变量映射到容器内的 `HTTPS_PROXY` 和 `NO_PROXY`，默认留空。多个直连目标用逗号分隔。需要让更新检查直连时，将 `api.github.com` 加入直连列表。修改后重启服务，Compose 部署运行 `docker compose up -d` 使新配置生效。
+
+### 健康检查
+
+探针不需要管理令牌或 Cookie，也不会访问外部服务。未配置管理令牌时仍仅允许本机回环直连。若通过反代对外提供面板，可在反代上限制探针的访问来源。
+
+| 请求 | 检查内容 | 返回结果 |
+| --- | --- | --- |
+| `GET /healthz` | HTTP 服务能否响应，不查数据库 | 存活时返回 `200 ok` |
+| `GET /readyz` | 通过 SQLite 读池查询 `settings` 固定行，超时设为 500 毫秒 | 可读时返回 `200 ok`，超时、缺行或查询失败时返回 `503 unavailable` |
+
+运行 `signplex healthcheck` 时使用与服务相同的 `SIGNPLEX_LISTEN`。它直接请求 `/readyz`，监听 `0.0.0.0` 或 `[::]` 时改用对应的回环地址。命令的请求超时为 2 秒，成功退出码为 0，失败为 1。读就绪无法保证写入成功或上游站点可用。
+
+Docker 镜像内置上述命令作为健康检查，启动宽限期为 10 秒，常规间隔为 30 秒，单次超时为 5 秒，连续失败 3 次标记为 `unhealthy`。可运行 `docker compose ps` 查看状态，或运行 `docker compose exec signplex signplex healthcheck` 立即复测。容器进程仍在运行时，`restart: unless-stopped` 不会仅因 `unhealthy` 自动重启。若存活检查正常而就绪检查持续失败，先检查数据库文件、挂载权限和读连接是否耗尽。
+
 ### 日志与维护
 
 - **日志排错**　默认 `WARN` 记录异常签到、回执日期冲突与验证平台错误。设为 `INFO` 可查看正常步骤，`DEBUG` 可排查重试与退避。可按 `run_id`、`account_id` 关联签到与测试记录，响应头 `X-Request-ID` 对应日志的 `request_id`。

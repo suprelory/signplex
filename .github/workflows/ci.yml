@@ -134,12 +134,23 @@ jobs:
           persist-credentials: false
       - name: Build and run with a persistent data volume
         run: |
+          SIGNPLEX_ADMIN_TOKEN=ci-test docker compose config --quiet
           docker build --tag signplex:ci .
           docker run -d --name signplex-ci -p 127.0.0.1:18080:8080 -v signplex-ci:/data \
-            -e SIGNPLEX_ADMIN_TOKEN=ci-test signplex:ci
+            --health-interval=2s --health-start-period=2s \
+            -e SIGNPLEX_ADMIN_TOKEN=ci-test -e SIGNPLEX_UPDATE_CHECK=false signplex:ci
           trap 'docker logs signplex-ci; docker rm -f signplex-ci' EXIT
           base=http://127.0.0.1:18080
           login() {
+            for attempt in {1..20}; do
+              if [[ "$(docker inspect --format '{{.State.Health.Status}}' signplex-ci)" == healthy ]]; then
+                break
+              fi
+              sleep 1
+            done
+            [[ "$(docker inspect --format '{{.State.Health.Status}}' signplex-ci)" == healthy ]]
+            [[ "$(curl -fsS "$base/healthz")" == ok ]]
+            [[ "$(curl -fsS "$base/readyz")" == ok ]]
             curl --retry 15 --retry-connrefused --retry-delay 1 -fsS "$base/" | grep 'id="root"'
             curl -fsS -c cookie -H 'Content-Type: application/json' \
               -d '{"token":"ci-test"}' "$base/api/v1/session" | jq -e .authenticated

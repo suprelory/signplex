@@ -80,6 +80,8 @@ func NewWithOptions(runner checkin.Runner, adminToken string, opts Options) http
 	a.secureCookie = opts.SecureCookie
 	r := chi.NewRouter()
 	r.Use(requestMiddleware(runner.Logger, opts.AccessLog), a.guardHost, http.NewCrossOriginProtection().Handler)
+	r.Get("/healthz", health)
+	r.Get("/readyz", s.ready)
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/session", a.session)
 		r.Post("/session", a.login)
