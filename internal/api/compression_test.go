@@ -130,7 +130,7 @@ func TestJSONCompression(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hasBody := tc.method != "HEAD" && tc.status != 204 && tc.status != 304
-			h := compressJSON(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := requestMiddleware(nil, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", tc.contentType)
 				w.Header().Set("Vary", "Cookie")
 				if hasBody {
@@ -141,7 +141,7 @@ func TestJSONCompression(t *testing.T) {
 					_, _ = io.WriteString(w, payload)
 				}
 			}))
-			w := compressionRequest(h, tc.method, "/", tc.accept, tc.headers)
+			w := compressionRequest(h, tc.method, "/api/v1/test", tc.accept, tc.headers)
 			if w.Code != tc.status || w.Header().Get("Vary") != "Cookie" {
 				t.Fatalf("status=%d headers=%v", w.Code, w.Header())
 			}

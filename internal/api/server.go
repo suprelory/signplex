@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -20,7 +22,6 @@ import (
 	"signplex/internal/diagnostics"
 	"signplex/internal/historycleanup"
 	"signplex/internal/notification"
-	"signplex/internal/secret"
 	"signplex/internal/service"
 	"signplex/internal/sub2api"
 	"signplex/internal/update"
@@ -33,7 +34,17 @@ type server struct {
 	system  systemInfo
 }
 
+type Options struct {
+	TrustedProxies []netip.Prefix
+	SecureCookie   bool
+	AccessLog      *slog.Logger
+}
+
 func New(runner checkin.Runner, adminToken string) http.Handler {
+	return NewWithOptions(runner, adminToken, Options{})
+}
+
+func NewWithOptions(runner checkin.Runner, adminToken string, opts Options) http.Handler {
 	if runner.Batches == nil {
 		// Callers without a lifetime, such as tests, keep batches until they finish.
 		runner.Batches = checkin.NewBatches(context.Background())
@@ -65,23 +76,18 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 		},
 	}
 	a := newAccess(adminToken)
+	a.trustedProxies = opts.TrustedProxies
+	a.secureCookie = opts.SecureCookie
 	r := chi.NewRouter()
-	r.Use(a.guardHost, http.NewCrossOriginProtection().Handler)
+	r.Use(requestMiddleware(runner.Logger, opts.AccessLog), a.guardHost, http.NewCrossOriginProtection().Handler)
 	r.Route("/api/v1", func(r chi.Router) {
-		r.Use(compressJSON)
-		r.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Cache-Control", "no-store")
-				w.Header().Set("X-Request-ID", secret.ID())
-				next.ServeHTTP(w, r)
-			})
-		})
 		r.Get("/session", a.session)
 		r.Post("/session", a.login)
 		r.Delete("/session", a.logout)
 		r.Post("/session/activity", a.activity)
 		r.Group(func(r chi.Router) {
 			r.Use(a.require)
+			r.Post("/schedule/preview", s.previewSchedule)
 			r.Get("/overview", s.overview)
 			r.Get("/system/update", s.systemUpdate)
 			r.Post("/system/update/check", s.checkSystemUpdate)
@@ -147,8 +153,6 @@ func New(runner checkin.Runner, adminToken string) http.Handler {
 	files := compressedFiles(webui.Assets())
 	r.Get("/*", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
 		if strings.HasPrefix(r.URL.Path, "/assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
@@ -207,10 +211,10 @@ func (s server) result(w http.ResponseWriter, r *http.Request, status int, v any
 	default:
 		if s.runner.Logger != nil && r.Context().Err() == nil {
 			s.runner.Logger.ErrorContext(r.Context(), "management operation failed",
-				"request_id", w.Header().Get("X-Request-ID"), "method", r.Method,
-				"route", chi.RouteContext(r.Context()).RoutePattern(), "http_status", http.StatusInternalServerError, diagnostics.Error(err))
+				"request_id", w.Header().Get("X-Request-ID"), "method", requestMethod(r),
+				"route", requestRoute(r), "http_status", http.StatusInternalServerError, diagnostics.Error(err))
 		}
-		fail(w, 500, "操作未能完成，请在服务日志中查看请求 ID "+w.Header().Get("X-Request-ID"))
+		internalFailure(w)
 	}
 }
 
@@ -238,7 +242,7 @@ func (p *proxyReference) UnmarshalJSON(raw []byte) error {
 }
 
 func (s server) proxies(w http.ResponseWriter, r *http.Request) {
-	proxies, err := service.Proxies(r.Context(), s.runner.DB)
+	proxies, err := service.Proxies(r.Context(), s.runner.Reader())
 	s.result(w, r, http.StatusOK, proxies, err)
 }
 
@@ -313,7 +317,7 @@ func (s server) updateSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s server) sites(w http.ResponseWriter, r *http.Request) {
-	v, e := service.Sites(r.Context(), s.runner.DB)
+	v, e := service.Sites(r.Context(), s.runner.Reader())
 	s.result(w, r, 200, v, e)
 }
 
@@ -364,12 +368,17 @@ func (s server) editSite(w http.ResponseWriter, r *http.Request) {
 
 func (s server) accounts(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	if _, err := service.SiteByID(ctx, s.runner.DB, siteID(r)); err != nil {
-		s.result(w, r, 200, nil, err)
-		return
-	}
-	v, e := service.Accounts(ctx, s.runner.DB, siteID(r))
-	s.result(w, r, 200, v, e)
+	id := siteID(r)
+	var accounts []service.Account
+	err := s.runner.Read(ctx, func(tx *sql.Tx) error {
+		if _, err := service.SiteByID(ctx, tx, id); err != nil {
+			return err
+		}
+		var err error
+		accounts, err = service.Accounts(ctx, tx, id)
+		return err
+	})
+	s.result(w, r, 200, accounts, err)
 }
 
 func (s server) deleteSite(w http.ResponseWriter, r *http.Request) {
@@ -489,7 +498,7 @@ type scopedAccountKey struct{}
 // Account ownership is immutable. Check both path IDs before every nested operation.
 func (s server) accountScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		account, e := service.AccountInSite(r.Context(), s.runner.DB, siteID(r), accountID(r))
+		account, e := service.AccountInSite(r.Context(), s.runner.Reader(), siteID(r), accountID(r))
 		if e != nil {
 			s.result(w, r, 200, nil, e)
 			return
@@ -499,7 +508,7 @@ func (s server) accountScope(next http.Handler) http.Handler {
 }
 
 func (s server) accountBalance(w http.ResponseWriter, r *http.Request) {
-	b, err := service.CachedBalance(r.Context(), s.runner.DB, r.Context().Value(scopedAccountKey{}).(service.Account))
+	b, err := service.CachedBalance(r.Context(), s.runner.Reader(), r.Context().Value(scopedAccountKey{}).(service.Account))
 	s.result(w, r, http.StatusOK, b, err)
 }
 

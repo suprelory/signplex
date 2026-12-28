@@ -43,7 +43,7 @@ func TestCloudflareSolverUpgradePreservesPlatformsAndTasks(t *testing.T) {
 	}
 	defer db.Close()
 	var n int
-	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != 26 {
+	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != SchemaVersion {
 		t.Fatal(n, err)
 	}
 	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM verification_platforms WHERE provider='pigeonw' AND enabled=1 AND api_key_box=X'1234' AND revision=7 AND probe_seq=3

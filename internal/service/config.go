@@ -253,12 +253,36 @@ func Accounts(ctx context.Context, q store.Queryer, siteID string) ([]Account, e
 	return out, rows.Err()
 }
 
+func AccountsBySite(ctx context.Context, q store.Queryer) (map[string][]Account, error) {
+	rows, err := q.QueryContext(ctx, accountSelect+" ORDER BY site_id,name,id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := make(map[string][]Account)
+	for rows.Next() {
+		a, err := scanAccount(rows)
+		if err != nil {
+			return nil, err
+		}
+		groups[a.SiteID] = append(groups[a.SiteID], a)
+	}
+	return groups, rows.Err()
+}
+
 func Plan(s Site, a Account) (schedule.Plan, error) {
 	expr := a.Override
 	if expr == "" {
 		expr = s.Cron
 	}
 	return schedule.Parse(expr, s.Timezone, s.RandomDelayMinutes)
+}
+
+// PreviewSchedule uses the same validation as a save without drawing an account's delay.
+func (c Config) PreviewSchedule(expr, zone string, delayMinutes int) (int64, error) {
+	s := Site{Cron: expr, Timezone: zone, RandomDelayMinutes: delayMinutes}
+	_, base, err := nextPlan(s, Account{}, c.Now())
+	return base, err
 }
 
 func nextPlan(s Site, a Account, now time.Time) (schedule.Plan, int64, error) {
@@ -591,7 +615,7 @@ func (c Config) Credential(a Account) (newapi.Credentials, error) {
 	return newapi.Credentials{Token: token, UserID: a.RemoteUserID}, nil
 }
 func (c Config) GetSite(ctx context.Context, id string) (Site, error) {
-	s, err := SiteByID(ctx, c.DB, id)
+	s, err := SiteByID(ctx, c.Reader(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, fmt.Errorf("站点 %s 不存在", id)
 	}

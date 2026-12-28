@@ -8,6 +8,7 @@ import (
 
 	"signplex/internal/checkin"
 	"signplex/internal/service"
+	"signplex/internal/store"
 )
 
 type siteView struct {
@@ -48,79 +49,106 @@ func (s server) overview(w http.ResponseWriter, r *http.Request) {
 
 func (s server) snapshot(ctx context.Context) (overview, error) {
 	now := s.runner.Now()
-	result := overview{System: s.system, AsOf: now.Unix(), Sites: []siteView{}}
+	result := overview{System: s.system, AsOf: now.Unix()}
 	err := s.runner.Read(ctx, func(tx *sql.Tx) error {
-		var err error
-		result.Balances, err = service.BalanceSnapshots(ctx, tx)
-		if err != nil {
-			return err
-		}
-		result.Proxies, err = service.Proxies(ctx, tx)
-		if err != nil {
-			return err
-		}
-		sites, err := service.Sites(ctx, tx)
-		if err != nil {
-			return err
-		}
-		for _, site := range sites {
-			accounts, err := service.Accounts(ctx, tx, site.ID)
-			if err != nil {
-				return err
-			}
-			loc, err := time.LoadLocation(site.Timezone)
-			if err != nil {
-				return err
-			}
-			today := now.In(loc)
-			days := make(map[string]int, 7)
-			for i := range 7 {
-				days[today.AddDate(0, 0, i-6).Format(time.DateOnly)] = i
-			}
-			rows, err := tx.QueryContext(ctx, `SELECT r.id,r.account_id,r.target_day,r.state,r.next_try_at,
-			CASE WHEN ?='new-api' AND r.state='verifying' AND r.next_try_at IS NOT NULL
-				THEN json_extract(r.verify_config,'$.waiting') IS 1 ELSE 0 END FROM accounts a
-			JOIN runs r ON r.account_id=a.id WHERE a.site_id=? AND r.target_day BETWEEN ? AND ?`,
-				site.Kind, site.ID, today.AddDate(0, 0, -6).Format(time.DateOnly), today.Format(time.DateOnly))
-			if err != nil {
-				return err
-			}
-			view := siteView{Site: site, Accounts: accounts, Today: map[string]string{}, TodayRunIDs: map[string]int64{}, TodayRetries: map[string]int64{}}
-			for rows.Next() {
-				var run checkin.Run
-				var waitingNewAPI bool
-				if err = rows.Scan(&run.ID, &run.AccountID, &run.Day, &run.State, &run.NextTry, &waitingNewAPI); err != nil {
-					rows.Close()
-					return err
-				}
-				i := days[run.Day]
-				day := &result.Activity[i]
-				day.Total++
-				retrying := site.Kind == "custom-http" && run.State == "failed" && run.NextTry != nil
-				switch {
-				case run.Complete():
-					day.Completed++
-				case run.State == "failed" && !retrying:
-					day.Failed++
-				case run.State == "needs_action" || run.State == "unknown" || run.State == "expired":
-					day.Attention++
-				}
-				if i == 6 {
-					view.Today[run.AccountID] = run.State
-					view.TodayRunIDs[run.AccountID] = run.ID
-					if retrying || waitingNewAPI {
-						view.TodayRetries[run.AccountID] = *run.NextTry
-					}
-				}
-			}
-			err = rows.Err()
-			rows.Close()
-			if err != nil {
-				return err
-			}
-			result.Sites = append(result.Sites, view)
-		}
-		return nil
+		return result.load(ctx, tx, now)
 	})
 	return result, err
+}
+
+func (o *overview) load(ctx context.Context, q store.Queryer, now time.Time) error {
+	var err error
+	o.Balances, err = service.BalanceSnapshots(ctx, q)
+	if err != nil {
+		return err
+	}
+	o.Proxies, err = service.Proxies(ctx, q)
+	if err != nil {
+		return err
+	}
+	sites, err := service.Sites(ctx, q)
+	if err != nil {
+		return err
+	}
+	o.Sites = make([]siteView, len(sites))
+	if len(sites) == 0 {
+		return nil
+	}
+	accounts, err := service.AccountsBySite(ctx, q)
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]*siteView, len(sites))
+	weeks := make(map[string]map[string]int)
+	var first, last string
+	for i, site := range sites {
+		view := &o.Sites[i]
+		*view = siteView{Site: site, Accounts: accounts[site.ID], Today: map[string]string{}, TodayRunIDs: map[string]int64{}, TodayRetries: map[string]int64{}}
+		if view.Accounts == nil {
+			view.Accounts = []service.Account{}
+		}
+		byID[site.ID] = view
+		if weeks[site.Timezone] != nil {
+			continue
+		}
+		loc, err := time.LoadLocation(site.Timezone)
+		if err != nil {
+			return err
+		}
+		today := now.In(loc)
+		days := make(map[string]int, 7)
+		for j := range 7 {
+			date := today.AddDate(0, 0, j-6).Format(time.DateOnly)
+			days[date] = j
+			if first == "" || date < first {
+				first = date
+			}
+			last = max(last, date)
+		}
+		weeks[site.Timezone] = days
+	}
+
+	// Across the date line the union may span nine days. Count only dates
+	// in the owning site's local week, including after a timezone change.
+	rows, err := q.QueryContext(ctx, `SELECT a.site_id,r.id,r.account_id,r.target_day,r.state,r.next_try_at,
+		CASE WHEN s.kind='new-api' AND r.state='verifying' AND r.next_try_at IS NOT NULL
+			THEN json_extract(r.verify_config,'$.waiting') IS 1 ELSE 0 END
+		FROM runs r JOIN accounts a ON a.id=r.account_id JOIN sites s ON s.id=a.site_id
+		WHERE r.target_day BETWEEN ? AND ?`, first, last)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var siteID string
+	var run checkin.Run
+	var waitingNewAPI bool
+	for rows.Next() {
+		if err := rows.Scan(&siteID, &run.ID, &run.AccountID, &run.Day, &run.State, &run.NextTry, &waitingNewAPI); err != nil {
+			return err
+		}
+		view := byID[siteID]
+		i, ok := weeks[view.Timezone][run.Day]
+		if !ok {
+			continue
+		}
+		day := &o.Activity[i]
+		day.Total++
+		retrying := view.Kind == "custom-http" && run.State == "failed" && run.NextTry != nil
+		switch {
+		case run.Complete():
+			day.Completed++
+		case run.State == "failed" && !retrying:
+			day.Failed++
+		case run.State == "needs_action" || run.State == "unknown" || run.State == "expired":
+			day.Attention++
+		}
+		if i == 6 {
+			view.Today[run.AccountID] = run.State
+			view.TodayRunIDs[run.AccountID] = run.ID
+			if retrying || waitingNewAPI {
+				view.TodayRetries[run.AccountID] = *run.NextTry
+			}
+		}
+	}
+	return rows.Err()
 }

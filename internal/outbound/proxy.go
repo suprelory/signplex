@@ -65,6 +65,7 @@ type Route struct {
 	Transport *http.Transport
 	endpoint  *url.URL
 	socks     proxy.ContextDialer
+	lease     *routeLease
 }
 
 func NewRoute(key string, u *url.URL) (Route, error) {
@@ -103,7 +104,9 @@ func NewRoute(key string, u *url.URL) (Route, error) {
 }
 
 func (r Route) Close() {
-	if r.Transport != nil {
+	if r.lease != nil {
+		r.lease.release()
+	} else if r.Transport != nil {
 		r.Transport.CloseIdleConnections()
 	}
 }

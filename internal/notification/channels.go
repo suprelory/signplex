@@ -135,7 +135,7 @@ func (m Manager) channel(ctx context.Context, q store.Queryer, id string) (Chann
 }
 
 func (m Manager) Channels(ctx context.Context) ([]Channel, error) {
-	rows, err := m.DB.QueryContext(ctx, channelSelect+" WHERE c.deleted_at IS NULL ORDER BY c.created_at,c.id")
+	rows, err := m.Reader().QueryContext(ctx, channelSelect+" WHERE c.deleted_at IS NULL ORDER BY c.created_at,c.id")
 	if err != nil {
 		return nil, err
 	}

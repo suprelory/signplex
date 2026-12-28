@@ -9,7 +9,7 @@ const DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 
 func (c Config) UserAgent(ctx context.Context) (string, error) {
 	var value string
-	err := c.DB.QueryRowContext(ctx, "SELECT COALESCE(user_agent, ?) FROM settings WHERE id=1", DefaultUserAgent).Scan(&value)
+	err := c.Reader().QueryRowContext(ctx, "SELECT COALESCE(user_agent, ?) FROM settings WHERE id=1", DefaultUserAgent).Scan(&value)
 	return value, err
 }
 

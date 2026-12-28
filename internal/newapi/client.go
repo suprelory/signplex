@@ -20,7 +20,7 @@ import (
 type Client struct {
 	http      *http.Client
 	userAgent func(context.Context) (string, error)
-	routeKey  string
+	route     outbound.Route
 	*rateCache
 }
 
@@ -48,7 +48,9 @@ func (c *Client) Via(r outbound.Route) *Client {
 	}
 	return &Client{
 		http:      &http.Client{Transport: r.Transport, Timeout: c.http.Timeout, CheckRedirect: c.http.CheckRedirect},
-		userAgent: c.userAgent, routeKey: r.Key, rateCache: c.rateCache,
+		userAgent: c.userAgent,
+		route:     r,
+		rateCache: c.rateCache,
 	}
 }
 
@@ -128,7 +130,7 @@ func (c *Client) requestDataWithChallenge(ctx context.Context, method, url strin
 		}
 		return ua, err
 	}
-	resp, failure := outbound.Send(c.http, userAgent, c.routeKey != "", req)
+	resp, failure := outbound.Send(c.http, userAgent, c.route.Key != "", req)
 	if failure != nil {
 		return nil, failure.HTTP, failure
 	}
@@ -139,7 +141,7 @@ func (c *Client) requestDataWithChallenge(ctx context.Context, method, url strin
 		return nil, status, &Failure{Code: code, HTTP: status, RetryAfter: outbound.RetryAfter(resp.Header.Get("Retry-After"))}
 	}
 	switch {
-	case status == http.StatusProxyAuthRequired && c.routeKey != "":
+	case status == http.StatusProxyAuthRequired && c.route.Key != "":
 		return fail("proxy_auth")
 	case status == 429:
 		return fail("rate_limit")

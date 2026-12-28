@@ -1,11 +1,10 @@
 package api
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"net"
 	"net/http"
+	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,10 +46,13 @@ func (s adminSession) status(now time.Time) sessionStatus {
 }
 
 type access struct {
-	token    string
-	mu       sync.Mutex
-	sessions map[string]adminSession
-	now      func() time.Time
+	token          string
+	mu             sync.Mutex
+	sessions       map[string]adminSession
+	failures       []loginFailure
+	trustedProxies []netip.Prefix
+	secureCookie   bool
+	now            func() time.Time
 }
 
 func newAccess(token string) *access {
@@ -141,32 +143,36 @@ func (a *access) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	got, want := sha256.Sum256([]byte(body.Token)), sha256.Sum256([]byte(a.token))
-	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+	id, status, wait := a.tryLogin(a.loginSource(r), body.Token)
+	if wait > 0 {
+		seconds := int((wait + time.Second - 1) / time.Second)
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		fail(w, http.StatusTooManyRequests, "登录失败次数过多，请在 "+strconv.Itoa(seconds)+" 秒后重试")
+		return
+	}
+	if !status.Authenticated {
 		fail(w, http.StatusUnauthorized, "管理令牌不正确")
 		return
 	}
-	status := sessionStatus{Authenticated: true, Protected: a.token != "", ServerTime: a.now().Unix()}
-	if a.token != "" {
-		id := rand.Text()
-		a.mu.Lock()
-		now := a.now()
-		s := adminSession{expiresAt: now.Add(sessionIdleTTL), absoluteExpiresAt: now.Add(sessionAbsoluteTTL), renewedAt: now}
-		for key, session := range a.sessions {
-			if !session.valid(now) {
-				delete(a.sessions, key)
-			}
-		}
-		a.sessions[id] = s
-		a.mu.Unlock()
-		status = s.status(now)
-		setSession(w, r, id, int(sessionAbsoluteTTL.Seconds()), s.absoluteExpiresAt)
+	if id != "" {
+		a.setSession(w, r, id, int(sessionAbsoluteTTL.Seconds()), time.Unix(status.AbsoluteExpiresAt, 0))
 	}
 	jsonResponse(w, http.StatusOK, status)
 }
 
-func setSession(w http.ResponseWriter, r *http.Request, value string, age int, expires time.Time) {
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: value, Path: "/api/v1", MaxAge: age, Expires: expires, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || strings.HasPrefix(r.Header.Get("Origin"), "https://")})
+func (a *access) secureSession(r *http.Request) bool {
+	if a.secureCookie || r.TLS != nil || strings.HasPrefix(r.Header.Get("Origin"), "https://") {
+		return true
+	}
+	proto := r.Header.Values("X-Forwarded-Proto")
+	return len(proto) == 1 && strings.EqualFold(strings.TrimSpace(proto[0]), "https") && a.trustedProxy(peerIP(r))
+}
+
+func (a *access) setSession(w http.ResponseWriter, r *http.Request, value string, age int, expires time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: value, Path: "/api/v1", MaxAge: age, Expires: expires,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: a.secureSession(r),
+	})
 }
 
 func (a *access) logout(w http.ResponseWriter, r *http.Request) {
@@ -175,6 +181,6 @@ func (a *access) logout(w http.ResponseWriter, r *http.Request) {
 		delete(a.sessions, c.Value)
 		a.mu.Unlock()
 	}
-	setSession(w, r, "", -1, time.Unix(1, 0))
+	a.setSession(w, r, "", -1, time.Unix(1, 0))
 	w.WriteHeader(http.StatusNoContent)
 }

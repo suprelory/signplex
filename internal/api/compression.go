@@ -42,22 +42,30 @@ var jsonWriters = sync.Pool{New: func() any { return gzip.NewWriter(io.Discard) 
 
 type jsonGzipWriter struct {
 	http.ResponseWriter
-	accepts     bool
-	wroteHeader bool
-	gzip        *gzip.Writer
+	api     bool
+	accepts bool
+	status  int
+	gzip    *gzip.Writer
 }
 
 func (w *jsonGzipWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *jsonGzipWriter) WriteHeader(status int) {
-	if status < 200 {
+	if w.status != 0 {
+		return
+	}
+	if status < 100 || status > 999 {
+		panic("invalid HTTP status")
+	}
+	if status < 200 && status != http.StatusSwitchingProtocols {
 		w.ResponseWriter.WriteHeader(status)
 		return
 	}
-	if w.wroteHeader {
+	if !w.api || status == http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(status)
+		w.status = status
 		return
 	}
-	w.wroteHeader = true
 	h := w.Header()
 	mediaType, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
 	if mediaType == "application/json" && status != http.StatusNoContent && status != http.StatusNotModified && h.Get("Content-Encoding") == "" {
@@ -70,10 +78,11 @@ func (w *jsonGzipWriter) WriteHeader(status int) {
 		}
 	}
 	w.ResponseWriter.WriteHeader(status)
+	w.status = status
 }
 
 func (w *jsonGzipWriter) Write(p []byte) (int, error) {
-	if !w.wroteHeader {
+	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
 	if w.gzip != nil {
@@ -82,18 +91,32 @@ func (w *jsonGzipWriter) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
-func compressJSON(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		out := &jsonGzipWriter{ResponseWriter: w, accepts: acceptsGzip(r)}
-		defer func() {
-			if out.gzip != nil {
-				_ = out.gzip.Close()
-				out.gzip.Reset(io.Discard)
-				jsonWriters.Put(out.gzip)
-			}
-		}()
-		next.ServeHTTP(out, r)
-	})
+// A controller flush commits the status even without a call to Write.
+func (w *jsonGzipWriter) FlushError() error {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.gzip != nil {
+		if err := w.gzip.Flush(); err != nil {
+			return err
+		}
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *jsonGzipWriter) statusCode() int {
+	if w.status == 0 {
+		return http.StatusOK
+	}
+	return w.status
+}
+
+func (w *jsonGzipWriter) close() {
+	if w.gzip != nil {
+		_ = w.gzip.Close()
+		w.gzip.Reset(io.Discard)
+		jsonWriters.Put(w.gzip)
+	}
 }
 
 type gzipAssetWriter struct{ http.ResponseWriter }

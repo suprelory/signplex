@@ -320,7 +320,7 @@ endpoint=COALESCE(NULLIF(?,''),endpoint),response_detail=NULLIF(?,''),network_ca
 	if err != nil && !errors.Is(err, errLease) {
 		return Run{}, err
 	}
-	r, x := get(ctx, w.DB, j.ID)
+	r, x := get(ctx, w.Reader(), j.ID)
 	r.NewlySigned = err == nil && o.state == "signed"
 	// Keep the receipt, but skip follow-up requests if the site moved during submission.
 	r.justSucceeded = (o.state == "signed" || o.state == "confirmed") && err == nil && x == nil && r.State == o.state &&
@@ -657,7 +657,7 @@ func (w Runner) process(ctx context.Context, id int64, mode string, cache *probe
 	}
 	blocked, err := w.beginSubmitAt(ctx, &j, status.HTTP, newapi.CheckinPath)
 	if errors.Is(err, errLease) {
-		return get(ctx, w.DB, id)
+		return get(ctx, w.Reader(), id)
 	}
 	if err != nil {
 		return Run{}, err
@@ -777,11 +777,17 @@ type AccountTest struct {
 
 func (w Runner) TestAccount(ctx context.Context, id string) (AccountTest, error) {
 	r := AccountTest{AccountID: id}
-	a, err := service.AccountByID(ctx, w.DB, id)
-	if err != nil {
-		return r, err
-	}
-	s, err := service.SiteByID(ctx, w.DB, a.SiteID)
+	var a service.Account
+	var s service.Site
+	err := w.Read(ctx, func(tx *sql.Tx) error {
+		var err error
+		a, err = service.AccountByID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		s, err = service.SiteByID(ctx, tx, a.SiteID)
+		return err
+	})
 	if err != nil {
 		return r, err
 	}

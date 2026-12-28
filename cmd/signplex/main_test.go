@@ -83,6 +83,7 @@ func TestWebProcessesShareOneDailyRunAndRecoverKey(t *testing.T) {
 	t.Setenv("SIGNPLEX_LISTEN", "127.0.0.1:0")
 	t.Setenv("SIGNPLEX_KEY_FILE", "")
 	t.Setenv("SIGNPLEX_ADMIN_TOKEN", "")
+	t.Setenv("SIGNPLEX_TRUSTED_PROXIES", "")
 	t.Setenv("SIGNPLEX_LOG_LEVEL", "WARN")
 
 	const token = "test-only-personal-token"

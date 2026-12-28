@@ -177,7 +177,7 @@ func (w Runner) batchStatus(ctx context.Context, id string, job *batchJob) (Batc
 		for runID := range pending {
 			ids = append(ids, runID)
 		}
-		live, err := readHistoryRows(ctx, w.DB, " WHERE r.id IN (?"+strings.Repeat(",?", len(ids)-1)+")", ids)
+		live, err := readHistoryRows(ctx, w.Reader(), " WHERE r.id IN (?"+strings.Repeat(",?", len(ids)-1)+")", ids)
 		if err != nil {
 			return BatchStatus{}, err
 		}

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
+	"net/url"
 	"strings"
 
 	"signplex/internal/outbound"
@@ -137,11 +137,14 @@ func (c Config) SaveProxy(ctx context.Context, id string, input ProxyInput) (Pro
 		_, err := tx.ExecContext(ctx, "UPDATE site_icons SET refresh_at=0 WHERE site_id IN (SELECT id FROM sites WHERE proxy_id=?)", id)
 		return err
 	})
+	if err == nil && id != "" {
+		c.ProxyRoutes.Invalidate(id, p.Revision)
+	}
 	return p, err
 }
 
 func (c Config) DeleteProxy(ctx context.Context, id string) error {
-	return c.Write(ctx, func(tx *sql.Tx) error {
+	err := c.Write(ctx, func(tx *sql.Tx) error {
 		var used bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sites WHERE proxy_id=?)
 			OR EXISTS(SELECT 1 FROM accounts WHERE proxy_id=?)
@@ -153,6 +156,10 @@ func (c Config) DeleteProxy(ctx context.Context, id string) error {
 		}
 		return tx.QueryRowContext(ctx, "DELETE FROM proxies WHERE id=? RETURNING id", id).Scan(&id)
 	})
+	if err == nil {
+		c.ProxyRoutes.Invalidate(id, 0)
+	}
+	return err
 }
 
 func (a Account) EffectiveProxyID(s Site) string {
@@ -170,21 +177,20 @@ func (c Config) ProxyRoute(ctx context.Context, id string) (outbound.Route, erro
 }
 
 func (c Config) savedProxyRoute(ctx context.Context, id string, expectedRevision int) (outbound.Route, error) {
-	var revision int
-	var box []byte
-	if err := c.DB.QueryRowContext(ctx, "SELECT revision,endpoint_box FROM proxies WHERE id=?", id).Scan(&revision, &box); err != nil {
-		return outbound.Route{}, err
-	}
-	if expectedRevision != 0 && revision != expectedRevision {
-		return outbound.Route{}, ErrProxyChanged
-	}
-	raw, err := c.Vault.ProxyURL(id, box)
-	if err != nil {
-		return outbound.Route{}, err
-	}
-	u, err := outbound.Parse(raw)
-	if err != nil {
-		return outbound.Route{}, err
-	}
-	return outbound.NewRoute(id+"/"+strconv.Itoa(revision), u)
+	return c.ProxyRoutes.Acquire(id, func() (int, *url.URL, error) {
+		var revision int
+		var box []byte
+		if err := c.Reader().QueryRowContext(ctx, "SELECT revision,endpoint_box FROM proxies WHERE id=?", id).Scan(&revision, &box); err != nil {
+			return 0, nil, err
+		}
+		if expectedRevision != 0 && revision != expectedRevision {
+			return 0, nil, ErrProxyChanged
+		}
+		raw, err := c.Vault.ProxyURL(id, box)
+		if err != nil {
+			return 0, nil, err
+		}
+		u, err := outbound.Parse(raw)
+		return revision, u, err
+	})
 }

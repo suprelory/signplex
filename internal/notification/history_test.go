@@ -56,6 +56,28 @@ func TestDeleteDeliveryRemovesItFromChannelSummaries(t *testing.T) {
 	}
 }
 
+func TestDeliveryPagesBreakTiesAndSkipDeletedRows(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	channel := f.channel(t, "https://receiver.invalid")
+	for _, id := range []string{"d", "b", "e", "a", "c"} {
+		f.exec(t, `INSERT INTO notification_deliveries(id,channel_id,routing_epoch,event_key,kind,state,next_attempt_at,created_at,finished_at)
+			VALUES(?,?,1,?,'batch.summary','failed',0,10,10)`, id, channel.ID, id)
+	}
+	if err := f.DeleteDelivery(ctx, "c"); err != nil {
+		t.Fatal(err)
+	}
+	for _, channelID := range []string{"", channel.ID} {
+		for i, want := range [][2]string{{"e", "d"}, {"b", "a"}} {
+			page, err := f.Deliveries(ctx, DeliveryFilter{ChannelID: channelID, Limit: 2, Offset: 2 * i})
+			if err != nil || page.Total != 4 || page.HasMore != (i == 0) || len(page.Items) != 2 ||
+				page.Items[0].ID != want[0] || page.Items[1].ID != want[1] {
+				t.Fatalf("channel %q page %d: %+v, err=%v", channelID, i, page, err)
+			}
+		}
+	}
+}
+
 func TestDeleteDeliveriesIsAtomic(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()

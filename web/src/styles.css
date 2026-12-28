@@ -1697,6 +1697,7 @@ legend,
 }
 .cron-preview {
   display: grid;
+  overflow-wrap: anywhere;
   gap: 3px;
   padding: 9px 12px;
   border-radius: var(--input-radius);

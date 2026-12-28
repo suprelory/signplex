@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -163,6 +164,54 @@ func TestAdminSessionActivityOriginAndUnprotectedMode(t *testing.T) {
 	status := readSessionStatus(t, w)
 	if !status.Authenticated || status.Protected || status.ExpiresAt != 0 || w.Header().Get("Set-Cookie") != "" || len(local.a.sessions) != 0 {
 		t.Fatal("local unprotected access must not create a managed session")
+	}
+}
+
+func TestSessionCookiePolicy(t *testing.T) {
+	runner := testRunner(t)
+	for _, tc := range []struct {
+		name, url, origin, remote string
+		proto                     []string
+		force, secure             bool
+	}{
+		{"local HTTP", "http://localhost", "", "127.0.0.1:1", nil, false, false},
+		{"TLS", "https://localhost", "", "127.0.0.1:1", []string{"http"}, false, true},
+		{"HTTPS origin", "http://localhost", "https://localhost", "127.0.0.1:1", nil, false, true},
+		{"trusted HTTPS", "http://localhost", "", "192.0.2.1:1", []string{"https"}, false, true},
+		{"trusted HTTP", "http://localhost", "", "192.0.2.1:1", []string{"http"}, false, false},
+		{"untrusted", "http://localhost", "", "192.0.2.2:1", []string{"https"}, false, false},
+		{"ambiguous", "http://localhost", "", "192.0.2.1:1", []string{"https", "http"}, false, false},
+		{"chain", "http://localhost", "", "192.0.2.1:1", []string{"https, http"}, false, false},
+		{"forced", "http://localhost", "", "127.0.0.1:1", nil, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewWithOptions(runner, "test-admin", Options{SecureCookie: tc.force, TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}})
+			var cookie *http.Cookie
+			for _, method := range []string{"POST", "DELETE"} {
+				r := httptest.NewRequest(method, tc.url+"/api/v1/session", strings.NewReader(`{"token":"test-admin"}`))
+				r.RemoteAddr = tc.remote
+				r.Header.Set("Content-Type", "application/json")
+				if tc.origin != "" {
+					r.Header.Set("Origin", tc.origin)
+				}
+				for _, proto := range tc.proto {
+					r.Header.Add("X-Forwarded-Proto", proto)
+				}
+				if cookie != nil {
+					r.AddCookie(cookie)
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				cookies := w.Result().Cookies()
+				if len(cookies) != 1 || (method == "POST" && w.Code != 200) || (method == "DELETE" && w.Code != 204) {
+					t.Fatalf("%s: status %d, cookies %d", method, w.Code, len(cookies))
+				}
+				cookie = cookies[0]
+				if cookie.Secure != tc.secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/api/v1" || (method == "DELETE") != (cookie.MaxAge < 0) {
+					t.Errorf("%s: incorrect cookie attributes", method)
+				}
+			}
+		})
 	}
 }
 

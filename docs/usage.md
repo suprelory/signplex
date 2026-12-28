@@ -72,6 +72,28 @@ New API 的余额与奖励按站点 `quota_per_unit` 换算（如 500,000 quota/
 
 ## 会话、日志与运维
 
-- **管理会话**：连续空闲 12 小时后过期，单次登录最长有效 7 天。前台点击、键盘、表单输入和手动滚动会续期（每分钟最多上报一次），自动轮询与悬停不续期。多标签页共享会话与登出状态；会话存于进程内存，服务或容器重启后需重新登录。
-- **日志排错**：默认 `WARN` 记录异常签到、回执日期冲突与验证平台错误；设为 `INFO` 可查看正常步骤，`DEBUG` 可排查重试与退避。可按 `run_id`、`account_id` 关联签到与测试记录，接口内部错误提示中的请求 ID 对应日志的 `request_id`。
+### 反向代理与管理会话
+
+本机 HTTP 直连可沿用默认设置。通过反向代理访问时设置 `SIGNPLEX_ADMIN_TOKEN`，保留浏览器发送的 `Host`，并限制后端端口的可访问范围。仅对外提供 HTTPS 时建议设置 `SIGNPLEX_SECURE_COOKIE=true`，即使代理通过 HTTP 回源且请求没有 `Origin`，登录和注销也会带上 `Secure`。这项设置不会为服务启用 TLS。
+
+`SIGNPLEX_SECURE_COOKIE=false` 为自动模式。直接 TLS、HTTPS 来源的 `Origin` 或可信直连代理传来的单一 `X-Forwarded-Proto: https` 都会启用 `Secure`。管理 Cookie 始终使用 `HttpOnly`、`SameSite=Strict` 和路径 `/api/v1`。
+
+默认按直连 IP 统计登录失败次数。要区分同一反代后的客户端，请让反代**覆盖**两个转发头，并把 SignPlex 实际看到的直连代理 IP 填入 `SIGNPLEX_TRUSTED_PROXIES`。以直接接收浏览器 HTTPS 请求的单层 Nginx 为例，可在对应的 `location` 中设置以下指令。
+
+```nginx
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+```
+
+例如，反代从本机 IPv4 回环地址连接服务时，可设 `SIGNPLEX_TRUSTED_PROXIES=127.0.0.1`。Docker 网络中直连地址可能不同。只信任由反代独占的地址，多个 IP 或 CIDR 用逗号分隔，禁止 `/0`。多层代理应先在可信边界解析客户端地址，最后一跳只发送一个 IP。未配置可信代理、地址无效或出现多值时，服务按直连 IP 计数，同一代理后的用户可能共享限额。
+
+**登录限频**　在任意 60 秒内，同一 IP 最多允许 5 次管理令牌校验失败，单进程最多允许 60 次。任一限额用完后，新登录暂时返回 HTTP 429，`Retry-After` 给出需要等待的秒数。已登录会话可继续使用，等待期间重复提交不会延长限制。多实例部署可在统一入口补充跨实例限频。
+
+**管理会话**　连续空闲 12 小时后过期，单次登录最长有效 7 天。前台点击、键盘、表单输入和手动滚动会续期（每分钟最多上报一次），自动轮询与悬停不续期。每个进程最多保留 64 个会话，成功登录时先清理过期项，仍满时淘汰最久未续期的会话。多标签页共享会话与登出状态。重启服务或容器会清空限频记录和会话，需要重新登录。
+
+### 日志与维护
+
+- **日志排错**　默认 `WARN` 记录异常签到、回执日期冲突与验证平台错误。设为 `INFO` 可查看正常步骤，`DEBUG` 可排查重试与退避。可按 `run_id`、`account_id` 关联签到与测试记录，响应头 `X-Request-ID` 对应日志的 `request_id`。
+- **访问日志**　设置 `SIGNPLEX_ACCESS_LOG=true` 可独立开启标准错误流中的 JSON 访问日志，不必调整 `SIGNPLEX_LOG_LEVEL`。每条记录包含请求 ID、方法、路由模板、状态码和耗时 `duration_ms`。访问日志不写入原始路径、查询串、请求头或正文。配置修改后重启服务，Compose 部署可运行 `docker compose up -d`。
 - **备份与升级**：备份前先停止服务，再保存数据目录与对应主密钥文件（`signplex.db` 及 `master.key`）。从旧版升级时保留原数据目录与主密钥启动即可自动迁移；若曾使用系统定时任务运行旧 CLI 版，请先停止旧定时任务。

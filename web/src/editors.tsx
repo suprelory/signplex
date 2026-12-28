@@ -1,13 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { KeyRound } from 'lucide-react'
-import { accountPath, api, clock, dailyTime, planLabel, siteKindLabels, sitePath } from './api'
+import { accountPath, api, APIError, clock, dailyTime, planLabel, siteKindLabels, sitePath } from './api'
 import type { Account, Site, SiteView } from './api'
 import { Modal } from './ui'
 import { FormEnd, useSave } from '@/components/form'
 import { PasswordInput } from '@/components/password-input'
 import { TimeZoneSelect } from '@/components/timezone-select'
-import { previewCron } from '@/lib/cron'
+import { cronSummary } from '@/lib/cron'
 import { useProxies } from '@/stores/workspace'
 import { CheckinFields, checkinConfig, PanelCredentials } from './sub2api'
 import { customHTTPConfig, CustomHTTPCredentials, CustomHTTPFields } from './custom-http'
@@ -26,6 +26,49 @@ function browserTimezone() {
   }
 }
 
+type SchedulePreview = { next_at: number; random_delay_minutes: number }
+
+function CronPreview({ cron, zone, delay }: { cron: string; zone: string; delay: number }) {
+  const [preview, setPreview] = useState<SchedulePreview | string>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = setTimeout(async () => {
+      try {
+        const input = { cron, timezone: zone, random_delay_minutes: delay }
+        const result = await api<SchedulePreview>('/schedule/preview', 'POST', input, signal)
+        if (!Number.isSafeInteger(result?.next_at) || result.random_delay_minutes !== delay) {
+          throw new Error('Invalid schedule preview')
+        }
+        if (!signal.aborted) setPreview(result)
+      } catch (error) {
+        if (signal.aborted) return
+        setPreview(error instanceof APIError && error.status === 400
+          ? error.message : '预览暂不可用，保存时将重新校验')
+      }
+    }, 250)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [cron, zone, delay])
+
+  return (
+    <div className={typeof preview === 'string' ? 'cron-preview is-invalid' : 'cron-preview'} aria-live="polite">
+      {typeof preview === 'object' ? (
+        <>
+          <strong>{cronSummary(cron)}</strong>
+          <span>
+            下次预计执行：{clock(preview.next_at, zone, 'full')}
+            {preview.random_delay_minutes > 0 && ' 至 ' + clock(preview.next_at + preview.random_delay_minutes * 60, zone, 'full')}
+            {' · '}{zone}
+          </span>
+        </>
+      ) : <strong>{preview ?? '正在预览…'}</strong>}
+    </div>
+  )
+}
+
 function PlanField({
   value,
   change,
@@ -42,7 +85,6 @@ function PlanField({
   const [mode, setMode] = useState(!value && inherited ? 'inherit' : dailyTime(value) ? 'daily' : 'cron')
   const [time, setTime] = useState(dailyTime(value) || '08:00')
   const [custom, setCustom] = useState(value || inherited || '0 8 * * *')
-  const preview = mode === 'cron' ? previewCron(custom, zone) : null
   function expression(t: string) {
     const [h, m] = t.split(':')
     return t ? Number(m) + ' ' + Number(h) + ' * * *' : ''
@@ -108,17 +150,12 @@ function PlanField({
             />
             <small>分　时　日　月　星期</small>
           </label>
-          {preview && (
-            <div className={preview.valid ? 'cron-preview' : 'cron-preview is-invalid'} aria-live="polite">
-              <strong>{preview.summary}</strong>
-              {preview.valid && preview.nextAt != null && (
-                <span>下次预计执行：{clock(preview.nextAt, zone, 'full')} · {zone}</span>
-              )}
-            </div>
+          {custom.trim() && zone && Number.isInteger(delayMinutes) && (
+            <CronPreview key={JSON.stringify([custom, zone, delayMinutes])} cron={custom} zone={zone} delay={delayMinutes} />
           )}
         </div>
       )}
-      {delayMinutes > 0 && <p className="hint">本站自动签到会随机延迟 0–{delayMinutes} 分钟。</p>}
+      {inherited && mode !== 'cron' && delayMinutes > 0 && <p className="hint">本站自动签到会随机延迟 0–{delayMinutes} 分钟。</p>}
     </fieldset>
   )
 }
@@ -153,7 +190,8 @@ export function SiteEditor({
   const [rulesChanged, setRulesChanged] = useState(false)
   const [cron, setCron] = useState(site?.default_cron ?? '0 8 * * *')
   const [zone, setZone] = useState(site?.timezone ?? 'Asia/Shanghai')
-  const localZone = browserTimezone()
+  const [delay, setDelay] = useState(String(site?.random_delay_minutes ?? 0))
+  const [localZone] = useState(browserTimezone)
   const hasAccounts = !!site?.accounts.length
   const baseURL = url.trim()
   const addressChanged = baseURL !== site?.base_url
@@ -167,7 +205,7 @@ export function SiteEditor({
         name: fields.get('name'),
         timezone: zone.trim(),
         default_cron: cron,
-        random_delay_minutes: Number(fields.get('random_delay_minutes')),
+        random_delay_minutes: Number(delay),
         ...(fields.get('proxy_id') !== (site?.proxy_id ?? '') ? { proxy_id: fields.get('proxy_id') } : {}),
         ...(addressChanged ? { base_url: baseURL } : {}),
         allow_http: fields.has('allow'),
@@ -239,7 +277,7 @@ export function SiteEditor({
             <small>签到计划和业务日期均按此时区计算。{kind === 'new-api' && '请与 New API 服务器的换日时间保持一致。'}</small>
           </div>
           <ProxySelect value={site?.proxy_id} />
-          <PlanField value={cron} change={setCron} zone={zone} />
+          <PlanField value={cron} change={setCron} zone={zone.trim()} delayMinutes={delay === '' ? NaN : Number(delay)} />
           <label className="field">
             随机延迟窗口（分钟）
             <Input
@@ -248,7 +286,8 @@ export function SiteEditor({
               required
               min={0}
               step={1}
-              defaultValue={site?.random_delay_minutes ?? 0}
+              value={delay}
+              onChange={e => setDelay(e.target.value)}
             />
             <small>填 0 按原计划执行。例如 08:20 设置 20 分钟，每个账号会独立排在 08:20 至 08:40。</small>
           </label>

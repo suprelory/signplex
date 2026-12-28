@@ -22,8 +22,8 @@ func inspectSchema(t *testing.T, db *sql.DB) schemaSnapshot {
 	t.Helper()
 	ctx := t.Context()
 	var version int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 26 {
-		t.Fatalf("user_version = %d, want 26 (err=%v)", version, err)
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
+		t.Fatalf("user_version = %d, want %d (err=%v)", version, SchemaVersion, err)
 	}
 	var integrity string
 	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
@@ -157,6 +157,7 @@ func TestSchemaEquivalenceAcrossMigrationsAndConcurrentReads(t *testing.T) {
 	defer freshStore.Close()
 	want := inspectSchema(t, freshStore.DB)
 
+	v22 := []string{schema, settingsMigration, siteIconsMigration, accountLastRunMigration, siteRandomDelayMigration, accountRemoteUserIDMigration, proxiesMigration, sub2apiMigration, anyrouterMigration, agentrouterMigration, proxyLocationsMigration, anyrouterCredentialsMigration, accountBalancesMigration, checkinBalancesMigration, newAPICheckinMigration, verificationPlatformsMigration, verificationTasksMigration, customHTTPMigration, notificationsMigration, runIDsMigration, historyCleanupMigration}
 	milestones := []struct {
 		name  string
 		steps []string
@@ -165,7 +166,8 @@ func TestSchemaEquivalenceAcrossMigrationsAndConcurrentReads(t *testing.T) {
 		{"v7_proxy_pools", []string{schema, settingsMigration, siteIconsMigration, accountLastRunMigration, siteRandomDelayMigration, accountRemoteUserIDMigration, legacyProxyPoolsMigration}},
 		{"v10_anyrouter", []string{schema, settingsMigration, siteIconsMigration, accountLastRunMigration, siteRandomDelayMigration, accountRemoteUserIDMigration, proxiesMigration, sub2apiMigration, anyrouterMigration}},
 		{"v16_newapi", []string{schema, settingsMigration, siteIconsMigration, accountLastRunMigration, siteRandomDelayMigration, accountRemoteUserIDMigration, proxiesMigration, sub2apiMigration, anyrouterMigration, agentrouterMigration, proxyLocationsMigration, anyrouterCredentialsMigration, accountBalancesMigration, checkinBalancesMigration, newAPICheckinMigration}},
-		{"v22_cleanup", []string{schema, settingsMigration, siteIconsMigration, accountLastRunMigration, siteRandomDelayMigration, accountRemoteUserIDMigration, proxiesMigration, sub2apiMigration, anyrouterMigration, agentrouterMigration, proxyLocationsMigration, anyrouterCredentialsMigration, accountBalancesMigration, checkinBalancesMigration, newAPICheckinMigration, verificationPlatformsMigration, verificationTasksMigration, customHTTPMigration, notificationsMigration, runIDsMigration, historyCleanupMigration}},
+		{"v22_cleanup", v22},
+		{"v26_notification_history", append(v22, anyrouterAccessTokenMigration, customHTTPRetriesMigration, cloudflareSolverMigration, notificationHistoryMigration)},
 	}
 
 	for _, m := range milestones {
@@ -235,7 +237,7 @@ func TestSchemaEquivalenceAcrossMigrationsAndConcurrentReads(t *testing.T) {
 		return tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version)
 	})
 	close(release)
-	if err != nil || version != 26 {
+	if err != nil || version != SchemaVersion {
 		t.Fatalf("concurrent read blocked or failed during write: version=%d, err=%v", version, err)
 	}
 	if err := <-writeDone; err != nil {

@@ -295,7 +295,7 @@ func (w Runner) priceHistoricalRewards(ctx context.Context, runs []Run) {
 				return
 			}
 			defer route.Close()
-			rate := client.Via(route).QuotaRate(ctx, location.baseURL)
+			rate := client.Via(route).HistoricalQuotaRate(ctx, location.baseURL)
 			for _, r := range group {
 				if usd := rate.RewardUSD(r.Reward); usd != nil {
 					r.RewardValue, r.RewardSource = usd, "current_rate_usd"

@@ -18,7 +18,7 @@ func (s server) siteIconHandler() http.HandlerFunc {
 	var loads singleflight.Group
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		site, err := service.SiteByID(ctx, s.runner.DB, siteID(r))
+		site, err := service.SiteByID(ctx, s.runner.Reader(), siteID(r))
 		if err != nil {
 			s.result(w, r, http.StatusOK, nil, err)
 			return
@@ -56,7 +56,7 @@ func (s server) siteIconHandler() http.HandlerFunc {
 }
 
 func (s server) cachedIcon(ctx context.Context, site service.Site) (img siteicon.Image, refreshAt int64, err error) {
-	err = s.runner.DB.QueryRowContext(ctx, `SELECT i.content_type,i.image,i.refresh_at FROM site_icons i
+	err = s.runner.Reader().QueryRowContext(ctx, `SELECT i.content_type,i.image,i.refresh_at FROM site_icons i
 		JOIN sites s ON s.id=i.site_id AND s.base_url=i.base_url WHERE s.id=? AND s.base_url=?`,
 		site.ID, site.BaseURL).Scan(&img.Type, &img.Data, &refreshAt)
 	if errors.Is(err, sql.ErrNoRows) {

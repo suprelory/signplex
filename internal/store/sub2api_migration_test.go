@@ -51,7 +51,7 @@ func TestSub2APIMigrationFromV8IsAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err = s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 26 {
+	if err = s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != SchemaVersion {
 		t.Fatal(v, err)
 	}
 	var kind string

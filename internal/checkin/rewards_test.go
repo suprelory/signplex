@@ -89,6 +89,60 @@ func TestQuotaRewardSnapshotsAndLegacyHistory(t *testing.T) {
 	}
 }
 
+func TestHistoryPageRateRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		status        int
+		source, value string
+	}{
+		{"success", http.StatusOK, "current_rate_usd", "3.500000"},
+		{"outage", http.StatusServiceUnavailable, "quota", "7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			f := setup(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/prefix/api/status" {
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+				requests.Add(1)
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, `{"success":true,"data":{"quota_per_unit":2}}`)
+			})
+			ctx := t.Context()
+			a := f.account(t, "test", "token")
+			_, err := f.DB.ExecContext(ctx, `WITH RECURSIVE n(i) AS (
+				VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<89
+			)
+			INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,reward_quota,reward_value,reward_source,created_at,updated_at)
+			SELECT ?,date(?,'-'||i||' days'),'UTC','scheduled','signed',7,
+				CASE WHEN i<30 THEN '1.000000' END,CASE WHEN i<30 THEN 'quota_usd' END,0,0 FROM n`, a.ID, today)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page := func(offset int, source, value string, calls int32) {
+				t.Helper()
+				p, err := f.HistoryPage(ctx, HistoryFilter{}, 30, offset)
+				if err != nil || len(p.Items) != 30 || requests.Load() != calls {
+					t.Fatalf("offset %d: %d rows, %d requests, %v", offset, len(p.Items), requests.Load(), err)
+				}
+				for _, r := range p.Items {
+					if r.RewardSource != source || r.RewardValue == nil || *r.RewardValue != value {
+						t.Fatalf("unexpected price for %s: %s, %v", r.Day, r.RewardSource, r.RewardValue)
+					}
+				}
+			}
+			page(0, quotaUSD, "1.000000", 0)
+			page(30, tc.source, tc.value, 1)
+			page(60, tc.source, tc.value, 1)
+			var unchanged int
+			err = f.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE reward_quota=7 AND reward_value IS NULL AND reward_source IS NULL`).Scan(&unchanged)
+			if err != nil || unchanged != 60 {
+				t.Fatalf("original unpriced receipts: %d, %v", unchanged, err)
+			}
+		})
+	}
+}
+
 func TestUnpricedQuotaStillSigns(t *testing.T) {
 	var probes atomic.Int32
 	f := setup(t, func(w http.ResponseWriter, r *http.Request) {

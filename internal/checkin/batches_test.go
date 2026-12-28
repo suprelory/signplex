@@ -78,11 +78,21 @@ func TestManualBatchOutlivesItsRequest(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the batch stopped with its request")
 	}
-	progress := waitBatch(t, f.Runner, started.ID, func(s BatchStatus) bool { return s.Accounts[0].State == "submitting" })
-	if !progress.Running || progress.Completed != 0 || progress.Accounts[0].ID != started.Accounts[0].ID {
-		t.Fatalf("progress %+v", progress)
+	// A live batch is still observable while another job owns the writer.
+	tx, err := f.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		close(release)
+		t.Fatal(err)
 	}
+	readCtx, stop := context.WithTimeout(t.Context(), 2*time.Second)
+	progress, err := f.BatchStatus(readCtx, started.ID)
+	stop()
+	tx.Rollback()
 	close(release)
+	if err != nil || !progress.Running || progress.Completed != 0 || len(progress.Accounts) != 1 ||
+		progress.Accounts[0].State != "submitting" || progress.Accounts[0].ID != started.Accounts[0].ID {
+		t.Fatalf("progress %+v, err=%v", progress, err)
+	}
 	final := waitBatch(t, f.Runner, started.ID, func(s BatchStatus) bool { return !s.Running })
 	r := final.Accounts[0]
 	if final.Error != "" || final.Completed != 1 || final.NewlySigned != 1 || final.NewQuota != 9 || r.State != "signed" || !r.NewlySigned || posts.Load() != 1 {

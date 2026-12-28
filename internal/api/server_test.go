@@ -95,6 +95,7 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 		t.Fatal("incorrect compressed session response")
 	}
 	request("GET", overview, "", "", nil, 401)
+	request("POST", "/api/v1/schedule/preview", "{}", "", nil, 401)
 	request("GET", globalSettings, "", "", nil, 401)
 	request("PUT", globalSettings, `{"user_agent":"custom"}`, "", nil, 401)
 	const platforms = "/api/v1/verification-platforms"

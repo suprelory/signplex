@@ -14,8 +14,12 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+	"signplex/internal/outbound"
 	"signplex/internal/secret"
 )
+
+// SchemaVersion is the database version after all migrations have run.
+const SchemaVersion = 27
 
 //go:embed schema.sql
 var schema string
@@ -92,11 +96,15 @@ var cloudflareSolverMigration string
 //go:embed migrations/026_notification_history.sql
 var notificationHistoryMigration string
 
+//go:embed migrations/027_history_indexes.sql
+var historyIndexesMigration string
+
 type Store struct {
-	DB     *sql.DB
-	ReadDB *sql.DB
-	Vault  *secret.Vault
-	Now    func() time.Time
+	DB          *sql.DB
+	ReadDB      *sql.DB
+	Vault       *secret.Vault
+	Now         func() time.Time
+	ProxyRoutes outbound.RoutePool
 }
 
 func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, error) {
@@ -299,6 +307,11 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 		}
 		fallthrough
 	case 26:
+		if _, err = tx.ExecContext(ctx, historyIndexesMigration); err != nil {
+			return nil, err
+		}
+		fallthrough
+	case SchemaVersion:
 	default:
 		return nil, fmt.Errorf("未支持的数据库版本 %d", version)
 	}
@@ -330,6 +343,7 @@ func (s *Store) Close() error {
 	if s == nil {
 		return nil
 	}
+	s.ProxyRoutes.Close()
 	var err error
 	if s.ReadDB != nil {
 		err = errors.Join(err, s.ReadDB.Close())

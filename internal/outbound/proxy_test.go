@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,23 @@ func TestParseProxy(t *testing.T) {
 			t.Errorf("accepted %q", raw)
 		}
 	}
+}
+
+func reusedProxyRoute(t *testing.T, u *url.URL) Route {
+	t.Helper()
+	var pool RoutePool
+	t.Cleanup(pool.Close)
+	resolve := func() (int, *url.URL, error) { return 1, u, nil }
+	r, err := pool.Acquire("test", resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	next, err := pool.Acquire("test", resolve)
+	if err != nil || r.Transport != next.Transport {
+		t.Fatal("same revision failed to reuse transport", err)
+	}
+	return next
 }
 
 func TestForwardAndConnectProxies(t *testing.T) {
@@ -89,10 +107,7 @@ func TestForwardAndConnectProxies(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			route, err := NewRoute("test", u)
-			if err != nil {
-				t.Fatal(err)
-			}
+			route := reusedProxyRoute(t, u)
 			defer route.Close()
 			roots := x509.NewCertPool()
 			roots.AddCert(origin.Certificate())
@@ -141,10 +156,7 @@ func TestSOCKSDNSAndAuthentication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			route, err := NewRoute("test", u)
-			if err != nil {
-				t.Fatal(err)
-			}
+			route := reusedProxyRoute(t, u)
 			defer route.Close()
 			client := http.Client{Transport: route.Transport, Timeout: 4 * time.Second}
 			resp, failure := ProbeGET(t.Context(), &client, "http://"+host+"/api/status", "Diagnostic-Test")

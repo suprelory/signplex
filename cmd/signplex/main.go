@@ -35,12 +35,15 @@ const usage = `SignPlex · 自动签到管理面板
   signplex version  显示版本
 
 默认访问 http://127.0.0.1:8080
-SIGNPLEX_LISTEN       监听地址，默认 127.0.0.1:8080
-SIGNPLEX_ADMIN_TOKEN  管理令牌，非回环监听时必填
-SIGNPLEX_DATA_DIR     SQLite 和主密钥的数据目录
-SIGNPLEX_KEY_FILE     独立的主密钥路径
-SIGNPLEX_LOG_LEVEL    日志级别，默认 WARN
-SIGNPLEX_UPDATE_CHECK 自动检查版本更新，默认 true`
+SIGNPLEX_LISTEN           监听地址，默认 127.0.0.1:8080
+SIGNPLEX_ADMIN_TOKEN      管理令牌，非回环监听或配置可信反代时必填
+SIGNPLEX_TRUSTED_PROXIES  可信反向代理的 IP 或 CIDR，逗号分隔，默认不信任
+SIGNPLEX_SECURE_COOKIE    强制管理会话 Cookie 使用 Secure，默认 false
+SIGNPLEX_DATA_DIR         SQLite 和主密钥的数据目录
+SIGNPLEX_KEY_FILE         独立的主密钥路径
+SIGNPLEX_LOG_LEVEL        日志级别，默认 WARN
+SIGNPLEX_ACCESS_LOG       独立输出 HTTP 访问日志，默认 false
+SIGNPLEX_UPDATE_CHECK     自动检查版本更新，默认 true`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -103,6 +106,13 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	httpOpts, err := httpOptions(stderr)
+	if err != nil {
+		return err
+	}
+	if len(httpOpts.TrustedProxies) > 0 && token == "" {
+		return errors.New("使用可信反向代理需要设置 SIGNPLEX_ADMIN_TOKEN")
+	}
 	db, err := store.Open(ctx, dir, os.Getenv("SIGNPLEX_KEY_FILE"), true)
 	if err != nil {
 		return err
@@ -129,7 +139,11 @@ func serve(ctx context.Context, out, stderr io.Writer) error {
 		Client:  newapi.New(nil, config.UserAgent),
 		Batches: checkin.NewBatches(lifetime),
 	}
-	srv := &http.Server{Handler: api.New(runner, token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return lifetime }}
+	srv := &http.Server{
+		Handler:           api.NewWithOptions(runner, token, httpOpts),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return lifetime },
+	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	scheduled := make(chan struct{})

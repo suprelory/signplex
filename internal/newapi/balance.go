@@ -75,29 +75,79 @@ func (rate QuotaRate) RewardUSD(quota *int64) *string {
 type cachedQuotaRate struct {
 	QuotaRate
 	expiresAt time.Time
+	timer     *time.Timer
+}
+
+func (cache *rateCache) storeRate(key string, rate QuotaRate, ttl time.Duration) {
+	entry := cachedQuotaRate{QuotaRate: rate, expiresAt: time.Now().Add(ttl)}
+	// singleflight serializes writers for this key. A failed live refresh
+	// must not shorten an outstanding Retry-After for historical lookups.
+	if value, ok := cache.quotaRates.Load(key); ok {
+		previous := value.(cachedQuotaRate)
+		if rate.perUSD == nil && !entry.expiresAt.After(previous.expiresAt) {
+			return
+		}
+		previous.timer.Stop()
+	}
+	// A proxy revision or deployment path may never be looked up again.
+	entry.timer = time.AfterFunc(ttl, func() {
+		if value, ok := cache.quotaRates.Load(key); ok && !time.Now().Before(value.(cachedQuotaRate).expiresAt) {
+			cache.quotaRates.CompareAndDelete(key, value)
+		}
+	})
+	cache.quotaRates.Store(key, entry)
 }
 
 func (c *Client) QuotaRate(ctx context.Context, base string) QuotaRate {
-	key := c.routeKey + "\x00" + base
+	return c.quotaRate(ctx, base, false)
+}
+
+// HistoricalQuotaRate can fall back to raw quota during a transient outage.
+// Live balance and receipt lookups share successful results but can retry sooner.
+func (c *Client) HistoricalQuotaRate(ctx context.Context, base string) QuotaRate {
+	return c.quotaRate(ctx, base, true)
+}
+
+const historyRateBackoff = 10 * time.Second
+
+func (c *Client) quotaRate(ctx context.Context, base string, history bool) QuotaRate {
+	if ctx.Err() != nil {
+		return QuotaRate{}
+	}
+	key := c.route.Key + "\x00" + base
+	cached := func() (QuotaRate, bool) {
+		value, ok := c.quotaRates.Load(key)
+		if !ok {
+			return QuotaRate{}, false
+		}
+		entry := value.(cachedQuotaRate)
+		return entry.QuotaRate, (history || entry.perUSD != nil) && time.Now().Before(entry.expiresAt)
+	}
+	if rate, ok := cached(); ok {
+		return rate
+	}
 	lookup := c.rateLoads.DoChan(key, func() (any, error) {
-		if cached, ok := c.quotaRates.Load(key); ok {
-			if rate := cached.(cachedQuotaRate); time.Now().Before(rate.expiresAt) {
-				return rate.QuotaRate, nil
-			}
+		if rate, ok := cached(); ok {
+			return rate, nil
 		}
 		// Several accounts share the public rate, even if one request is canceled.
+		release := c.route.Hold()
+		defer release()
 		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.http.Timeout)
 		defer cancel()
 		var status struct {
 			QuotaPerUnit json.RawMessage `json:"quota_per_unit"`
 		}
-		_, failure := c.request(shared, http.MethodGet, base+"/api/status", Credentials{}, &status)
+		_, failure := c.request(shared, http.MethodGet, base+CapabilitiesPath, Credentials{}, &status)
 		if failure != nil {
+			if failure.Temporary() && failure.Network.Cause != "canceled" {
+				c.storeRate(key, QuotaRate{}, max(historyRateBackoff, failure.RetryAfter))
+			}
 			return QuotaRate{}, failure
 		}
 		rate := parseQuotaRate(status.QuotaPerUnit)
 		if rate.perUSD != nil {
-			c.quotaRates.Store(key, cachedQuotaRate{rate, time.Now().Add(time.Minute)})
+			c.storeRate(key, rate, time.Minute)
 		}
 		return rate, nil
 	})
