@@ -17,7 +17,7 @@ func solverServer(t *testing.T, handler http.HandlerFunc) Platform {
 	s := httptest.NewServer(handler)
 	t.Cleanup(s.Close)
 	// A trailing slash in the saved address must not double the separator.
-	return Platform{Provider: CloudflareSolver, BaseURL: s.URL + "/solver/", Key: "solver-secret"}
+	return testPlatform(t, CloudflareSolver, "solver-secret", s.URL+"/solver/")
 }
 
 func TestParseBaseURL(t *testing.T) {
@@ -171,7 +171,7 @@ func TestCloudflareSolverTimeoutFenceAndAddress(t *testing.T) {
 	}
 	// The validate phase ends before the first request is built.
 	for _, address := range []string{"", "ftp://solver.example", "http://user:pass@solver.example"} {
-		p := Platform{Provider: CloudflareSolver, BaseURL: address, Key: "solver-secret"}
+		p := testPlatform(t, CloudflareSolver, "solver-secret", address)
 		if _, o := c.Solve(t.Context(), p, challenge, nil); o.Code != "invalid_url" || o.Phase != "validate" {
 			t.Fatal("used an invalid address", address, o)
 		}
@@ -240,11 +240,11 @@ func TestCloudflareSolverConnectionCheck(t *testing.T) {
 	}
 	s := httptest.NewServer(http.NotFoundHandler())
 	s.Close()
-	p := Platform{Provider: CloudflareSolver, BaseURL: s.URL, Key: "solver-secret"}
+	p := testPlatform(t, CloudflareSolver, "solver-secret", s.URL)
 	if o := (TaskClient{UserAgent: taskUA}).CheckConnection(t.Context(), p); o.Code != "network" || o.Phase != "health" || o.NetworkCause == "" {
 		t.Fatal("unreachable address", o)
 	}
-	for _, p := range []Platform{{Provider: PigeonW, Key: "key"}, {Provider: CloudflareSolver, BaseURL: "solver:3000", Key: "key"}} {
+	for _, p := range []Platform{{}, testPlatform(t, CloudflareSolver, "key", "solver:3000")} {
 		if o := (TaskClient{UserAgent: taskUA}).CheckConnection(t.Context(), p); o.Phase != "validate" || o.Code == "ok" {
 			t.Fatal("checked an unsupported configuration", o)
 		}

@@ -3,36 +3,23 @@ package verification
 import (
 	"context"
 	"crypto/rand"
-	"net/http"
 	"net/url"
 	"strings"
 )
 
-// Platform is one provider's saved configuration. Key is a secret: never log
-// it or return it in an API response.
+// Platform is private to a single execution.
 type Platform struct {
-	Provider string
-	BaseURL  string // Cloudflare Solver address; hosted providers use fixed hosts.
-	Key      string
+	Name    string  `json:"name"`
+	BaseURL string  `json:"base_url"`
+	Config  *Config `json:"config"`
+	Key     string  `json:"-"`
 }
 
-func (p Platform) endpoint(path string) string {
-	switch p.Provider {
-	case PigeonW:
-		return "https://cloudflare.pigeonw.com" + path
-	case SolverQ:
-		return "https://solver.000.moe" + path
-	}
-	return p.BaseURL + path
-}
-
-// ParseBaseURL normalizes a Cloudflare Solver address: http or https with an
-// optional path prefix, without trailing slashes, credentials, query or
-// fragment. Private, loopback and container hostnames stay allowed because
-// the administrator chooses where the self-hosted service runs.
+// Private and container hosts are valid self-hosted deployments. Credentials,
+// queries and fragments never belong in a base address.
 func ParseBaseURL(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || len(raw) > 2048 || strings.ContainsAny(raw, "?#") || strings.IndexFunc(raw, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
+	if raw == "" || len(raw) > 2048 || strings.ContainsAny(raw, "?#\\") || strings.IndexFunc(raw, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0 {
 		return "", false
 	}
 	u, err := url.Parse(raw)
@@ -42,11 +29,10 @@ func ParseBaseURL(raw string) (string, bool) {
 	return u.Scheme + "://" + u.Host + strings.TrimRight(u.EscapedPath(), "/"), true
 }
 
-// CheckConnection tests a Cloudflare Solver without creating a task. It reads
-// the public health endpoint, then polls a random task ID that cannot exist:
-// the Solver answers ERROR_WRONG_CAPTCHA_ID only after accepting the key.
+// CheckConnection uses only the configured read-only checks. The second
+// request is optional and runs only after the first succeeds.
 func (c TaskClient) CheckConnection(ctx context.Context, p Platform) Outcome {
-	if p.Provider != CloudflareSolver {
+	if p.Config == nil || p.Config.Test.Mode != "custom" || p.Config.Test.Request == nil {
 		return Outcome{Code: "unknown_provider", Phase: "validate"}
 	}
 	base, ok := ParseBaseURL(p.BaseURL)
@@ -54,22 +40,13 @@ func (c TaskClient) CheckConnection(ctx context.Context, p Platform) Outcome {
 		return Outcome{Code: "invalid_url", Phase: "validate"}
 	}
 	p.BaseURL = base
-	// Send the key only after the address answers like a Solver.
-	health, o := c.request(ctx, Platform{Provider: p.Provider, BaseURL: base}, http.MethodGet, p.endpoint("/health"), nil, nil)
+	test := p.Config.Test
+	_, o := c.request(ctx, p, *test.Request, "health", nil, nil)
 	o.Phase = "health"
-	if o.Code == "ok" && health.Status != "ok" {
-		o.Code = "invalid_response"
-	}
-	if o.Code != "ok" {
+	if o.Code != "ok" || test.Verify == nil {
 		return o
 	}
-	reply, o := c.request(ctx, p, http.MethodGet, p.endpoint("/result?"+url.Values{"id": {"signplex-probe-" + rand.Text()}}.Encode()), nil, nil)
+	_, o = c.request(ctx, p, *test.Verify, "auth", map[string]string{"task_id": "signplex-probe-" + rand.Text()}, nil)
 	o.Phase = "auth"
-	if o.HTTP == http.StatusOK && reply.ErrorCode == "ERROR_WRONG_CAPTCHA_ID" {
-		return Outcome{Code: "ok", HTTP: o.HTTP, Phase: o.Phase}
-	}
-	if o.Code == "ok" {
-		o.Code = "invalid_response" // A random ID cannot be a pending or finished task.
-	}
 	return o
 }

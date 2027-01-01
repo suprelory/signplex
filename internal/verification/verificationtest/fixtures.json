@@ -1,0 +1,214 @@
+[
+  {
+    "provider": "cloudflare-solver",
+    "name": "Cloudflare Solver",
+    "base_url": "",
+    "config": {
+      "task_id_field": "taskId",
+      "status_field": "status",
+      "pending": "processing",
+      "ready": "ready",
+      "result_field": "solution.token",
+      "user_agent_field": "solution.userAgent",
+      "error_field": "errorCode",
+      "interval": 1,
+      "create": {
+        "method": "GET",
+        "path": "/turnstile",
+        "auth": "bearer",
+        "query": {
+          "url": "{{page_url}}",
+          "sitekey": "{{site_key}}",
+          "action": "{{action}}",
+          "cdata": "{{cdata}}",
+          "timeout": "{{timeout}}"
+        },
+        "success": {
+          "field": "errorId",
+          "value": 0
+        }
+      },
+      "poll": {
+        "method": "GET",
+        "path": "/result",
+        "auth": "bearer",
+        "query": {
+          "id": "{{task_id}}"
+        },
+        "success": {
+          "field": "errorId",
+          "value": 0
+        }
+      },
+      "test": {
+        "mode": "custom",
+        "request": {
+          "method": "GET",
+          "path": "/health",
+          "auth": "none",
+          "success": {
+            "field": "status",
+            "value": "ok"
+          }
+        },
+        "verify": {
+          "method": "GET",
+          "path": "/result",
+          "auth": "bearer",
+          "query": {
+            "id": "{{task_id}}"
+          },
+          "success": {
+            "field": "errorCode",
+            "value": "ERROR_WRONG_CAPTCHA_ID"
+          }
+        }
+      },
+      "errors": {
+        "200:ERROR_WRONG_PAGEURL": "invalid_task"
+      }
+    }
+  },
+  {
+    "provider": "pigeonw",
+    "name": "PigeonW",
+    "base_url": "https://cloudflare.pigeonw.com",
+    "config": {
+      "task_id_field": "taskId",
+      "status_field": "status",
+      "pending": "processing",
+      "ready": "ready",
+      "result_field": "solution.token",
+      "user_agent_field": "solution.userAgent",
+      "error_field": "errorCode",
+      "interval": 1,
+      "create": {
+        "method": "GET",
+        "path": "/turnstile",
+        "auth": "bearer",
+        "query": {
+          "url": "{{page_url}}",
+          "sitekey": "{{site_key}}",
+          "action": "{{action}}",
+          "cdata": "{{cdata}}"
+        },
+        "success": {
+          "field": "errorId",
+          "value": 0
+        }
+      },
+      "poll": {
+        "method": "GET",
+        "path": "/result",
+        "auth": "bearer",
+        "query": {
+          "id": "{{task_id}}"
+        },
+        "success": {
+          "field": "errorId",
+          "value": 0
+        }
+      },
+      "allow_pending_without_success": true,
+      "balance": {
+        "request": {
+          "method": "GET",
+          "path": "/balance",
+          "auth": "bearer",
+          "success": {
+            "field": "errorId",
+            "value": 0
+          }
+        },
+        "field": "balance"
+      },
+      "test": {
+        "mode": "balance"
+      },
+      "errors": {
+        "200:ERROR_WRONG_PAGEURL": "invalid_task",
+        "200:ERROR_WRONG_CAPTCHA_ID": "task_not_found",
+        "200:ERROR_PROXY_REQUIRED": "proxy_required",
+        "200:ERROR_CF_CLEARANCE_FAILED": "clearance_failed",
+        "200:ERROR_TIMEOUT": "platform_timeout",
+        "429:ERROR_DAILY_LIMIT": "daily_limit",
+        "429:ERROR_RATE_LIMIT": "rpm_limit",
+        "429:ERROR_CONCURRENCY_LIMIT": "concurrency_limit",
+        "ERROR_KEY_DENIED_ACCESS": "account_disabled",
+        "ERROR_ACCOUNT_EXPIRED": "account_expired",
+        "ERROR_SERVICE_UNAVAILABLE": "platform_unavailable"
+      }
+    }
+  },
+  {
+    "provider": "solverq",
+    "name": "SolverQ",
+    "base_url": "https://solver.000.moe",
+    "config": {
+      "task_id_field": "taskId",
+      "status_field": "status",
+      "pending": "processing",
+      "ready": "ready",
+      "result_field": "solution.token",
+      "user_agent_field": "solution.userAgent",
+      "error_field": "errorCode",
+      "interval": 3,
+      "create": {
+        "method": "POST",
+        "path": "/createTask",
+        "auth": "json",
+        "key_field": "clientKey",
+        "json": {
+          "task": {
+            "type": "TurnstileTaskProxyless",
+            "websiteURL": "{{page_url}}",
+            "websiteKey": "{{site_key}}",
+            "metadata": {
+              "action": "{{action}}",
+              "cdata": "{{cdata}}"
+            }
+          }
+        },
+        "success": {
+          "field": "errorId",
+          "value": 0
+        }
+      },
+      "poll": {
+        "method": "POST",
+        "path": "/getTaskResult",
+        "auth": "json",
+        "key_field": "clientKey",
+        "json": {
+          "taskId": "{{task_id}}"
+        },
+        "success": {
+          "field": "errorId",
+          "value": 0
+        }
+      },
+      "balance": {
+        "request": {
+          "method": "POST",
+          "path": "/getBalance",
+          "auth": "json",
+          "key_field": "clientKey",
+          "success": {
+            "field": "errorId",
+            "value": 0
+          }
+        },
+        "field": "balance"
+      },
+      "test": {
+        "mode": "balance"
+      },
+      "errors": {
+        "200:ERROR_TOO_MUCH_REQUESTS": "site_failure_limit",
+        "429:ERROR_TOO_MUCH_REQUESTS": "site_failure_limit",
+        "200:ERROR_TASKID_INVALID": "task_expired",
+        "ERROR_SERVICE_UNAVALIABLE": "platform_unavailable"
+      }
+    }
+  }
+]

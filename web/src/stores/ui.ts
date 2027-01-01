@@ -25,6 +25,7 @@ export interface Confirmation {
   title: string
   description: string
   actionLabel: string
+  refreshWorkspace?: boolean
   restoreFocus?: (event: Event) => void
   work: () => Promise<void>
 }
@@ -51,6 +52,7 @@ type WithLock = (resource: string, work: () => Promise<void>, operation?: Operat
 export interface Controls {
   open: (dialog: DialogState) => void
   busy: Busy
+  withLock: WithLock
   act: WithLock
   notify: (text: string, error?: boolean) => void
   confirm: (request: Confirmation) => void
@@ -60,7 +62,6 @@ export interface Controls {
 }
 
 interface UIState extends Controls {
-  withLock: WithLock
   dialog: DialogState | null
   confirmation: Confirmation | null
   batches: ReadonlyMap<string, Batch>
@@ -184,5 +185,6 @@ export const useUIStore = create<UIState>()((set, get) => {
 })
 
 export function useControls(): Controls {
-  return useUIStore(useShallow(({ open, busy, act, notify, confirm, navigate, follow }) => ({ open, busy, act, notify, confirm, navigate, follow })))
+  return useUIStore(useShallow(({ open, busy, withLock, act, notify, confirm, navigate, follow }) =>
+    ({ open, busy, withLock, act, notify, confirm, navigate, follow })))
 }

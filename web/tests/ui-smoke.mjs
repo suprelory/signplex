@@ -10,6 +10,7 @@ import { checkLists } from './ui-lists.mjs'
 import { checkAlignment } from './ui-alignment.mjs'
 import { checkChunkLoading } from './ui-chunk-loading.mjs'
 import { checkSettings } from './ui-settings.mjs'
+import { checkVerification } from './ui-verification.mjs'
 import { checkAnyRouter } from './ui-anyrouter.mjs'
 import { checkDarkMode } from './ui-dark-mode.mjs'
 import { checkCustomHTTP } from './ui-custom-http.mjs'
@@ -396,6 +397,7 @@ try {
   await checkAlignment(browser, baseURL)
   await checkChunkLoading(browser, baseURL, adminToken)
   await checkSettings(browser, baseURL, adminToken)
+  await checkVerification(browser, baseURL, adminToken)
   await checkAnyRouter(browser, baseURL, adminToken)
   await checkCustomHTTP(browser, baseURL, adminToken)
   await checkSessionActivity(browser, baseURL, adminToken)

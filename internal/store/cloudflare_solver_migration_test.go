@@ -9,7 +9,7 @@ import (
 	"signplex/internal/secret"
 )
 
-func TestCloudflareSolverUpgradePreservesPlatformsAndTasks(t *testing.T) {
+func TestVerificationUpgradeStartsEmptyAndPreservesTasks(t *testing.T) {
 	dir := t.TempDir()
 	vault, err := secret.Open(filepath.Join(dir, "master.key"), true)
 	if err != nil {
@@ -46,38 +46,32 @@ func TestCloudflareSolverUpgradePreservesPlatformsAndTasks(t *testing.T) {
 	if err := db.DB.QueryRow("PRAGMA user_version").Scan(&n); err != nil || n != SchemaVersion {
 		t.Fatal(n, err)
 	}
-	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM verification_platforms WHERE provider='pigeonw' AND enabled=1 AND api_key_box=X'1234' AND revision=7 AND probe_seq=3
-		AND snapshot='{"balance":"1"}' AND observed_at=5 AND tested_at=6 AND last_result='ok' AND last_http=200 AND base_url=''`).Scan(&n); err != nil || n != 1 {
-		t.Fatal("PigeonW configuration lost", n, err)
+	if err := db.DB.QueryRow("SELECT COUNT(*) FROM verification_platforms").Scan(&n); err != nil || n != 0 {
+		t.Fatal("unexpected initial platforms", n, err)
 	}
-	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM verification_platforms WHERE provider IN ('solverq','cloudflare-solver') AND enabled=0
-		AND api_key_box IS NULL AND revision=1 AND snapshot IS NULL AND base_url=''`).Scan(&n); err != nil || n != 2 {
-		t.Fatal("new platform is not disabled and empty", n, err)
-	}
-	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM verification_tasks WHERE (id=8 AND provider='pigeonw' AND finished_at=11 AND result_code='insufficient_balance')
-		OR (id=9 AND provider='solverq' AND started_at=12 AND result_code='ok' AND http_status=200)`).Scan(&n); err != nil || n != 2 {
+	if err := db.DB.QueryRow(`SELECT COUNT(*) FROM verification_tasks WHERE platform_name=provider AND (
+		(id=8 AND provider='pigeonw' AND finished_at=11 AND result_code='insufficient_balance')
+		OR (id=9 AND provider='solverq' AND started_at=12 AND result_code='ok' AND http_status=200))`).Scan(&n); err != nil || n != 2 {
 		t.Fatal("verification history lost", n, err)
 	}
 	if err := db.DB.QueryRow("SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name='verification_tasks_by_run' AND tbl_name='verification_tasks'").Scan(&n); err != nil || n != 1 {
 		t.Fatal("history index missing", n, err)
 	}
-	if _, err := db.DB.Exec("INSERT INTO verification_tasks(run_id,provider,started_at) VALUES(4,'cloudflare-solver',20)"); err != nil {
+	if _, err := db.DB.Exec("INSERT INTO verification_tasks(run_id,provider,platform_name,started_at) VALUES(4,'custom-id','自定义平台',20)"); err != nil {
 		t.Fatal("new provider rejected in history", err)
 	}
 	for _, q := range []string{
-		"INSERT INTO verification_tasks(run_id,provider,started_at) VALUES(4,'other',20)",
-		"INSERT INTO verification_tasks(run_id,provider,started_at) VALUES(99,'pigeonw',20)",
+		"INSERT INTO verification_tasks(run_id,provider,platform_name,started_at) VALUES(4,'','测试',20)",
+		"INSERT INTO verification_tasks(run_id,provider,platform_name,started_at) VALUES(4,'custom-id','',20)",
+		"INSERT INTO verification_tasks(run_id,provider,platform_name,started_at) VALUES(99,'custom-id','测试',20)",
 		"INSERT INTO verification_platforms(provider) VALUES('other')",
-		"UPDATE verification_platforms SET base_url='https://cloudflare.pigeonw.com' WHERE provider='pigeonw'",
-		"UPDATE verification_platforms SET enabled=1,api_key_box=X'1234' WHERE provider='cloudflare-solver'",
+		"INSERT INTO verification_platforms(provider,name,config,sort_order) VALUES('a','x','invalid',0)",
+		"INSERT INTO verification_platforms(provider,name,config,sort_order,enabled) VALUES('b','x','{}',1,1)",
 		"DELETE FROM runs WHERE id=4",
 	} {
 		if _, err := db.DB.Exec(q); err == nil {
 			t.Fatal("constraint not enforced:", q)
 		}
-	}
-	if _, err := db.DB.Exec("UPDATE verification_platforms SET enabled=1,api_key_box=X'1234',base_url='http://solver.internal:3000' WHERE provider='cloudflare-solver'"); err != nil {
-		t.Fatal("complete Cloudflare Solver configuration rejected", err)
 	}
 	rows, err := db.DB.Query("PRAGMA foreign_key_check")
 	if err != nil {

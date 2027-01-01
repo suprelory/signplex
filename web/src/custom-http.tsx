@@ -4,51 +4,18 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Checkbox } from '@/components/ui/checkbox'
-import type { AmountFormat, CustomHTTPConfig, HTTPRequestConfig, ResponseRule, Scalar } from './api'
+import { PairFields, RuleFields } from '@/components/http-fields'
+import type { AmountFormat, CustomHTTPConfig, HTTPRequestConfig, ResponseRule } from './api'
+import { pairs, readObject, rule, scalar, text } from '@/lib/http-form'
 
-const text = (f: FormData, key: string) => String(f.get(key) ?? '').trim()
 const exampleRule: ResponseRule = { field: 'success', value: true }
 
-function scalar(f: FormData, key: string): Scalar {
-  try {
-    const v: unknown = JSON.parse(text(f, key))
-    if (typeof v === 'boolean' || typeof v === 'string' || typeof v === 'number' && Number.isFinite(v) && (!Number.isInteger(v) || Number.isSafeInteger(v))) return v
-  } catch { /* The caller receives a field-specific validation message. */ }
-  throw new Error('匹配值应为 JSON 布尔值、数字或双引号字符串')
-}
-function rule(f: FormData, key: string, required = false): ResponseRule | undefined {
-  const field = text(f, key + '_field')
-  if (!field && !required) return undefined
-  if (!field) throw new Error('请填写成功条件字段')
-  return { field, value: scalar(f, key + '_value') }
-}
-function pairs(f: FormData, key: string): Record<string, string> {
-  const names = f.getAll(key + '_key').map(String)
-  const values = f.getAll(key + '_value').map(String)
-  const result: Record<string, string> = Object.create(null)
-  names.forEach((name, i) => {
-    name = name.trim()
-    if (!name && !values[i]) return
-    if (!name || Object.hasOwn(result, name)) throw new Error('参数名称不能为空或重复')
-    result[name] = values[i]
-  })
-  return result
-}
 function request(f: FormData, key: string, submit: boolean): HTTPRequestConfig {
   const method = submit && text(f, key + '_method') === 'POST' ? 'POST' : 'GET'
   const body = method === 'GET' ? 'none' : text(f, key + '_body') || 'none'
   const result: HTTPRequestConfig = { method, path: text(f, key + '_path'), headers: pairs(f, key + '_headers'), query: pairs(f, key + '_query'), body_type: body as HTTPRequestConfig['body_type'] }
   if (body === 'form') result.form = pairs(f, key + '_form')
-  if (body === 'json') {
-    try {
-      const value: unknown = JSON.parse(text(f, key + '_json'), (_key, value: unknown) => {
-        if (typeof value === 'number' && (!Number.isFinite(value) || Number.isInteger(value) && !Number.isSafeInteger(value))) throw new Error('unsafe_number')
-        return value
-      })
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error()
-      result.json = value as Record<string, unknown>
-    } catch (err) { throw new Error(err instanceof Error && err.message === 'unsafe_number' ? 'JSON 中的数字超出浏览器可精确处理的范围，请将大整数填写为字符串' : '签到 JSON 请求体应为有效的对象') }
-  }
+  if (body === 'json') result.json = readObject(text(f, key + '_json'), '签到请求体')
   return result
 }
 function amount(f: FormData, key: string): AmountFormat {
@@ -81,24 +48,6 @@ export function customHTTPConfig(f: FormData): CustomHTTPConfig {
   return result
 }
 
-function PairFields({ name, title, values }: { name: string; title: string; values?: Record<string, string> }) {
-  const [rows, setRows] = useState(() => Object.entries(values ?? {}).map(([key, value], id) => ({ id, key, value })))
-  const [next, setNext] = useState(rows.length)
-  return <div className="custom-pairs"><strong>{title}</strong>
-    {rows.map(row => <div className="custom-pair" key={row.id}>
-      <Input aria-label={title + '名称'} name={name + '_key'} placeholder="名称" value={row.key} onChange={e => setRows(rows.map(r => r.id === row.id ? { ...r, key: e.target.value } : r))} spellCheck={false} />
-      <Input aria-label={title + '值'} name={name + '_value'} placeholder="固定值或 {{credentials.token}}" value={row.value} onChange={e => setRows(rows.map(r => r.id === row.id ? { ...r, value: e.target.value } : r))} spellCheck={false} />
-      <Button type="button" variant="ghost" size="inline" aria-label={'移除' + title} onClick={() => setRows(rows.filter(r => r.id !== row.id))}>移除</Button>
-    </div>)}
-    <Button type="button" variant="ghost" size="inline" onClick={() => { setRows([...rows, { id: next, key: '', value: '' }]); setNext(next + 1) }}>添加{title}</Button>
-  </div>
-}
-function RuleFields({ name, title, value, required = false }: { name: string; title: string; value?: ResponseRule; required?: boolean }) {
-  return <div className="rule-pair">
-    <label className="field">{title}字段<Input name={name + '_field'} required={required} defaultValue={value?.field} placeholder={required ? 'success' : '留空不启用'} spellCheck={false} /></label>
-    <label className="field">匹配值<Input name={name + '_value'} required={required} defaultValue={value ? JSON.stringify(value.value) : ''} placeholder="true、0 或双引号字符串" spellCheck={false} /></label>
-  </div>
-}
 function RequestFields({ name, value, submit = false }: { name: string; value?: HTTPRequestConfig; submit?: boolean }) {
   const [method, setMethod] = useState(value?.method ?? (submit ? 'POST' : 'GET'))
   const [body, setBody] = useState(value?.body_type ?? 'none')

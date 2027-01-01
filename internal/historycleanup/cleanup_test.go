@@ -124,7 +124,7 @@ func (f *fixture) run(t *testing.T, a service.Account, day, zone, state string) 
 		t.Fatal(err)
 	}
 	f.exec(t, `INSERT INTO attempts(run_id,step,credential_version,started_at,finished_at) VALUES(?,'status',1,1,2)`, id)
-	f.exec(t, `INSERT INTO verification_tasks(run_id,provider,started_at,finished_at,result_code) VALUES(?,'pigeonw',1,2,'solved')`, id)
+	f.exec(t, `INSERT INTO verification_tasks(run_id,provider,platform_name,started_at,finished_at,result_code) VALUES(?,'pigeonw','PigeonW',1,2,'solved')`, id)
 	return id
 }
 func (f *fixture) preview(t *testing.T, scope Scope) Job {
@@ -431,7 +431,7 @@ func TestCleanupFailureRollsBackBatchAndReportsPartialProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.exec(t, `INSERT INTO attempts(run_id,step,credential_version,started_at,finished_at) SELECT id,'status',1,1,2 FROM runs`)
-	f.exec(t, `INSERT INTO verification_tasks(run_id,provider,started_at,finished_at) SELECT id,'pigeonw',1,2 FROM runs`)
+	f.exec(t, `INSERT INTO verification_tasks(run_id,provider,platform_name,started_at,finished_at) SELECT id,'pigeonw','PigeonW',1,2 FROM runs`)
 	j := f.preview(t, Scope{OlderThanDays: 30})
 	f.start(t, j)
 	f.exec(t, fmt.Sprintf(`CREATE TRIGGER reject_cleanup BEFORE DELETE ON runs WHEN OLD.id>%d BEGIN SELECT RAISE(ABORT,'test fault'); END`, batchSize))

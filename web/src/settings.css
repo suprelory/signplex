@@ -4,7 +4,6 @@
 .settings-section { display: grid; gap: 24px; }
 .settings-page .panel { margin: 0; overflow: hidden; }
 .settings-page .panel-heading { padding: 24px; align-items: flex-start; }
-.settings-page h2 { font-size: var(--text-base); }
 .settings-form { display: grid; gap: 24px; padding: 24px; }
 .settings-page .field { min-width: 0; gap: 10px; font-size: var(--text-sm); }
 .settings-page .hint, .settings-page .field small { font-size: var(--text-ui); line-height: 1.65; }
@@ -15,14 +14,12 @@
 .settings-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-top: 1px solid var(--border); padding-top: 20px; }
 .settings-unsaved { font-size: var(--text-ui); color: var(--foreground); }
 .settings-details { border-top: 1px solid var(--border); padding-top: 12px; }
-.settings-details-trigger { padding-inline: 0; min-height: 36px; font-size: var(--text-ui); }
+.settings-details-trigger { font-size: var(--text-ui); }
 .settings-details-trigger svg { transition: transform 150ms; }
 .settings-details-trigger[data-state='open'] svg { transform: rotate(180deg); }
 .settings-details-content { display: grid; gap: 16px; padding: 12px 0 4px; }
 .settings-details-content[hidden] { display: none; }
-.settings-details-content .detail-list { margin: 0; }
 .settings-details-content .detail-list > div { align-items: start; padding-block: 5px; }
-.settings-details-content .detail-list dd { text-align: right; overflow-wrap: anywhere; }
 .settings-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .settings-toggle-row label { font-size: var(--text-base); font-weight: var(--font-weight-semibold); }
 .settings-toggle-row .hint { margin-top: 6px; }
@@ -39,15 +36,16 @@
 .settings-section-intro { margin: 0 0 24px; }
 .settings-section-intro h2 { display: flex; align-items: center; gap: 8px; }
 .settings-section-intro h2 svg { color: var(--muted-foreground); }
-.settings-section-intro p, .settings-caption { margin-top: 10px; color: var(--muted-foreground); font-size: var(--text-ui); line-height: 1.7; }
-.settings-caption { margin-top: 20px; }
+.settings-caption { margin-top: 20px; color: var(--muted-foreground); font-size: var(--text-ui); line-height: 1.7; }
 .platform-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 .platform-form { display: flex; flex-direction: column; gap: 20px; padding: 24px; }
-.platform-fields, .platform-footer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-content: start; }
+.platform-form[data-drop='true'] { outline: 2px solid var(--primary); }
+.platform-order { display: inline-flex; align-items: center; gap: 4px; cursor: grab; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.platform-order:active { cursor: grabbing; }
 .platform-form > .head-actions { margin-block-start: auto; }
 @supports (grid-template-rows: subgrid) {
   @media (width > 610px) {
-    /* Heading, connection, fields, test button and expandable footer. */
+    /* Heading, connection, balance, actions and expandable footer. */
     .platform-form {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
@@ -56,15 +54,29 @@
     }
   }
 }
-.platform-heading, .platform-connection, .platform-credential { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.platform-heading, .platform-connection { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .platform-identity { display: flex; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
-.platform-identity h3 { font-size: var(--text-base); }
-.platform-identity small { display: block; margin-top: 4px; }
-.platform-icon { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); color: var(--muted-foreground); font-size: var(--text-lg); font-weight: var(--font-weight-semibold); }
-.platform-balance { display: grid; gap: 8px; padding: 20px; background: var(--muted); border-radius: var(--control-radius); }
-.platform-balance > span, .platform-connection > span, .platform-credential > span { color: var(--muted-foreground); font-size: var(--text-ui); }
-.platform-balance strong { font-size: var(--text-2xl); line-height: 1.3; letter-spacing: 0; }
-.platform-credential > span { display: flex; align-items: center; gap: 8px; }
+.platform-connection { font-size: var(--text-ui); overflow-wrap: anywhere; }
+.platform-connection > span:first-child { flex-shrink: 0; max-width: 45%; color: var(--muted-foreground); }
+.platform-balance { display: grid; align-content: start; gap: 8px; padding: 20px; background: var(--muted); border-radius: var(--control-radius); }
+.platform-balance strong { font-size: var(--text-2xl); line-height: 1.3; }
+.platform-form .detail-list dt { overflow-wrap: anywhere; min-width: 0; }
+.platform-editor, .platform-editor fieldset, .platform-editor .field { grid-template-columns: minmax(0, 1fr); }
+.platform-editor .field { min-width: 0; }
+.platform-editor fieldset { gap: 12px; }
+.platform-editor fieldset legend { padding-block: 12px; font-size: var(--text-sm); font-weight: var(--font-weight-semibold); }
+.platform-editor .field select { padding-right: 34px; }
+.platform-editor [hidden] { display: none; }
+.platform-method, .platform-line { display: grid; align-items: end; gap: 12px; }
+.platform-method { grid-template-columns: 105px minmax(0, 1fr); }
+.platform-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.platform-vars { font-family: var(--font-mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+.platform-option { display: flex; align-items: center; gap: 8px; font-size: var(--text-ui); }
+.platform-option input { accent-color: var(--primary); }
+@media (max-width: 440px) {
+  .platform-line, .platform-editor .rule-pair { grid-template-columns: minmax(0, 1fr); }
+  .platform-method { grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
+}
 .settings-page .notification-history { border: 0; padding: 24px; }
 .settings-page .notification-filters { margin-top: 0; margin-bottom: 24px; gap: 16px; }
 .delivery-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; font-size: var(--text-ui); }
@@ -116,5 +128,6 @@
   .settings-status-grid { gap: 12px; }
   .settings-status { padding: 14px; }
   .platform-grid { grid-template-columns: 1fr; }
+  .platform-balance { padding: 16px; }
   .settings-section-intro { margin-bottom: 16px; }
 }

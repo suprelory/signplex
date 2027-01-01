@@ -1,0 +1,75 @@
+{
+  "name": "Cloudflare Solver",
+  "base_url": "http://localhost:3000",
+  "config": {
+    "create": {
+      "method": "GET",
+      "path": "/turnstile",
+      "auth": "bearer",
+      "query": {
+        "url": "{{page_url}}",
+        "sitekey": "{{site_key}}",
+        "action": "{{action}}",
+        "cdata": "{{cdata}}",
+        "timeout": "{{timeout}}"
+      },
+      "success": {
+        "field": "errorId",
+        "value": 0
+      }
+    },
+    "poll": {
+      "method": "GET",
+      "path": "/result",
+      "auth": "bearer",
+      "query": {
+        "id": "{{task_id}}"
+      },
+      "success": {
+        "field": "errorId",
+        "value": 0
+      }
+    },
+    "task_id_field": "taskId",
+    "status_field": "status",
+    "pending": "processing",
+    "ready": "ready",
+    "result_field": "solution.token",
+    "interval": 1,
+    "test": {
+      "mode": "custom",
+      "request": {
+        "method": "GET",
+        "path": "/health",
+        "auth": "none",
+        "expected_http": 200,
+        "success": {
+          "field": "status",
+          "value": "ok"
+        }
+      },
+      "verify": {
+        "method": "GET",
+        "path": "/result",
+        "auth": "bearer",
+        "query": {
+          "id": "{{task_id}}"
+        },
+        "success": {
+          "field": "errorCode",
+          "value": "ERROR_WRONG_CAPTCHA_ID"
+        },
+        "expected_http": 200
+      }
+    },
+    "error_field": "errorCode",
+    "errors": {
+      "401:ERROR_KEY_DOES_NOT_EXIST": "key_invalid",
+      "200:ERROR_WRONG_PAGEURL": "invalid_task",
+      "200:ERROR_WRONG_CAPTCHA_ID": "task_expired",
+      "200:ERROR_CAPTCHA_UNSOLVABLE": "unsolvable",
+      "200:ERROR_NO_SLOT_AVAILABLE": "platform_busy",
+      "200:ERROR_PROXY_UNREACHABLE": "platform_unavailable"
+    }
+  }
+}

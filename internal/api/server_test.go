@@ -14,6 +14,7 @@ import (
 	"signplex/internal/checkin"
 	"signplex/internal/service"
 	"signplex/internal/storetest"
+	"signplex/internal/verification/verificationtest"
 )
 
 func testRunner(t *testing.T) checkin.Runner {
@@ -55,7 +56,9 @@ func TestManagementErrorIdentifiesRequestWithoutLoggingInputs(t *testing.T) {
 }
 
 func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
-	h := New(testRunner(t), "test-admin")
+	runner := testRunner(t)
+	verificationtest.Install(t, runner.DB)
+	h := New(runner, "test-admin")
 	request := func(method, path, body, origin string, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "https://panel.example"+path, strings.NewReader(body))
@@ -139,9 +142,9 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 	const solver = platforms + "/cloudflare-solver"
 	request("POST", solver+"/test", "", "https://different.example", cookies[0], 403)
 	request("POST", solver+"/test", "", "", cookies[0], 409)
-	request("POST", pigeon+"/test", "", "", cookies[0], 404)
+	request("POST", pigeon+"/test", "", "", cookies[0], 409)
 	request("POST", solver+"/balance/refresh", "", "", cookies[0], 404)
-	request("PATCH", pigeon, `{"base_url":"https://cloudflare.pigeonw.com"}`, "", cookies[0], 400)
+	request("PATCH", pigeon, `{"base_url":"https://cloudflare.pigeonw.com"}`, "", cookies[0], 200)
 	request("PATCH", solver, `{"enabled":true,"base_url":"http://solver.internal:3000"}`, "", cookies[0], 400)
 	request("PATCH", solver, `{"base_url":"http://user:pass@solver.internal:3000"}`, "", cookies[0], 400)
 	request("PATCH", solver, `{"base_url":"http://solver.internal:3000","proxy":"socks5://proxy.internal"}`, "", cookies[0], 400)
@@ -151,21 +154,23 @@ func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 	var settings []service.VerificationPlatform
 	if json.Unmarshal(list.Body.Bytes(), &settings) != nil || len(settings) != 3 ||
 		settings[0].Provider != "cloudflare-solver" || !settings[0].Enabled || !settings[0].HasAPIKey || settings[0].BaseURL != "http://solver.internal:3000" ||
-		settings[1].Provider != "pigeonw" || !settings[1].Enabled || !settings[1].HasAPIKey || settings[1].BaseURL != "" || settings[1].Snapshot != nil ||
+		settings[1].Provider != "pigeonw" || !settings[1].Enabled || !settings[1].HasAPIKey || settings[1].BaseURL != "https://cloudflare.pigeonw.com" || settings[1].Balance != nil ||
 		settings[2].Enabled || settings[2].HasAPIKey ||
 		strings.Contains(list.Body.String()+resp.Body.String()+saved.Body.String(), "example-platform-key") ||
 		strings.Contains(list.Body.String()+saved.Body.String(), "example-solver-key") {
 		t.Fatal("unexpected public platform configuration", list.Body.String())
 	}
-	cleared := request("DELETE", solver+"/credential", "", "", cookies[0], 200)
+	request("DELETE", solver+"/credential", `{}`, "", cookies[0], 400)
+	request("DELETE", solver+"/credential", `{"revision":1}`, "", cookies[0], 409)
+	cleared := request("DELETE", solver+"/credential", `{"revision":2}`, "", cookies[0], 200)
 	var solverSettings service.VerificationPlatform
 	if json.Unmarshal(cleared.Body.Bytes(), &solverSettings) != nil || solverSettings.Enabled || solverSettings.HasAPIKey || solverSettings.BaseURL != "http://solver.internal:3000" {
 		t.Fatal("clearing the Cloudflare Solver key should keep its address", cleared.Body.String())
 	}
-	for range 2 {
-		cleared := request("DELETE", pigeon+"/credential", "", "", cookies[0], 200)
+	for _, body := range []string{`{"revision":2}`, `{"revision":3}`} {
+		cleared := request("DELETE", pigeon+"/credential", body, "", cookies[0], 200)
 		var p service.VerificationPlatform
-		if json.Unmarshal(cleared.Body.Bytes(), &p) != nil || p.Enabled || p.HasAPIKey || p.Snapshot != nil {
+		if json.Unmarshal(cleared.Body.Bytes(), &p) != nil || p.Revision != 3 || p.Enabled || p.HasAPIKey || p.Balance != nil {
 			t.Fatal("clearing should be idempotent and disable the provider")
 		}
 	}

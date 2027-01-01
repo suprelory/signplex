@@ -59,10 +59,10 @@ New API 的余额与奖励按站点 `quota_per_unit` 换算（如 500,000 quota/
 | --- | --- | --- |
 | 网络设置 | `#/settings/network` | 全局 User-Agent、代理配置与引用 |
 | 记录清理 | `#/settings/cleanup` | 自动清理期限、下次执行时间与清理结果 |
-| 验证平台 | `#/settings/verification` | Cloudflare Solver、PigeonW、SolverQ 的开关与密钥，Solver 的 API 地址，托管平台的额度，以及连接详情 |
+| 验证平台 | `#/settings/verification` | [自定义接口](verification-platforms-design.md)、平台顺序、密钥、配额、连接测试和 JSON 导入导出 |
 | 消息通知 | `#/settings/notifications` | 通知渠道、接收端测试与投递历史 |
 
-`#/settings` 默认打开网络设置。分类切换与浏览器前进/后退会保留未保存的草稿，刷新页面、离开设置页或退出登录会清除草稿。验证平台密钥已配置时默认隐藏，点「更换密钥」后再填写。
+`#/settings` 默认打开网络设置。网络与清理设置在分类切换时会保留草稿，刷新页面、离开设置页或退出登录会清除草稿。验证平台在独立表单中编辑，已保存的密钥不会回显。数据库升级至版本 28 时会清空旧验证平台设置，需重新添加。
 
 ## 请求设置和站点图标
 

@@ -16,6 +16,7 @@ import (
 	"signplex/internal/service"
 	"signplex/internal/sub2api"
 	"signplex/internal/verification"
+	"signplex/internal/verification/verificationtest"
 )
 
 type verificationTransport func(*http.Request) (*http.Response, error)
@@ -24,8 +25,9 @@ func (f verificationTransport) RoundTrip(r *http.Request) (*http.Response, error
 
 func installVerification(t *testing.T, f *fixture, fallback bool, hook func(*http.Request)) *atomic.Int32 {
 	t.Helper()
-	for _, p := range []string{verification.PigeonW, verification.SolverQ} {
-		if _, err := f.UpdateVerificationPlatform(t.Context(), p, new(true), nil, new("platform-secret-"+p)); err != nil {
+	verificationtest.Install(t, f.DB)
+	for _, p := range []string{verificationtest.PigeonW, verificationtest.SolverQ} {
+		if _, err := f.SaveVerificationPlatform(t.Context(), p, service.PlatformInput{Enabled: new(true), APIKey: new("platform-secret-" + p)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -159,11 +161,11 @@ func TestVerificationLeaseConfigurationAndDayFences(t *testing.T) {
 			creates := installVerification(t, f, mode == "disabled failure", func(r *http.Request) {
 				switch mode {
 				case "disabled", "disabled failure":
-					if _, err := f.UpdateVerificationPlatform(t.Context(), "pigeonw", new(false), nil, nil); err != nil {
+					if _, err := f.SaveVerificationPlatform(t.Context(), "pigeonw", service.PlatformInput{Enabled: new(false)}); err != nil {
 						t.Fatal(err)
 					}
 				case "key rotated":
-					if _, err := f.UpdateVerificationPlatform(t.Context(), "pigeonw", nil, nil, new("changed-secret")); err != nil {
+					if _, err := f.SaveVerificationPlatform(t.Context(), "pigeonw", service.PlatformInput{APIKey: new("changed-secret")}); err != nil {
 						t.Fatal(err)
 					}
 				case "address":
@@ -382,7 +384,7 @@ func TestVerificationFailureAndMissingKeyNeverSubmit(t *testing.T) {
 			}
 		})
 		creates := installVerification(t, f, true, nil)
-		if _, err := f.UpdateVerificationPlatform(t.Context(), "solverq", new(false), nil, nil); err != nil {
+		if _, err := f.SaveVerificationPlatform(t.Context(), "solverq", service.PlatformInput{Enabled: new(false)}); err != nil {
 			t.Fatal(err)
 		}
 		a := f.account(t, "member", "token")
@@ -449,7 +451,7 @@ func TestInterruptedVerificationRequiresManualRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _ := res.LastInsertId()
-	if _, err := f.DB.Exec("INSERT INTO verification_tasks(run_id,provider,started_at) VALUES(?,'pigeonw',0)", id); err != nil {
+	if _, err := f.DB.Exec("INSERT INTO verification_tasks(run_id,provider,platform_name,started_at) VALUES(?,'pigeonw','PigeonW',0)", id); err != nil {
 		t.Fatal(err)
 	}
 	creates := installVerification(t, f, false, nil)
@@ -529,10 +531,13 @@ func TestCloudflareSolverFirstWithHostedFallback(t *testing.T) {
 				}
 			})
 			ctx := t.Context()
-			if _, err := f.UpdateVerificationPlatform(ctx, verification.CloudflareSolver, new(true), new("http://solver.internal:3000/prefix/"), new("platform-secret-solver")); err != nil {
+			verificationtest.Install(t, f.DB)
+			if _, err := f.SaveVerificationPlatform(ctx, verificationtest.CloudflareSolver, service.PlatformInput{
+				Enabled: new(true), BaseURL: new("http://solver.internal:3000/prefix/"), APIKey: new("platform-secret-solver"),
+			}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.UpdateVerificationPlatform(ctx, verification.PigeonW, new(true), nil, new("platform-secret-pigeonw")); err != nil {
+			if _, err := f.SaveVerificationPlatform(ctx, verificationtest.PigeonW, service.PlatformInput{Enabled: new(true), APIKey: new("platform-secret-pigeonw")}); err != nil {
 				t.Fatal(err)
 			}
 			var mu sync.Mutex
@@ -549,7 +554,7 @@ func TestCloudflareSolverFirstWithHostedFallback(t *testing.T) {
 					mu.Unlock()
 					body = `{"errorId":0,"taskId":"private-task-id"}`
 					if solver && mode == "address changed" {
-						if _, err := f.UpdateVerificationPlatform(ctx, verification.CloudflareSolver, nil, new("http://moved.internal:3000"), nil); err != nil {
+						if _, err := f.SaveVerificationPlatform(ctx, verificationtest.CloudflareSolver, service.PlatformInput{BaseURL: new("http://moved.internal:3000"), APIKey: new("replacement-key")}); err != nil {
 							t.Error(err)
 						}
 					}

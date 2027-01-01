@@ -216,7 +216,7 @@ export interface Run {
     later_day?: string
   }
   attempts?: Attempt[]
-  verification_tasks?: { provider: string; started_at: number; finished_at?: number; result_code: string; http_status?: number }[]
+  verification_tasks?: { provider: string; platform_name: string; started_at: number; finished_at?: number; result_code: string; http_status?: number }[]
 }
 // Manual check-ins run on the server after the request returns. Accounts that
 // the batch has not finished yet carry their current run state.

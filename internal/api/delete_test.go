@@ -132,7 +132,7 @@ func (f deletionFixture) history(t *testing.T) {
 		f.exec(t, `INSERT INTO runs(id,account_id,target_day,timezone,first_trigger,state,created_at,updated_at)
  VALUES(?,?,'2026-11-29','UTC','manual','pending',1,1)`, id, a.ID)
 		f.exec(t, `INSERT INTO attempts(run_id,step,credential_version,started_at,finished_at) VALUES(?,'status',1,1,2)`, id)
-		f.exec(t, `INSERT INTO verification_tasks(run_id,provider,started_at,finished_at,result_code) VALUES(?,'pigeonw',1,2,'solved')`, id)
+		f.exec(t, `INSERT INTO verification_tasks(run_id,provider,platform_name,started_at,finished_at,result_code) VALUES(?,'pigeonw','PigeonW',1,2,'solved')`, id)
 		f.exec(t, `INSERT INTO account_balances(account_id,credential_version,usd,rate_source,reason) VALUES(?,1,'1.25','site','')`, a.ID)
 		f.exec(t, `INSERT INTO sub2api_sessions(account_id,refresh_box) VALUES(?,X'1234')`, a.ID)
 		f.exec(t, `INSERT INTO anyrouter_sessions(account_id,updated_at) VALUES(?,1)`, a.ID)

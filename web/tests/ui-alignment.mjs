@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import platforms from '../../internal/verification/verificationtest/fixtures.json' with { type: 'json' }
 
 const widths = [1440, 1280, 1081, 1080, 1024, 801, 800, 768, 611, 610, 390, 320]
 const layoutWidths = [...widths, 540, 480, 430, 375]
@@ -56,7 +57,8 @@ function fixtures() {
     '/sites/s/accounts/a/test': { status: 'session_valid', detail: '验证结果'.repeat(16) },
     '/notification-channels': channels, '/notification-deliveries': { items: deliveries, total: 2, has_more: false },
     '/notification-deliveries/d1': deliveries[1],
-    '/verification-platforms': ['cloudflare-solver', 'pigeonw', 'solverq'].map(provider => ({ provider, enabled: false, has_api_key: false })),
+    '/verification-platforms': platforms.map(p => ({ ...p, revision: 1, enabled: false, has_api_key: false,
+      balance: p.config.balance ? '12345678901234567890.123456' : null })),
   }
 }
 
@@ -139,7 +141,7 @@ async function measure(selector) {
     }
     if (innerWidth === 1440 && rows[0].length < 2) issues.push('missing adjacent cards')
     const fields = selector === '.platform-form'
-      ? { '.platform-heading': 1, '.platform-connection > span:first-child': 1, ':scope > .head-actions': 1, '.settings-details': 1 }
+      ? { '.platform-heading': 1, '.platform-connection > span:first-child': 2, '.platform-balance > strong': 1, ':scope > .head-actions': 1, '.settings-details': 1 }
       : { '.account-head': 1, '.account-common > div > dt': 5, '.card-actions': 1, '.card-foot': 1 }
     for (const row of rows) {
       for (const [field, count] of Object.entries(fields)) {
@@ -335,11 +337,11 @@ export async function checkAlignment(browser, baseURL) {
     await page.keyboard.press('Escape')
     await visit('settings/verification', '.platform-form')
     const form = page.locator('.platform-form').first()
-    await form.getByRole('switch').click()
     await form.getByRole('button', { name: '连接详情', exact: true }).click()
-    await form.locator('.settings-actions').waitFor()
+    await form.locator('.settings-details-content').waitFor()
     await check('.platform-form', 1440)
     await check('.platform-form', 390)
+    await check('.platform-form', 320)
     await checkUpdateLayout(page, api)
     assert.deepEqual(errors, [])
     console.log('PASS: 8 table views at 12 widths, cleanup, update and proxy loading at ' + layoutWidths.length + ' widths, column edges, sidebar resizing, keyboard order and adjacent cards.')

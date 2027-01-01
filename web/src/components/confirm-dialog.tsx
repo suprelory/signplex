@@ -29,7 +29,7 @@ export function ConfirmDialog({ request, close, refreshed }: {
     try {
       await withLock(request.resource, async () => {
         await request.work()
-        await refreshed()
+        if (request.refreshWorkspace !== false) await refreshed()
         close()
       })
     } catch (err) {

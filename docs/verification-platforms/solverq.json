@@ -1,0 +1,76 @@
+{
+  "name": "SolverQ",
+  "base_url": "https://solver.000.moe",
+  "config": {
+    "create": {
+      "method": "POST",
+      "path": "/createTask",
+      "auth": "json",
+      "key_field": "clientKey",
+      "json": {
+        "task": {
+          "type": "TurnstileTaskProxyless",
+          "websiteURL": "{{page_url}}",
+          "websiteKey": "{{site_key}}",
+          "metadata": {
+            "action": "{{action}}",
+            "cdata": "{{cdata}}"
+          }
+        }
+      },
+      "success": {
+        "field": "errorId",
+        "value": 0
+      }
+    },
+    "poll": {
+      "method": "POST",
+      "path": "/getTaskResult",
+      "auth": "json",
+      "key_field": "clientKey",
+      "json": {
+        "taskId": "{{task_id}}"
+      },
+      "success": {
+        "field": "errorId",
+        "value": 0
+      }
+    },
+    "task_id_field": "taskId",
+    "status_field": "status",
+    "pending": "processing",
+    "ready": "ready",
+    "result_field": "solution.token",
+    "user_agent_field": "solution.userAgent",
+    "interval": 3,
+    "balance": {
+      "request": {
+        "method": "POST",
+        "path": "/getBalance",
+        "auth": "json",
+        "key_field": "clientKey",
+        "success": {
+          "field": "errorId",
+          "value": 0
+        }
+      },
+      "field": "balance"
+    },
+    "test": {
+      "mode": "balance"
+    },
+    "error_field": "errorCode",
+    "errors": {
+      "ERROR_KEY_DOES_NOT_EXIST": "key_invalid",
+      "ERROR_ZERO_BALANCE": "insufficient_balance",
+      "ERROR_TASK_NOT_SUPPORTED": "invalid_task",
+      "ERROR_INVALID_TASK_DATA": "invalid_task",
+      "ERROR_NO_SLOT_AVAILABLE": "platform_busy",
+      "200:ERROR_TOO_MUCH_REQUESTS": "site_failure_limit",
+      "429:ERROR_TOO_MUCH_REQUESTS": "site_failure_limit",
+      "ERROR_TASKID_INVALID": "task_expired",
+      "ERROR_CAPTCHA_UNSOLVABLE": "unsolvable",
+      "ERROR_SERVICE_UNAVALIABLE": "platform_unavailable"
+    }
+  }
+}

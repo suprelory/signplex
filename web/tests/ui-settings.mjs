@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fixtures from '../../internal/verification/verificationtest/fixtures.json' with { type: 'json' }
 
 async function checkTableWrapping(table) {
   const result = await table.evaluate(el => {
@@ -21,9 +22,14 @@ export async function checkSettings(browser, baseURL, adminToken) {
     const errors = []
     page.on('pageerror', error => errors.push(String(error)))
     page.on('console', event => { if (event.type() === 'warning') errors.push(event.text()) })
-    let platform = { provider: 'pigeonw', enabled: false, has_api_key: false, snapshot: null }
-    const solver = { provider: 'solverq', enabled: true, has_api_key: true, snapshot: { balance: '27.25' }, last_result: 'site_failure_limit', last_http: 429 }
-    let selfHosted = { provider: 'cloudflare-solver', enabled: false, has_api_key: false, snapshot: null }
+    let platform = { ...fixtures[1], revision: 1, enabled: false, has_api_key: false, balance: null }
+    const solver = {
+      ...fixtures[2], revision: 1, enabled: true, has_api_key: true,
+      config: { ...fixtures[2].config, test: { mode: 'custom', request: { method: 'GET', path: '/health', auth: 'none' } } },
+      tested_at: 1795914000, last_result: 'site_failure_limit', last_http: 429,
+      observed_at: 1795914600, balance: '27.25', balance_result: 'ok',
+    }
+    let selfHosted = { ...fixtures[0], revision: 1, enabled: false, has_api_key: false, balance: null }
     let platformWrite, selfHostedWrite, selfHostedTests = 0, channelWrite
     const longLabel = 'notificationservice'.repeat(3)
     let channel = { id: 'settings-test', kind: 'webhook', name: '界面回归通知 ' + longLabel, enabled: true, revision: 1, proxy_id: '', site_scope: 'all', site_ids: [], triggers: ['manual', 'scheduled'], events: ['batch.summary', 'run.alert'], target_summary: 'https://' + longLabel + '.example/signplex', has_url: true, has_secret: false, has_bearer: false, last_success_at: null, last_error_code: '' }
@@ -50,7 +56,9 @@ export async function checkSettings(browser, baseURL, adminToken) {
         platformWrite = route.request().postDataJSON()
         platform = { ...platform, enabled: platformWrite.enabled ?? platform.enabled, has_api_key: !!platformWrite.api_key || platform.has_api_key }
       } else if (route.request().url().endsWith('/balance/refresh')) {
-        platform = { ...platform, last_result: 'rpm_limit', last_http: 429 }
+        platform = platform.balance === null
+          ? { ...platform, balance: '0', observed_at: 1795914000, tested_at: 1795914000, last_result: 'ok', last_http: 200 }
+          : { ...platform, tested_at: 1795914600, last_result: 'rpm_limit', last_http: 429 }
       }
       await route.fulfill({ json: pathname.endsWith('/verification-platforms') ? [selfHosted, platform, solver] : platform })
     })
@@ -113,23 +121,27 @@ export async function checkSettings(browser, baseURL, adminToken) {
     await days.and(page.locator(':enabled')).waitFor()
     await days.fill('90')
     await page.getByRole('tab', { name: '验证平台', exact: true }).click()
-    const platformForm = page.getByRole('form', { name: 'PigeonW', exact: true })
+    const platformForm = page.getByRole('article', { name: 'PigeonW', exact: true })
     const platformSwitch = platformForm.getByRole('switch', { name: '启用 PigeonW' })
-    const platformHeading = platformForm.locator('.platform-heading')
-    const pending = platformHeading.getByText('待保存', { exact: true })
+    const platformEditor = page.getByRole('dialog', { name: '编辑平台' })
     assert.equal(await platformSwitch.isChecked(), false)
-    assert.doesNotMatch(await platformHeading.innerText(), /未启用|已启用|待保存/)
-    await platformSwitch.check()
-    await pending.waitFor()
+    const details = platformForm.getByRole('button', { name: '连接详情', exact: true })
+    await details.click()
+    assert.deepEqual(await platformForm.locator('.detail-list dt').allTextContents(), ['API 地址', 'API Key'])
+    await details.click()
+    await platformSwitch.click()
+    await platformEditor.waitFor()
     assert.equal(platformWrite, undefined)
-    assert.equal(await platformForm.evaluate(form => form.checkValidity()), false)
-    await platformForm.getByLabel('API Key', { exact: true }).fill('fictional-settings-key')
+    assert.equal(await platformEditor.locator('[name="limits"], [name="expires_field"]').count(), 0)
+    assert.equal(await platformEditor.locator('form').evaluate(form => form.checkValidity()), false)
+    await platformEditor.getByLabel('API Key', { exact: true }).fill('fictional-settings-key')
+    await platformEditor.getByRole('button', { name: '取消' }).click()
     await page.getByRole('tab', { name: '网络设置', exact: true }).click()
     assert.equal(await ua.inputValue(), 'Settings-Draft/1.0')
     assert.equal(await page.getByRole('tabpanel').count(), 1)
     await page.goBack()
     await platformForm.waitFor()
-    assert.equal(await platformForm.getByLabel('API Key', { exact: true }).inputValue(), 'fictional-settings-key')
+    assert.equal(await platformSwitch.isChecked(), false)
     await page.goForward()
     await ua.waitFor()
 
@@ -156,44 +168,63 @@ export async function checkSettings(browser, baseURL, adminToken) {
     await page.getByRole('button', { name: '清理规则与执行详情', exact: true }).click()
     await page.getByText('严格清理截止日期之前的记录', { exact: false }).waitFor()
     await page.getByRole('tab', { name: '验证平台', exact: true }).click()
-    assert.equal(await platformForm.evaluate(form => form.checkValidity()), true)
-    await platformForm.getByRole('button', { name: '保存修改', exact: true }).click()
-    await platformForm.getByText('密钥已配置', { exact: true }).waitFor()
+    await platformSwitch.click()
+    await platformEditor.getByLabel('API Key', { exact: true }).fill('fictional-settings-key')
+    await platformEditor.getByRole('button', { name: '保存平台', exact: true }).click()
+    await platformEditor.waitFor({ state: 'hidden' })
     assert.equal(await platformSwitch.isChecked(), true)
-    assert.doesNotMatch(await platformHeading.innerText(), /未启用|已启用|待保存/)
     await platformForm.getByText('尚未测试', { exact: true }).waitFor()
-    assert.deepEqual(platformWrite, { enabled: true, api_key: 'fictional-settings-key' })
-    await platformForm.getByRole('button', { name: '测试并查询额度', exact: true }).click()
+    assert.equal(platformWrite.api_key, 'fictional-settings-key')
+    assert.equal(platformWrite.config, undefined)
+    assert.equal(platformWrite.base_url, undefined)
+    assert.deepEqual(await page.locator('.platform-balance .platform-connection > span:first-child').allTextContents(), Array(3).fill('剩余配额'))
+    const values = page.locator('.platform-balance > strong')
+    assert.deepEqual(await values.allTextContents(), ['∞', '暂无读数', '27.25'])
+    assert.ok(await values.evaluateAll(nodes => nodes.every(el => parseFloat(getComputedStyle(el).fontSize) >= 28)))
+    const refresh = platformForm.getByRole('button', { name: '测试并查询配额', exact: true })
+    const syncReads = []
+    const trackReads = req => {
+      if (req.method() === 'GET' && /\/(overview|verification-platforms)$/.test(req.url())) syncReads.push(req.url())
+    }
+    page.on('request', trackReads)
+    await refresh.click()
+    await platformForm.locator('.platform-balance').getByText('0', { exact: true }).waitFor()
+    await refresh.click()
     await platformForm.getByText('已达到每分钟请求上限', { exact: true }).waitFor()
-    await platformForm.getByRole('button', { name: '更换密钥', exact: true }).click()
-    assert.equal(await platformForm.getByLabel('API Key', { exact: true }).inputValue(), '')
-    await platformForm.getByLabel('API Key', { exact: true }).fill('discarded-draft')
-    await platformForm.getByRole('button', { name: '取消修改', exact: true }).click()
-    assert.equal(await platformForm.getByLabel('API Key', { exact: true }).count(), 0)
+    assert.equal(await platformForm.locator('.platform-balance > strong').textContent(), '0')
+    await platformForm.getByRole('button', { name: '编辑', exact: true }).click()
+    assert.equal(await platformEditor.getByLabel('API Key', { exact: true }).inputValue(), '')
+    await platformEditor.getByLabel('API Key', { exact: true }).fill('discarded-draft')
+    await platformEditor.getByRole('button', { name: '取消', exact: true }).click()
 
     // Cloudflare Solver needs an address and a key, and tests its connection instead of a balance.
-    const selfHostedForm = page.getByRole('form', { name: 'Cloudflare Solver', exact: true })
-    const address = selfHostedForm.getByLabel('API 地址', { exact: true })
+    const selfHostedForm = page.getByRole('article', { name: 'Cloudflare Solver', exact: true })
+    const address = platformEditor.getByLabel('API 根地址', { exact: true })
     assert.equal(await page.locator('.platform-form').first().getAttribute('aria-label'), 'Cloudflare Solver')
-    assert.equal(await selfHostedForm.getByText(/剩余额度|剩余积分/).count(), 0)
+    assert.equal(await selfHostedForm.locator('.platform-balance > strong').textContent(), '∞')
     assert.equal(await selfHostedForm.getByRole('button', { name: '测试连接', exact: true }).isDisabled(), true)
-    await selfHostedForm.getByRole('switch', { name: '启用 Cloudflare Solver' }).check()
+    await selfHostedForm.getByRole('switch', { name: '启用 Cloudflare Solver' }).click()
     assert.equal(await address.evaluate(input => input.validity.valueMissing), true)
     await address.fill('http://cloudflare-solver:3000/')
-    assert.equal(await selfHostedForm.evaluate(form => form.checkValidity()), false)
-    await selfHostedForm.getByLabel('API Key', { exact: true }).fill('fictional-solver-key')
-    assert.equal(await selfHostedForm.evaluate(form => form.checkValidity()), true)
-    await selfHostedForm.getByRole('button', { name: '保存修改', exact: true }).click()
-    await selfHostedForm.getByText('密钥已配置', { exact: true }).waitFor()
-    assert.deepEqual(selfHostedWrite, { enabled: true, base_url: 'http://cloudflare-solver:3000/', api_key: 'fictional-solver-key' })
-    assert.equal(await address.inputValue(), 'http://cloudflare-solver:3000')
+    assert.equal(await platformEditor.locator('form').evaluate(form => form.checkValidity()), false)
+    await platformEditor.getByLabel('API Key', { exact: true }).fill('fictional-solver-key')
+    await platformEditor.locator('[name="interval"]').fill('5')
+    assert.equal(await platformEditor.locator('form').evaluate(form => form.checkValidity()), true)
+    await platformEditor.getByRole('button', { name: '保存平台' }).click()
+    await platformEditor.waitFor({ state: 'hidden' })
+    assert.equal(selfHostedWrite.api_key, 'fictional-solver-key')
+    assert.equal(selfHostedWrite.config.interval, 5)
+    assert.equal(selfHostedWrite.config.test.verify.success.value, 'ERROR_WRONG_CAPTCHA_ID')
     await selfHostedForm.getByRole('button', { name: '测试连接', exact: true }).click()
-    await selfHostedForm.getByText('未找到 Solver 接口，请检查 API 地址', { exact: true }).waitFor()
+    await selfHostedForm.getByText('未找到接口，请检查 API 地址和路径', { exact: true }).waitFor()
     assert.equal(selfHostedTests, 1)
-    await address.fill('http://solver.internal:3000')
-    assert.equal(await selfHostedForm.getByRole('button', { name: '测试连接', exact: true }).isDisabled(), true)
-    await selfHostedForm.getByRole('button', { name: '取消修改', exact: true }).click()
+    page.off('request', trackReads)
+    assert.deepEqual(syncReads, [], '查询配额和连接测试应直接采用响应更新卡片')
+    await selfHostedForm.getByRole('button', { name: '编辑' }).click()
     assert.equal(await address.inputValue(), 'http://cloudflare-solver:3000')
+    await address.fill('http://solver.internal:3000')
+    assert.equal(await platformEditor.locator('form').evaluate(form => form.checkValidity()), false)
+    await platformEditor.getByRole('button', { name: '取消', exact: true }).click()
 
     // Mobile channel cards expose every action without horizontal scrolling.
     await page.getByRole('tab', { name: '消息通知', exact: true }).click()
@@ -346,8 +377,15 @@ export async function checkSettings(browser, baseURL, adminToken) {
       await page.getByRole('tab', { name: label, exact: true }).click()
       if (label === '网络设置') await checkTableWrapping(proxyTable)
       if (label === '验证平台') {
-        const solverForm = page.getByRole('form', { name: 'SolverQ', exact: true })
+        const solverForm = page.getByRole('article', { name: 'SolverQ', exact: true })
         await solverForm.getByText('27.25', { exact: true }).waitFor()
+        await solverForm.getByRole('button', { name: '连接详情', exact: true }).click()
+        assert.deepEqual(await solverForm.locator('.detail-list dt').allTextContents(),
+          ['API 地址', 'API Key', '测试时间', 'HTTP 状态', '配额更新时间'])
+        const detailValues = await solverForm.locator('.detail-list dd').allTextContents()
+        assert.equal(detailValues[1], '密钥已配置')
+        assert.equal(detailValues[3], '429')
+        assert.equal(detailValues[4], await solverForm.locator('.platform-balance strong').getAttribute('title'))
         const limit = solverForm.getByText('该站点当日验证失败次数过多，北京时间次日 00:00 恢复', { exact: true })
         assert.ok(await limit.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight))
       }

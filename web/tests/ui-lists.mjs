@@ -142,7 +142,7 @@ export async function checkLists(browser, baseURL) {
     const attention = page.locator('.attention-panel')
     await attention.getByText(account.name, { exact: true }).waitFor()
     runs[10].verification_tasks = [
-      { provider: 'solverq', result_code: 'site_failure_limit', http_status: 200, started_at: now - 6, finished_at: now },
+      { provider: 'p1', platform_name: '验证服务', result_code: 'site_failure_limit', http_status: 200, started_at: now - 6, finished_at: now },
     ]
     await attention.getByRole('button', { name: '查看记录' }).click()
     await page.getByRole('dialog').getByRole('heading', { name: '任务 #11' }).waitFor()
@@ -224,11 +224,13 @@ export async function checkLists(browser, baseURL) {
     const box = await detail.boundingBox()
     assert.ok(box.x >= 0 && box.x + box.width <= 390)
     runs[10].verification_tasks = [
-      { provider: 'pigeonw', result_code: 'task_not_found', http_status: 200, started_at: now - 10, finished_at: now - 6 },
-      { provider: 'solverq', result_code: 'task_expired', http_status: 200, started_at: now - 6, finished_at: now },
+      { provider: 'p2', platform_name: '主平台', result_code: 'task_not_found', http_status: 200, started_at: now - 10, finished_at: now - 6 },
+      { provider: 'p1', platform_name: '备用平台', result_code: 'task_expired', http_status: 200, started_at: now - 6, finished_at: now },
     ]
     await detail.click()
     const historyDetail = page.getByRole('dialog', { name: '任务 #11' })
+    await historyDetail.getByText('主平台', { exact: true }).waitFor()
+    await historyDetail.getByText('备用平台', { exact: true }).waitFor()
     await historyDetail.getByText('验证任务不存在或不属于当前平台账号', { exact: true }).waitFor()
     await historyDetail.getByText('验证任务不存在或已过期', { exact: true }).waitFor()
     assert.ok(await historyDetail.evaluate(el => el.scrollWidth <= el.clientWidth))

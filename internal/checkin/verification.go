@@ -16,15 +16,16 @@ import (
 )
 
 type VerificationTask struct {
-	Provider string `json:"provider"`
-	Started  int64  `json:"started_at"`
-	Finished *int64 `json:"finished_at,omitempty"`
-	Code     string `json:"result_code"`
-	HTTP     int    `json:"http_status,omitempty"`
+	Provider     string `json:"provider"`
+	PlatformName string `json:"platform_name"`
+	Started      int64  `json:"started_at"`
+	Finished     *int64 `json:"finished_at,omitempty"`
+	Code         string `json:"result_code"`
+	HTTP         int    `json:"http_status,omitempty"`
 }
 
 func verificationHistory(ctx context.Context, q store.Queryer, id int64) ([]VerificationTask, error) {
-	rows, err := q.QueryContext(ctx, "SELECT provider,started_at,finished_at,result_code,http_status FROM verification_tasks WHERE run_id=? ORDER BY id", id)
+	rows, err := q.QueryContext(ctx, "SELECT provider,platform_name,started_at,finished_at,result_code,http_status FROM verification_tasks WHERE run_id=? ORDER BY id", id)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +33,7 @@ func verificationHistory(ctx context.Context, q store.Queryer, id int64) ([]Veri
 	var tasks []VerificationTask
 	for rows.Next() {
 		var task VerificationTask
-		if err := rows.Scan(&task.Provider, &task.Started, &task.Finished, &task.Code, &task.HTTP); err != nil {
+		if err := rows.Scan(&task.Provider, &task.PlatformName, &task.Started, &task.Finished, &task.Code, &task.HTTP); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, task)
@@ -95,8 +96,18 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 		client.UserAgent = w.UserAgent
 	}
 	tried := false
-	// The self-hosted platform goes first; hosted platforms remain the fallback.
-	for _, provider := range []string{verification.CloudflareSolver, verification.PigeonW, verification.SolverQ} {
+	// Snapshot only the order. Never hold a database cursor or decrypt the
+	// next platform's key while waiting for the current one.
+	providers, err := w.verificationOrder(ctx)
+	if err != nil {
+		return outbound.TurnstileToken{}, nil, err
+	}
+	budget, cancelBudget := context.WithTimeout(ctx, 3*verification.TaskTimeout)
+	defer cancelBudget()
+	for _, provider := range providers {
+		if budget.Err() != nil {
+			break
+		}
 		platform, revision, err := w.VerificationCredential(ctx, provider)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -122,7 +133,7 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 			return outbound.TurnstileToken{}, turnstileFailure("verification_config_changed"), nil
 		}
 		started := w.Now()
-		res, err := w.DB.ExecContext(ctx, "INSERT INTO verification_tasks(run_id,provider,started_at) VALUES(?,?,?)", j.ID, provider, started.Unix())
+		res, err := w.DB.ExecContext(ctx, "INSERT INTO verification_tasks(run_id,provider,platform_name,started_at) VALUES(?,?,?,?)", j.ID, provider, platform.Name, started.Unix())
 		if err != nil {
 			return outbound.TurnstileToken{}, nil, err
 		}
@@ -131,7 +142,7 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 			return outbound.TurnstileToken{}, nil, err
 		}
 		tried = true
-		token, outcome := client.Solve(ctx, platform, challenge, func(ctx context.Context) error { return w.verificationFence(ctx, j, provider, revision) })
+		token, outcome := client.Solve(budget, platform, challenge, func(ctx context.Context) error { return w.verificationFence(ctx, j, provider, revision) })
 		// Configuration may change during the final (including failed) response.
 		// Do not use its token or start another provider after that change.
 		if ctx.Err() != nil {
@@ -167,9 +178,26 @@ func (w Runner) solveTurnstile(ctx context.Context, j *claim, siteKey string) (o
 	return outbound.TurnstileToken{}, turnstileFailure(code), nil
 }
 
+func (w Runner) verificationOrder(ctx context.Context) ([]string, error) {
+	rows, err := w.DB.QueryContext(ctx, "SELECT provider FROM verification_platforms WHERE enabled=1 ORDER BY sort_order,provider")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (w Runner) hasVerification(ctx context.Context) bool {
 	var enabled bool
-	err := w.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM verification_platforms WHERE enabled=1 AND api_key_box IS NOT NULL)").Scan(&enabled)
+	err := w.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM verification_platforms WHERE enabled=1)").Scan(&enabled)
 	if err != nil && w.Logger != nil && ctx.Err() == nil {
 		w.Logger.ErrorContext(ctx, "could not read verification platform configuration", diagnostics.Error(err))
 	}

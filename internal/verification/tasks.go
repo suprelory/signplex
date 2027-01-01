@@ -1,7 +1,6 @@
 package verification
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -11,10 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"signplex/internal/checkinrule"
 	"signplex/internal/outbound"
 )
 
 const TaskTimeout = 90 * time.Second
+
+// Reserve one HTTP timeout each for creation and the first status request.
+const maxPollSeconds = int((TaskTimeout - 2*outbound.HTTPTimeout) / time.Second)
 
 type Challenge struct {
 	PageURL string
@@ -23,8 +26,6 @@ type Challenge struct {
 	CData   string
 }
 
-// TaskClient uses fixed hosts for hosted providers and the saved address for
-// Cloudflare Solver. Transport and timing can be replaced by tests.
 type TaskClient struct {
 	Transport    http.RoundTripper
 	UserAgent    func(context.Context) (string, error)
@@ -32,19 +33,14 @@ type TaskClient struct {
 	Timeout      time.Duration
 }
 
-type taskReply struct {
-	ErrorID   *int   `json:"errorId"`
-	ErrorCode string `json:"errorCode"`
-	TaskID    string `json:"taskId"`
-	Status    string `json:"status"`
-	Solution  struct {
-		Token     string `json:"token"`
-		UserAgent string `json:"userAgent"`
-	} `json:"solution"`
+func textField(root any, field string) string {
+	v, _ := checkinrule.Field(root, field)
+	s, _ := v.(string)
+	return s
 }
 
-// Solve creates at most one task. check fences configuration before every request.
-// No platform response text, key, task ID or solution is suitable for logging.
+// Solve creates at most one task and fences every outbound request. Never
+// persist the remote ID, challenge data, solution or upstream response text.
 func (c TaskClient) Solve(ctx context.Context, p Platform, challenge Challenge, check func(context.Context) error) (token outbound.TurnstileToken, outcome Outcome) {
 	phase := "validate"
 	defer func() { outcome.Phase = phase }()
@@ -56,59 +52,35 @@ func (c TaskClient) Solve(ctx context.Context, p Platform, challenge Challenge, 
 	defer cancel()
 	u, err := url.Parse(challenge.PageURL)
 	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.Fragment != "" || !validText(challenge.SiteKey, 256) {
-		return outbound.TurnstileToken{}, Outcome{Code: "invalid_task"}
+		return token, Outcome{Code: "invalid_task"}
 	}
-	if p.Provider == CloudflareSolver {
-		var ok bool
-		if p.BaseURL, ok = ParseBaseURL(p.BaseURL); !ok {
-			return outbound.TurnstileToken{}, Outcome{Code: "invalid_url"}
-		}
+	var ok bool
+	if p.BaseURL, ok = ParseBaseURL(p.BaseURL); !ok {
+		return token, Outcome{Code: "invalid_url"}
+	}
+	cfg := p.Config
+	if cfg == nil {
+		return token, Outcome{Code: "invalid_task"}
 	}
 	interval := c.PollInterval
 	if interval <= 0 {
-		interval = time.Second
-		if p.Provider == SolverQ {
-			interval = 3 * time.Second
-		}
+		interval = time.Duration(cfg.Interval) * time.Second
 	}
-	var created taskReply
-	var o Outcome
 	phase = "create"
-	switch p.Provider {
-	case PigeonW, CloudflareSolver:
-		q := url.Values{"url": {challenge.PageURL}, "sitekey": {challenge.SiteKey}}
-		if challenge.Action != "" {
-			q.Set("action", challenge.Action)
-		}
-		if challenge.CData != "" {
-			q.Set("cdata", challenge.CData)
-		}
-		if p.Provider == CloudflareSolver {
-			// Without it the deployment's shorter default solve budget applies.
-			q.Set("timeout", strconv.Itoa(min(max(int(timeout/time.Second), 10), 180)))
-		}
-		created, o = c.request(ctx, p, http.MethodGet, p.endpoint("/turnstile?"+q.Encode()), nil, check)
-	case SolverQ:
-		task := map[string]any{"type": "TurnstileTaskProxyless", "websiteURL": challenge.PageURL, "websiteKey": challenge.SiteKey}
-		metadata := map[string]string{}
-		if challenge.Action != "" {
-			metadata["action"] = challenge.Action
-		}
-		if challenge.CData != "" {
-			metadata["cdata"] = challenge.CData
-		}
-		if len(metadata) > 0 {
-			task["metadata"] = metadata
-		}
-		created, o = c.request(ctx, p, http.MethodPost, p.endpoint("/createTask"), map[string]any{"clientKey": p.Key, "task": task}, check)
-	default:
-		return outbound.TurnstileToken{}, Outcome{Code: "unknown_provider"}
-	}
+	root, o := c.request(ctx, p, cfg.Create, phase, map[string]string{
+		"page_url": challenge.PageURL, "site_key": challenge.SiteKey, "action": challenge.Action, "cdata": challenge.CData,
+		"timeout": strconv.Itoa(min(max(int(timeout/time.Second), 10), 180)),
+	}, check)
 	if o.Code != "ok" {
-		return outbound.TurnstileToken{}, o
+		return token, o
 	}
-	if created.ErrorID == nil || !validText(created.TaskID, 256) {
-		return outbound.TurnstileToken{}, Outcome{Code: "invalid_response", HTTP: o.HTTP}
+	id, _ := checkinrule.Field(root, cfg.TaskIDField)
+	taskID, _ := id.(string)
+	if num, ok := id.(json.Number); ok {
+		taskID = num.String()
+	}
+	if !validText(taskID, 256) {
+		return token, Outcome{Code: "invalid_response", HTTP: o.HTTP}
 	}
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
@@ -116,32 +88,26 @@ func (c TaskClient) Solve(ctx context.Context, p Platform, challenge Challenge, 
 	for {
 		select {
 		case <-ctx.Done():
-			return outbound.TurnstileToken{}, canceled(ctx)
+			return token, canceled(ctx)
 		case <-timer.C:
 		}
-		var reply taskReply
-		if p.Provider == SolverQ {
-			reply, o = c.request(ctx, p, http.MethodPost, p.endpoint("/getTaskResult"), map[string]string{"clientKey": p.Key, "taskId": created.TaskID}, check)
-		} else {
-			reply, o = c.request(ctx, p, http.MethodGet, p.endpoint("/result?"+url.Values{"id": {created.TaskID}}.Encode()), nil, check)
-		}
+		root, o = c.request(ctx, p, cfg.Poll, phase, map[string]string{"task_id": taskID}, check)
 		if o.Code != "ok" {
-			return outbound.TurnstileToken{}, o
+			return token, o
 		}
-		switch reply.Status {
-		case "ready":
-			if reply.ErrorID == nil || !validText(reply.Solution.Token, 16<<10) || len(reply.Solution.UserAgent) > 1024 || strings.ContainsAny(reply.Solution.UserAgent, "\r\n\x00") {
-				return outbound.TurnstileToken{}, Outcome{Code: "invalid_response", HTTP: o.HTTP}
+		switch textField(root, cfg.StatusField) {
+		case cfg.Ready:
+			value := textField(root, cfg.ResultField)
+			ua := textField(root, cfg.UserAgentField)
+			if !validText(value, 16<<10) || len(ua) > 1024 || strings.ContainsAny(ua, "\r\n\x00") {
+				return token, Outcome{Code: "invalid_response", HTTP: o.HTTP}
 			}
-			return outbound.TurnstileToken{Value: reply.Solution.Token, UserAgent: reply.Solution.UserAgent}, o
-		case "processing":
-			if p.Provider != PigeonW && reply.ErrorID == nil {
-				return outbound.TurnstileToken{}, Outcome{Code: "invalid_response", HTTP: o.HTTP}
-			}
+			return outbound.TurnstileToken{Value: value, UserAgent: ua}, o
+		case cfg.Pending:
+			timer.Reset(interval)
 		default:
-			return outbound.TurnstileToken{}, Outcome{Code: "invalid_response", HTTP: o.HTTP}
+			return token, Outcome{Code: "invalid_response", HTTP: o.HTTP}
 		}
-		timer.Reset(interval)
 	}
 }
 
@@ -156,94 +122,82 @@ func canceled(ctx context.Context) Outcome {
 	return Outcome{Code: "canceled"}
 }
 
-func (c TaskClient) request(ctx context.Context, p Platform, method, endpoint string, body any, check func(context.Context) error) (taskReply, Outcome) {
-	var reply taskReply
+func (c TaskClient) request(ctx context.Context, p Platform, e Endpoint, phase string, values map[string]string, check func(context.Context) error) (any, Outcome) {
 	if ctx.Err() != nil {
-		return reply, canceled(ctx)
+		return nil, canceled(ctx)
 	}
 	if check != nil && check(ctx) != nil {
-		return reply, Outcome{Code: "config_changed"}
+		return nil, Outcome{Code: "config_changed"}
 	}
-	var payload []byte
-	if body != nil {
-		payload, _ = json.Marshal(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
+	req, err := e.prepare(ctx, p, values)
 	if err != nil {
-		return reply, Outcome{Code: "invalid_task"}
-	}
-	// SolverQ takes its key in the body. An empty key sends no credential.
-	if p.Provider != SolverQ && p.Key != "" {
-		req.Header.Set("Authorization", "Bearer "+p.Key)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		return nil, Outcome{Code: "invalid_task"}
 	}
 	resp, f := outbound.Send(outbound.NewHTTPClient(c.Transport), c.UserAgent, false, req)
 	if f != nil {
 		if ctx.Err() != nil {
-			return reply, canceled(ctx)
+			return nil, canceled(ctx)
 		}
-		return reply, Outcome{Code: f.Code, HTTP: f.HTTP, NetworkCause: f.Network.Cause}
+		return nil, Outcome{Code: f.Code, HTTP: f.HTTP, NetworkCause: f.Network.Cause}
 	}
 	defer resp.Body.Close()
-	o := Outcome{Code: "ok", HTTP: resp.StatusCode}
-	if resp.StatusCode/100 == 3 {
-		o = responseFailure(p.Provider, resp.StatusCode, "")
-		return reply, o
+	status := resp.StatusCode
+	cfg := p.Config
+	if status/100 == 2 && e.ExpectedHTTP != 0 && status != e.ExpectedHTTP {
+		return nil, Outcome{Code: "invalid_response", HTTP: status}
 	}
-	const limit = 64 << 10
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(raw) > limit || json.Unmarshal(raw, &reply) != nil {
-		o.Code = "invalid_response"
-		if resp.StatusCode/100 != 2 {
-			o = responseFailure(p.Provider, resp.StatusCode, "")
+	if status/100 == 3 {
+		return nil, cfg.failure(status, "")
+	}
+	limit := int64(64 << 10)
+	if phase == "balance" {
+		limit = 32 << 10
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || int64(len(body)) > limit {
+		o := Outcome{HTTP: status, Code: "invalid_response"}
+		if status/100 != 2 {
+			o = cfg.failure(status, "")
+		} else if phase == "balance" {
+			o.Code = "response_too_large"
 		}
 		if err != nil {
 			o.NetworkCause = outbound.BodyReadFailure(req, resp, err).Network.Cause
 		}
-		return reply, o
+		return nil, o
 	}
-	if resp.StatusCode/100 != 2 || reply.ErrorID != nil && *reply.ErrorID != 0 || reply.ErrorCode != "" {
-		o = taskFailure(p.Provider, resp.StatusCode, reply.ErrorCode)
+	o := Outcome{HTTP: status, Code: "ok"}
+	if phase == "health" && len(body) == 0 && e.Success == nil && status/100 == 2 {
+		return nil, o
 	}
-	return reply, o
-}
-
-var pigeonWTaskErrors = map[string]string{
-	"ERROR_WRONG_PAGEURL":       "invalid_task",
-	"ERROR_WRONG_CAPTCHA_ID":    "task_not_found",
-	"ERROR_PROXY_REQUIRED":      "proxy_required",
-	"ERROR_CF_CLEARANCE_FAILED": "clearance_failed",
-	"ERROR_TIMEOUT":             "platform_timeout",
-}
-
-func taskFailure(provider string, status int, code string) Outcome {
-	if status == http.StatusTooManyRequests {
-		return responseFailure(provider, status, code)
-	}
-	if provider == SolverQ && status == http.StatusOK && code == "ERROR_TASKID_INVALID" {
-		return Outcome{Code: "task_expired", HTTP: status, UpstreamCode: code}
-	}
-	if provider == PigeonW && status == http.StatusOK {
-		if result, ok := pigeonWTaskErrors[code]; ok {
-			return Outcome{Code: result, HTTP: status, UpstreamCode: code}
+	root, err := checkinrule.Decode(body)
+	if err != nil {
+		if status/100 != 2 {
+			return nil, cfg.failure(status, "")
 		}
+		return nil, Outcome{HTTP: status, Code: "invalid_response"}
 	}
-	// Cloudflare Solver also uses this code for unknown paths, but with HTTP 404.
-	if provider == CloudflareSolver && status == http.StatusOK && code == "ERROR_WRONG_PAGEURL" {
-		return Outcome{Code: "invalid_task", HTTP: status, UpstreamCode: code}
+	code := cfg.errorCode(root, status)
+	if status/100 != 2 {
+		return nil, cfg.failure(status, code)
 	}
-	o := Outcome{HTTP: status, UpstreamCode: code}
-	switch code {
-	case "ERROR_CAPTCHA_UNSOLVABLE":
-		o.Code = "unsolvable"
-	case "ERROR_WRONG_CAPTCHA_ID", "ERROR_TASK_NOT_FOUND":
-		o.Code = "task_expired"
-	case "ERROR_INVALID_TASK_DATA", "ERROR_TASK_NOT_SUPPORTED":
-		o.Code = "invalid_task"
-	default:
-		return responseFailure(provider, status, code)
+	// A read-only proof may deliberately match a known "not found" result.
+	matched := checkinrule.Matches(root, e.Success)
+	if phase == "auth" && matched && e.Success.Field == cfg.ErrorField {
+		return root, o
 	}
-	return o
+	if code != "" {
+		return nil, cfg.failure(status, code)
+	}
+	if e.Success != nil && !matched {
+		_, exists := checkinrule.Field(root, e.Success.Field)
+		if !exists && phase == "poll" && cfg.AllowPendingWithoutSuccess && textField(root, cfg.StatusField) == cfg.Pending {
+			return root, o
+		}
+		if exists && phase != "health" && phase != "auth" {
+			return nil, cfg.failure(status, "")
+		}
+		return nil, Outcome{HTTP: status, Code: "invalid_response"}
+	}
+	return root, o
 }

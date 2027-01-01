@@ -55,8 +55,11 @@ func RetryAfter(header string) time.Duration {
 	}
 	return 0
 }
+
+const HTTPTimeout = 15 * time.Second
+
 func NewHTTPClient(transport http.RoundTripper) *http.Client {
-	return &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{Transport: transport, Timeout: HTTPTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // Send applies the current global User-Agent and returns only sanitized transport errors.

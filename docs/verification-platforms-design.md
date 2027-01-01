@@ -1,81 +1,74 @@
-# Turnstile 验证平台配置
+# 自定义验证平台
 
-SignPlex 支持在签到执行器中调用自建的 Cloudflare Solver，以及 PigeonW、SolverQ 两家托管平台，求解应用级 Turnstile token。手动、站点批量与定时签到共用同一流程；连接测试、查看列表、读取余额和「只读核对」不会创建验证任务。平台仅用于 Turnstile，不处理 reCAPTCHA、`cf_clearance` 或 `acw_sc__v2`（AnyRouter 的 ACW 挑战由本地计算，见 [AnyRouter](anyrouter-design.md)）。上游协议见 [验证平台 API 参考](verification-platforms-api.md)。
+> **升级提示**　数据库版本 28 从空平台列表开始，升级时会清除旧平台配置、密钥、配额快照与测试结果。已有签到记录和验证任务历史保留。已有平台需要重新添加。
 
-## 配置与调用顺序
+## 管理平台
 
-在「全局设置 → 验证平台」分别管理各平台的开关与加密 API Key，新库和升级后新增的平台默认关闭。仅启用一个平台时只调该平台；启用多个时按 **Cloudflare Solver → PigeonW → SolverQ** 顺序回退。每个平台总等待上限 90 秒，单次请求上限 15 秒；Cloudflare Solver 与 PigeonW 每秒轮询，SolverQ 每 3 秒轮询。三个平台都启用且依次失败时，一次验证最多等待约 270 秒。目标站拒绝已取得的 token 时，本次不再重复创建任务。
+在「全局设置 → 验证平台」点「添加平台」，填写名称、API 根地址、接口规则和必要的密钥。平台按独立 ID 保存，没有固定数量上限。多个实例可以共用名称或地址，建议用名称区分用途。
 
-PigeonW 与 SolverQ 填写 API Key 并启用保存后，可点「测试并查询额度」查看余额或积分。Cloudflare Solver 没有额度接口，填写 API 地址与 API Key 并启用保存后，可点「测试连接」。停用保留配置；更换密钥或 API 地址会清空旧额度快照与测试结果；清除密钥同时停用平台，Cloudflare Solver 的 API 地址会保留。
+- **顺序**　拖动卡片左上角的序号，或通过「更多操作 → 上移 / 下移」调整。下次验证按列表顺序尝试启用项，成功后停止。每个平台最多等待 90 秒，一次验证累计最多等待约 270 秒，排在后面的平台可能没有被尝试。
+- **复制与导出**　从卡片的更多操作中选择「复制平台」或「导出配置」。JSON 只含 `name`、`base_url` 和 `config`。不包含 API Key、实例 ID、启用状态、版本、测试结果或配额快照。普通请求头、参数和请求体属于可导出配置，请勿在其中写入敏感信息。
+- **导入**　选择单个平台的 JSON 文件。系统先检查规则，再打开表单，不会向平台发送请求。核对地址、接口与鉴权，填写密钥后保存为新平台，默认停用。导入不会覆盖已有平台。文件和保存请求均以 UTF-8 计算，分别限 32 KiB，保存时还需计入密钥等字段。
+- **编辑**　切换 GET 和 POST 时分别保留请求参数草稿，只保存当前方法的设置。若另一位管理员已更改平台，本地草稿会保留。点击「重新加载最新配置」将丢弃草稿并重新打开最新版本。
+- **密钥**　使用独立的 API Key 输入框。保存后密钥加密存储，编辑时留空保留原值。更换 API 地址时需重新填写密钥或先清除。全部接口改为不鉴权后，保存会清除密钥。停用保留配置，删除会移除整条配置。
+- **历史**　任务保存当时的平台名称。之后重命名或删除平台不影响历史显示。任务编号、返回结果和密钥不写入任务历史。
 
-| 管理 API | 说明 |
+## 接口规则
+
+API 地址由 SignPlex 服务端访问，可带反向代理路径前缀。例如根地址 `https://service.example/api` 加路径 `/jobs` 得到 `https://service.example/api/jobs`。只支持 HTTP 和 HTTPS，跨主机访问建议使用 HTTPS。私网与容器主机名可用于自建部署。容器内的 localhost 指向该容器。
+
+所有操作复用同一种请求配置。路径以单个 `/` 开头，参数单独填写，不允许完整 URL、相对目录或跳转。各接口独立选择 GET 或 POST、鉴权方式、请求头和查询参数。POST 可配置嵌套 JSON 对象。
+
+| 鉴权方式 | 密钥位置 |
 | --- | --- |
-| `GET /api/v1/verification-platforms` | 按调用顺序返回 `cloudflare-solver`、`pigeonw`、`solverq` 的开关、密钥状态、API 地址、额度快照与最近测试结果 |
-| `PATCH /api/v1/verification-platforms/{provider}` | 更新 `enabled`、`api_key`，Cloudflare Solver 另可更新 `base_url`，并递增版本 |
-| `DELETE /api/v1/verification-platforms/{provider}/credential` | 清除密钥、额度与测试结果并停用 |
-| `POST /api/v1/verification-platforms/{provider}/balance/refresh` | 查询 PigeonW 或 SolverQ 的额度 |
-| `POST /api/v1/verification-platforms/cloudflare-solver/test` | 测试 Cloudflare Solver 的服务与密钥，不创建验证任务 |
+| 不携带密钥 | 此次请求不传密钥 |
+| Bearer | Authorization 请求头 |
+| 自定义请求头 | 指定头名，值为密钥 |
+| JSON 字段 | POST 请求体的指定顶层字段，自动填入 |
 
-响应只返回 `has_api_key`，不回显密钥。为 PigeonW 或 SolverQ 提交 `base_url` 返回 400。对 Cloudflare Solver 查询额度、对其他平台调用 `/test` 返回 404。测试或查询额度时平台未启用，或请求期间配置已被修改，返回 409。
+「请求参数与成功条件」内可配置预期 HTTP 状态（默认任意 2xx）、字段和值。响应路径使用点分格式，支持数组索引，如 `data.items.0.value`。匹配值为 JSON 标量，数字 `0`、字符串 `"0"`、布尔值 `false` 含义不同。成功条件留空时仍会检查 HTTP 状态、已配置的错误码字段和该操作必需的返回字段。
 
-## Cloudflare Solver
-
-[Cloudflare Solver](https://github.com/kyuphoenix/cloudflare-solver) 需要自行部署。在 SignPlex 中填写两项配置：
-
-- **API 地址**：SignPlex 服务端访问 Solver 的根地址，例如 `http://cloudflare-solver:3000`。支持 http、https 与反向代理路径前缀（如 `https://example.com/solver`），保存时去掉末尾的 `/`，不能包含账号密码、查询参数或片段。私网地址、localhost 与容器主机名均可使用。启用前必须填写，平台停用时才能清空。
-- **API Key**：Solver 部署时设置的 `API_KEY`；配置了逗号分隔的多个轮换密钥时填写其中一个。Solver 未设置 `API_KEY` 时接受任意密钥，连接测试无法发现密钥不一致，部署时应设置强随机值。
-
-「测试连接」先请求公开的 `/health`，此时不携带密钥；再携带密钥查询一个随机的不存在任务号。Solver 回答任务不存在，说明密钥已被接受；返回 401 说明密钥无效；返回 404 多为 API 地址的路径前缀有误。测试不调用 `/turnstile`，不占用求解槽位。
-
-### Docker 网络
-
-API 地址由 SignPlex 服务端访问，浏览器能打开不代表 SignPlex 能连接。SignPlex 运行在容器中时，`localhost` 与 `127.0.0.1` 指向 SignPlex 容器本身。按部署方式选择地址：
-
-- 两个服务在同一个 Compose 项目中时，使用 Solver 的服务名，例如 `http://solver:3000`。
-- 分属两个 Compose 项目时，将两个服务接入同一个外部网络，使用 Solver 的容器名，例如 `http://cloudflare-solver:3000`。
-- 使用 SignPlex 容器能访问的宿主机地址与 Solver 对外端口。
-
-外部网络示例：先运行 `docker network create signplex-solver`，再在两个项目的 `compose.yml` 中为对应服务加入该网络。
-
-```yaml
-services:
-  signplex: # Solver 项目中为 solver
-    networks: [default, signplex-solver]
-networks:
-  signplex-solver:
-    external: true
-```
-
-跨主机访问建议通过 HTTPS 反向代理。SignPlex 不跟随重定向，地址发生跳转时测试结果为「平台返回重定向」。
-
-## 各站点类型的触发方式
-
-| 站点类型 | 验证参数来源与提交方式 |
+| 操作 | 配置 |
 | --- | --- |
-| New API | `/api/status` 返回 `turnstile_check=true` 时取 `turnstile_site_key` 求解，通过查询参数 `turnstile` 提交；未公布开关但遇明确 Turnstile 拒绝时补取 Site Key 重试一次 |
-| AnyRouter | 遇明确 Turnstile 拒绝时从 `/api/status` 取 Site Key，携带 `turnstile` 查询参数重试该步骤一次 |
-| AgentRouter | 登录被明确 Turnstile 拒绝且未签发 Cookie 时，携带 `turnstile` 查询参数重试登录一次 |
-| Sub2API 二开 | 需在站点 `sub2api.turnstile` 中显式配置（见下例），求解后复查状态再提交 |
-| Custom | 需在站点模板中显式配置，支持查询参数、JSON 或表单，见 [Custom](custom-http.md#turnstile) |
+| 创建任务 | 设置任务编号字段。可在参数值中引用 `{{page_url}}`、`{{site_key}}`、`{{action}}`、`{{cdata}}`、`{{timeout}}`。没有值的可选参数会省略 |
+| 查询任务 | 通过 `{{task_id}}` 引用编号。设置状态字段、处理中值、完成值、结果字段、可选 User-Agent 字段和轮询间隔（1 至 60 秒）。若处理中响应省略成功字段，可单独放宽这一项 |
+| 配额查询 | 按需开启，设置查询接口和配额字段。卡片统一显示「剩余配额」。未配置查询时显示 `∞`，已配置但尚无读数时显示「暂无读数」。零值显示 `0`，查询失败时保留上次成功读数及更新时间 |
+| 连接测试 | 关闭、复用配额查询或使用自定义只读接口。公开健康检查只能确认服务可达。可在健康检查通过后，再请求独立的鉴权接口并匹配预期返回值。二次校验里的 `{{task_id}}` 为临时随机编号 |
 
-Sub2API 配置示例（`token_location` 支持 `json` 或 `query`，默认 `json` / `turnstile_token`）：
+模板仅在请求头值、查询参数值和 JSON 字符串值中展开。路径和字段名不执行替换。平台请求不携带站点账号凭据，不使用账号代理，不跟随重定向。请仅配置可信服务和只读的测试、配额接口，确保测试操作不会创建计费任务。
 
-```json
-{
-  "turnstile": {
-    "site_key": "0x4AAAAAAA...",
-    "page_path": "/checkin",
-    "token_location": "json",
-    "token_field": "turnstile_token",
-    "action": "checkin",
-    "cdata": ""
-  }
-}
-```
+### 错误与测试
 
-## 提交边界、网络与记录
+错误码字段用于读取上游错误标识。可填写上游错误码或带 HTTP 状态的组合，例如 `429:QUOTA_EXCEEDED`。数字 `321` 和字符串 `"321"` 共用同一条错误码映射。HTTP 2xx 下，未配置错误映射的 `0` 和 `"0"` 表示无错误，仍需满足成功条件。映射结果只能使用系统定义的结果码，如 `rate_limit`、`daily_limit`、`insufficient_balance`、`key_invalid` 或 `platform_unavailable`。未识别的错误不会当成成功。
 
-- **安全边界**：每个账号独立求解，token 仅驻留内存且限单次提交。仅明确的应用层 Turnstile 拒绝才允许清除提交标记并重提；HTML、5xx、超时或 429 不自动重提。进程中断不恢复进行中的验证任务，标记为需手动重试。
-- **网络与 UA**：PigeonW 与 SolverQ 请求直连固定 HTTPS 主机，Cloudflare Solver 请求直连保存的 API 地址；均不走账号代理、不发送账号凭据、不跟随重定向。Cloudflare Solver 的密钥只放在 `Authorization` 请求头中。SolverQ 返回有效 `solution.userAgent` 时，仅提交该验证 token 的请求使用该 UA，其余请求沿用全局 UA。
-- **历史与部署**：`GET /api/v1/runs/{run}` 的 `verification_tasks` 展示平台调用结果，`provider` 为 `cloudflare-solver`、`pigeonw` 或 `solverq`，不持久化或返回 taskId 与 token。手动签到采用异步批次执行，反向代理保持默认读取超时即可。
-- **升级**：数据库版本 25 为平台配置增加 API 地址并加入停用的 Cloudflare Solver，已有平台的开关、密钥、额度快照与验证历史保持不变。
+启用并保存后才能执行测试。独立测试和配额查询各自记录结果。复用配额时一次查询同时更新两者。更改密钥、地址或接口规则会清除旧读数和测试结果。已删除、已停用或改过配置的平台不会接受旧请求的回写。
+
+上游协议和计费差异可查阅[接口参考](verification-platforms-api.md)。连接测试不会检查所有业务接口。
+
+## 站点与执行记录
+
+各站点继续使用原有 Turnstile 设置，无需单独绑定平台。New API、AnyRouter 和 AgentRouter 沿用站点各自的触发规则。[Sub2API](sub2api-design.md) 和 [Custom](custom-http.md#turnstile) 需要在站点模板中显式配置。
+
+手动签到、批量签到与定时签到共用平台列表。只读核对不创建验证任务。验证结果仅在内存中供当前账号单次使用。目标站拒绝提交后不会仅因平台还有候选项而再次创建任务。请求异常或进程中断仍按站点原有的提交边界处理。
+
+## 管理 API
+
+下表以 `/api/v1/verification-platforms` 为根路径。`{id}` 为响应中的 `provider`，只标识实例。编辑时传入当前 `revision` 可防止覆盖过期配置。
+
+| 方法 | 相对路径 | 操作 |
+| --- | --- | --- |
+| GET | / | 按调用顺序读取列表，密钥仅返回 `has_api_key` |
+| POST | / | 新建，支持 `name`、`base_url`、`config`、`enabled`、`api_key` |
+| POST | /preview | 校验单个导入模板，不写库 |
+| PATCH | /{id} | 更新指定字段，提交 `config` 时整体替换规则 |
+| POST | /{id}/move | 移动到 `target` 指定实例的当前位置 |
+| DELETE | /{id} | 传入当前 `revision` 删除实例 |
+| DELETE | /{id}/credential | 传入当前 `revision` 清密钥并停用。版本冲突返回 HTTP 409 |
+| POST | /{id}/balance/refresh | 刷新配额 |
+| POST | /{id}/test | 执行所选连接测试 |
+
+启用配额查询时，`config.balance` 只接受查询接口 `request` 和数值字段路径 `field`。平台响应的顶层字段 `balance` 以字符串返回剩余配额，零值为 `"0"`，没有成功读数时为 `null`。`observed_at` 记录最近一次查询成功的时间。
+
+复用配额查询时，`last_result` 同时表示连接测试和配额查询的结果。单独查询配额时，结果记录在 `balance_result`，不影响连接测试。
+
+执行详情 `GET /api/v1/runs/{run}` 的 `verification_tasks` 提供实例 ID、任务开始时的平台名称 `platform_name`、起止时间、状态和 HTTP 结果。升级前的历史记录用原平台标识作为名称。

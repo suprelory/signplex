@@ -19,7 +19,7 @@ import (
 )
 
 // SchemaVersion is the database version after all migrations have run.
-const SchemaVersion = 27
+const SchemaVersion = 28
 
 //go:embed schema.sql
 var schema string
@@ -98,6 +98,9 @@ var notificationHistoryMigration string
 
 //go:embed migrations/027_history_indexes.sql
 var historyIndexesMigration string
+
+//go:embed migrations/028_verification_instances.sql
+var verificationInstancesMigration string
 
 type Store struct {
 	DB          *sql.DB
@@ -309,6 +312,11 @@ func Open(ctx context.Context, dir, keyPath string, initialize bool) (*Store, er
 	case 26:
 		if _, err = tx.ExecContext(ctx, historyIndexesMigration); err != nil {
 			return nil, err
+		}
+		fallthrough
+	case 27:
+		if _, err = tx.ExecContext(ctx, verificationInstancesMigration); err != nil {
+			return nil, fmt.Errorf("初始化验证平台失败: %w", err)
 		}
 		fallthrough
 	case SchemaVersion:

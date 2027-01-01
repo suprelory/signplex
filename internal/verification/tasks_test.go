@@ -9,6 +9,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"signplex/internal/verification/verificationtest"
+)
+
+const (
+	PigeonW          = verificationtest.PigeonW
+	CloudflareSolver = verificationtest.CloudflareSolver
+	SolverQ          = verificationtest.SolverQ
 )
 
 type taskTransport func(*http.Request) (*http.Response, error)
@@ -18,6 +26,32 @@ func reply(status int, body string) (*http.Response, error) {
 	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 func taskUA(context.Context) (string, error) { return "configured-UA", nil }
+
+func testPlatform(t *testing.T, id, key string, address ...string) Platform {
+	t.Helper()
+	var seeds []struct {
+		Provider string `json:"provider"`
+		Platform
+	}
+	if err := json.Unmarshal([]byte(verificationtest.Fixtures), &seeds); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range seeds {
+		if p.Provider != id {
+			continue
+		}
+		if err := p.Config.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		p.Key = key
+		if len(address) > 0 {
+			p.BaseURL = address[0]
+		}
+		return p.Platform
+	}
+	t.Fatal("missing test configuration")
+	return Platform{}
+}
 
 func TestTaskProtocolsAndPolling(t *testing.T) {
 	for _, provider := range []string{PigeonW, SolverQ} {
@@ -74,7 +108,7 @@ func TestTaskProtocolsAndPolling(t *testing.T) {
 					return reply(200, `{"errorId":0,"status":"ready","solution":{"token":"solved-token","userAgent":"solver-UA"}}`)
 				}
 			})
-			token, o := c.Solve(t.Context(), Platform{Provider: provider, Key: "provider-key"}, Challenge{PageURL: "https://site.example/prefix/", SiteKey: "0x4-test", Action: "checkin", CData: "data"}, func(context.Context) error { checks++; return nil })
+			token, o := c.Solve(t.Context(), testPlatform(t, provider, "provider-key"), Challenge{PageURL: "https://site.example/prefix/", SiteKey: "0x4-test", Action: "checkin", CData: "data"}, func(context.Context) error { checks++; return nil })
 			wantUA := ""
 			if provider == SolverQ {
 				wantUA = "solver-UA"
@@ -116,7 +150,7 @@ func TestTaskFailuresAreBoundedAndSanitized(t *testing.T) {
 				}
 				return reply(tc.status, tc.body)
 			})}
-			token, o := c.Solve(t.Context(), Platform{Provider: PigeonW, Key: "key"}, Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
+			token, o := c.Solve(t.Context(), testPlatform(t, PigeonW, "key"), Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
 			wantCalls := 1
 			phase := "create"
 			if tc.poll {
@@ -144,7 +178,7 @@ func TestTaskTimeoutAndConfigurationFence(t *testing.T) {
 				}
 				return reply(200, `{"status":"processing"}`)
 			})}
-		_, o := c.Solve(t.Context(), Platform{Provider: PigeonW, Key: "key"}, Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, func(context.Context) error {
+		_, o := c.Solve(t.Context(), testPlatform(t, PigeonW, "key"), Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, func(context.Context) error {
 			if fence && calls > 0 {
 				return fmt.Errorf("changed")
 			}
@@ -201,7 +235,7 @@ func TestProviderTaskErrors(t *testing.T) {
 				}
 				return reply(tc.status, fmt.Sprintf(`{"errorId":1,"errorCode":%q,"errorDescription":"private"}`, tc.code))
 			})}
-			token, got := c.Solve(t.Context(), Platform{Provider: tc.provider, BaseURL: "http://solver.internal:3000", Key: "key"}, Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
+			token, got := c.Solve(t.Context(), testPlatform(t, tc.provider, "key", "http://solver.internal:3000"), Challenge{PageURL: "https://site.example/", SiteKey: "0x4-test"}, nil)
 			want := Outcome{Code: tc.want, HTTP: tc.status, Phase: "create", UpstreamCode: tc.code}
 			if tc.want == "business_error" || tc.want == "rate_limit" || tc.want == "endpoint_not_found" {
 				want.UpstreamCode = ""

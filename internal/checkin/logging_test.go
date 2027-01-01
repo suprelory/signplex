@@ -13,6 +13,7 @@ import (
 
 	"signplex/internal/service"
 	"signplex/internal/verification"
+	"signplex/internal/verification/verificationtest"
 )
 
 func captureLogs(f *fixture, level slog.Level) *bytes.Buffer {
@@ -121,7 +122,8 @@ func TestSolverQBusinessFailureLogsOneSanitizedProviderEvent(t *testing.T) {
 		status(w, false)
 	})
 	buf := captureLogs(f, slog.LevelWarn)
-	if _, err := f.UpdateVerificationPlatform(t.Context(), verification.SolverQ, new(true), nil, new("private-fixture-key")); err != nil {
+	verificationtest.Install(t, f.DB)
+	if _, err := f.SaveVerificationPlatform(t.Context(), verificationtest.SolverQ, service.PlatformInput{Enabled: new(true), APIKey: new("private-fixture-key")}); err != nil {
 		t.Fatal(err)
 	}
 	f.Verification = &verification.TaskClient{Transport: verificationTransport(func(*http.Request) (*http.Response, error) {

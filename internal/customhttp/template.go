@@ -103,13 +103,28 @@ func (c Config) Prepare(ctx context.Context, base, day string, credentials map[s
 	if err := c.ValidateCredentials(credentials, false); err != nil {
 		return nil, err
 	}
+	return r.build(ctx, base, c.Headers, func(s string) string { return expand(s, day, credentials) })
+}
+
+// ValidateEndpoint checks a GET or POST request whose variables have already
+// been bound. It shares the path, header and payload restrictions of Custom.
+func (r *Request) ValidateEndpoint() error {
+	return r.validate(true, nil)
+}
+
+// PrepareEndpoint encodes bound values literally, without a second template pass.
+func (r Request) PrepareEndpoint(ctx context.Context, base string) (*http.Request, error) {
+	return r.build(ctx, base, nil, func(s string) string { return s })
+}
+
+func (r Request) build(ctx context.Context, base string, common map[string]string, render func(string) string) (*http.Request, error) {
 	u, err := url.Parse(base + r.Path)
 	if err != nil {
 		return nil, errors.New("请求地址无效")
 	}
 	q := url.Values{}
 	for key, value := range r.Query {
-		q.Set(key, expand(value, day, credentials))
+		q.Set(key, render(value))
 	}
 	u.RawQuery = q.Encode()
 	var raw []byte
@@ -120,7 +135,7 @@ func (c Config) Prepare(ctx context.Context, base, day string, credentials map[s
 		if err != nil {
 			return nil, errors.New("JSON 模板无效")
 		}
-		v, err = walkJSON(v, func(s string) (string, error) { return expand(s, day, credentials), nil }, 0)
+		v, err = walkJSON(v, func(s string) (string, error) { return render(s), nil }, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -132,7 +147,7 @@ func (c Config) Prepare(ctx context.Context, base, day string, credentials map[s
 	case "form":
 		form := url.Values{}
 		for key, value := range r.Form {
-			form.Set(key, expand(value, day, credentials))
+			form.Set(key, render(value))
 		}
 		raw = []byte(form.Encode())
 		typ = "application/x-www-form-urlencoded"
@@ -144,9 +159,9 @@ func (c Config) Prepare(ctx context.Context, base, day string, credentials map[s
 	if err != nil {
 		return nil, errors.New("请求地址无效")
 	}
-	for _, headers := range []map[string]string{c.Headers, r.Headers} {
+	for _, headers := range []map[string]string{common, r.Headers} {
 		for key, value := range headers {
-			value = expand(value, day, credentials)
+			value = render(value)
 			if !validHeaderValue(value) {
 				return nil, errors.New("凭据不能用于该请求头")
 			}

@@ -1,5 +1,7 @@
 # 验证平台 API 参考
 
+> 本页保留三家上游的协议与旧版调用示例，供配置时核对。数据库版本 28 起无内置平台，实际路径、鉴权、轮询间隔、配额与测试方式取决于[自定义配置](verification-platforms-design.md)。
+
 SignPlex 使用 PigeonW、SolverQ 两家平台的余额查询和异步 Turnstile 任务接口，以及用户自建的 Cloudflare Solver 的健康检查和异步 Turnstile 任务接口。PigeonW 与 SolverQ 部分于 2026-12-20 对照 [PigeonW 接口文档](https://cloudflare.pigeonw.com/docs) 和 [SolverQ 使用文档](https://solver.000.moe/#docs) 核对，示例金额来自平台文档。Cloudflare Solver 部分于 2026-12-24 对照 [cloudflare-solver 接口文档](https://github.com/kyuphoenix/cloudflare-solver/blob/1c0a38bb16c567232ec2503d7816c376e0fbd8c7/docs/api.md) 及同一提交的服务端实现核对。
 
 ## 能力对照
@@ -37,7 +39,7 @@ SignPlex 查询 PigeonW 余额时通过请求头传递平台令牌，查询 Solv
 | 请求体 | 无 |
 | 成功标记 | 示例返回数值 `errorId: 0` |
 
-PigeonW 余额查询的成功响应示例。
+以下是 PigeonW 返回的成功响应示例。SignPlex 校验成功标记后只保存 `balance` 数值和本次查询的时间。
 
 ```json
 {

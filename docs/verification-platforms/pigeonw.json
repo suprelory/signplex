@@ -1,0 +1,73 @@
+{
+  "name": "PigeonW",
+  "base_url": "https://cloudflare.pigeonw.com",
+  "config": {
+    "create": {
+      "method": "GET",
+      "path": "/turnstile",
+      "auth": "bearer",
+      "query": {
+        "url": "{{page_url}}",
+        "sitekey": "{{site_key}}",
+        "action": "{{action}}",
+        "cdata": "{{cdata}}"
+      },
+      "success": {
+        "field": "errorId",
+        "value": 0
+      }
+    },
+    "poll": {
+      "method": "GET",
+      "path": "/result",
+      "auth": "bearer",
+      "query": {
+        "id": "{{task_id}}"
+      },
+      "success": {
+        "field": "errorId",
+        "value": 0
+      }
+    },
+    "task_id_field": "taskId",
+    "status_field": "status",
+    "pending": "processing",
+    "ready": "ready",
+    "result_field": "solution.token",
+    "interval": 1,
+    "allow_pending_without_success": true,
+    "balance": {
+      "request": {
+        "method": "GET",
+        "path": "/balance",
+        "auth": "bearer",
+        "success": {
+          "field": "errorId",
+          "value": 0
+        }
+      },
+      "field": "balance"
+    },
+    "test": {
+      "mode": "balance"
+    },
+    "error_field": "errorCode",
+    "errors": {
+      "401:ERROR_KEY_DOES_NOT_EXIST": "key_invalid",
+      "403:ERROR_KEY_DENIED_ACCESS": "account_disabled",
+      "403:ERROR_ACCOUNT_EXPIRED": "account_expired",
+      "402:ERROR_ZERO_BALANCE": "insufficient_balance",
+      "429:ERROR_DAILY_LIMIT": "daily_limit",
+      "429:ERROR_RATE_LIMIT": "rpm_limit",
+      "429:ERROR_CONCURRENCY_LIMIT": "concurrency_limit",
+      "503:ERROR_NO_SLOT_AVAILABLE": "platform_busy",
+      "503:ERROR_SERVICE_UNAVAILABLE": "platform_unavailable",
+      "200:ERROR_WRONG_PAGEURL": "invalid_task",
+      "200:ERROR_WRONG_CAPTCHA_ID": "task_not_found",
+      "200:ERROR_PROXY_REQUIRED": "proxy_required",
+      "200:ERROR_CF_CLEARANCE_FAILED": "clearance_failed",
+      "200:ERROR_TIMEOUT": "platform_timeout",
+      "200:ERROR_CAPTCHA_UNSOLVABLE": "unsolvable"
+    }
+  }
+}

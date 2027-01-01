@@ -115,7 +115,11 @@ func NewWithOptions(runner checkin.Runner, adminToken string, opts Options) http
 			r.Post("/notification-deliveries/{delivery}/retry", s.retryNotificationDelivery)
 			r.Route("/verification-platforms", func(r chi.Router) {
 				r.Get("/", s.verificationPlatforms)
+				r.Post("/", s.updateVerificationPlatform)
+				r.Post("/preview", s.previewVerificationPlatform)
 				r.Patch("/{provider}", s.updateVerificationPlatform)
+				r.Delete("/{provider}", s.deleteVerificationPlatform)
+				r.Post("/{provider}/move", s.moveVerificationPlatform)
 				r.Delete("/{provider}/credential", s.clearVerificationKey)
 				r.Post("/{provider}/balance/refresh", s.refreshVerificationBalance)
 				r.Post("/{provider}/test", s.testVerificationPlatform)

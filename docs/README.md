@@ -9,7 +9,7 @@
 | [账号、计划与执行记录](usage.md) | 签到计划、手动批次、删除与清理、New API 凭据、全局设置与运维说明 |
 | [签到结果通知](notifications.md) | Webhook、Telegram、飞书、钉钉、企业微信配置、投递规则与管理 API |
 | [代理配置](proxy-management-design.md) | 代理节点管理、连通性测试、出口地理位置与引用明细 |
-| [验证平台配置](verification-platforms-design.md) | Cloudflare Solver / PigeonW / SolverQ Turnstile 验证配置、调用顺序与提交边界 |
+| [验证平台配置](verification-platforms-design.md) | 自定义平台、接口规则、配额、连接测试与配置导入导出 |
 | [Web 页面预览](assets/web-preview/README.md) | 桌面端、移动端及常用弹窗界面截图 |
 
 ## 站点接入
