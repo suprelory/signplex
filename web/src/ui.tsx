@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { ArrowUpRight, Box, CircleAlert, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { clock, completed, label, needsAttention, sitePath, todayState } from './api'
@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { useDialogFocus } from '@/hooks/use-dialog-focus'
 import { CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useProxy } from '@/stores/workspace'
+import { navigate } from '@/lib/route'
 
 const brandIcon = new URL('../mark.svg?no-inline', import.meta.url).href
 
@@ -148,12 +149,23 @@ export function SiteIcon({ site }: { site: SiteView }) {
     </span>
   )
 }
+export function RouteLink({ href, onClick, ...props }: ComponentProps<'a'> & { href: string }) {
+  return <a {...props} href={href} onClick={event => {
+    onClick?.(event)
+    const link = event.currentTarget
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+        (link.target && link.target !== '_self') || link.hasAttribute('download') || link.origin !== window.location.origin || link.hash) return
+    event.preventDefault()
+    navigate(link.pathname + link.search)
+  }} />
+}
+
 export function TextLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a className="text-link" href={href}>
+    <RouteLink className="text-link" href={href}>
       {children}
       <ArrowUpRight size={14} />
-    </a>
+    </RouteLink>
   )
 }
 export function Problem({ text }: { text: string }) {

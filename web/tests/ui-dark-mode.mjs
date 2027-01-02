@@ -87,7 +87,7 @@ async function checkFirstFrame(page, mode, scheme) {
   }, { times: 1 })
   try {
     if (mode) await page.reload({ waitUntil: 'commit' })
-    else await page.goto('/#/', { waitUntil: 'commit' })
+    else await page.goto('/', { waitUntil: 'commit' })
     await page.waitForFunction(() => document.styleSheets.length > 0 && !!document.body)
     await checkTheme(page, mode, scheme)
   } finally {
@@ -134,7 +134,7 @@ async function waitForTransitions(page, selector) {
 }
 
 async function checkControlContrast(page) {
-  await page.goto('/#/settings/cleanup')
+  await page.goto('/settings/cleanup')
   const toggle = page.getByRole('switch', { name: '启用自动清理' })
   await toggle.uncheck()
   const active = page.locator('.side-nav [aria-current="page"]')
@@ -170,13 +170,13 @@ export async function checkDarkMode(browser, baseURL, adminToken) {
     await checkFirstFrame(page, null, 'dark')
 
     for (const [route, heading] of [['/', '签到总览'], ['/sites', '站点与账号'], ['/accounts', '账号总览'], ['/runs', '执行记录'], ['/settings', '全局设置']]) {
-      await page.goto('/#' + route)
+      await page.goto(route)
       await page.getByRole('heading', { name: heading, exact: true }).waitFor()
       await page.waitForLoadState('networkidle')
       const failures = await page.evaluate(contrastReport)
       assert.deepEqual(failures, [], `low contrast on ${route}`)
     }
-    await page.goto('/#/sites')
+    await page.goto('/sites')
     await page.getByRole('button', { name: '添加站点', exact: true }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('站点名称', { exact: true }).waitFor()

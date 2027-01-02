@@ -67,7 +67,7 @@ try {
   page.on('console', event => { if (event.type() === 'warning') warnings.push(event.text()) })
   page.on('dialog', async dialog => { nativeDialogs.push(dialog.message()); await dialog.dismiss() })
   await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
-  await page.goto('/#/sites')
+  await page.goto('/sites')
   // A cached pre-upgrade /mark.svg must not be used by the favicon or the login page.
   const favicon = await page.locator('link[rel="icon"]').getAttribute('href')
   assert.match(favicon, /^\/assets\/mark-[\w-]+\.svg$/)
@@ -171,7 +171,7 @@ try {
   await page.locator('[data-sonner-toast]').filter({ hasText: '站点已创建' }).waitFor()
   assert.equal(await page.locator('[data-sonner-toaster]').evaluate(e => getComputedStyle(e).position), 'fixed')
   await page.getByRole('heading', { name: '组件回归站点', exact: true }).waitFor()
-  const sitePath = new URL(page.url()).hash.slice(1)
+  const sitePath = new URL(page.url()).pathname
   assert.ok(sitePath.startsWith('/sites/'))
   const paused = await context.request.patch('/api/v1' + sitePath, { data: { enabled: false } })
   assert.ok(paused.ok())
@@ -232,7 +232,7 @@ try {
   await page.getByRole('menu').waitFor({ state: 'hidden' })
 
   // Keep the account off while enabling its site, then check the mobile label and detail page.
-  await page.goto('/#/')
+  await page.goto('/')
   const siteTable = page.locator('.site-table')
   await siteTable.getByRole('columnheader', { name: '启用', exact: true }).waitFor()
   assert.equal(await siteTable.locator('[data-label="启用"]').innerText(), '')
@@ -314,7 +314,7 @@ try {
 
   // Mobile portals must stay within the viewport and retain keyboard focus.
   for (const [route, button] of [['/sites', '添加站点'], ['/runs', '批量清理'], ['/settings/notifications', '添加渠道']]) {
-    await page.goto('/#' + route)
+    await page.goto(route)
     const trigger = page.getByRole('button', { name: button, exact: true })
     await trigger.click()
     await dialog.waitFor()
@@ -342,18 +342,28 @@ try {
     await trigger.and(page.locator(':focus')).waitFor()
   }
 
-  // Store lifetime follows authentication, while route changes dismiss overlays.
+  // A legacy bookmark is replaced in place. In-app history must keep the same document.
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto('/#/sites')
+  await page.goto('/#/schedule?status=done')
+  await page.getByRole('heading', { name: '账号总览', exact: true }).waitFor()
+  assert.equal(page.url(), baseURL + '/accounts?status=done')
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin)
+  const sitesLink = page.locator('.side-nav a[href="/sites"]')
+  await sitesLink.click()
+  assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin)
+  // Store lifetime follows authentication, while route changes dismiss overlays.
   await page.getByRole('button', { name: '添加站点', exact: true }).click()
-  await page.evaluate(() => { location.hash = '/accounts' })
+  await page.goBack()
   await dialog.waitFor({ state: 'detached' })
   await page.getByRole('heading', { name: '账号总览', exact: true }).waitFor()
+  assert.equal(page.url(), baseURL + '/accounts?status=done')
   const seeded = await context.request.post('/api/v1/sites', { data: {
     name: '会话状态回归', base_url: 'https://session-test.invalid', timezone: 'UTC', default_cron: '0 0 1 1 *',
   } })
   assert.ok(seeded.ok())
-  await page.goto('/#/sites')
+  await page.goForward()
+  await page.getByRole('heading', { name: '站点与账号', exact: true }).waitFor()
+  assert.equal(page.url(), baseURL + '/sites')
   await page.getByRole('button', { name: '刷新数据', exact: true }).click()
   await page.getByRole('link').filter({ hasText: '会话状态回归' }).waitFor()
   await page.getByRole('button', { name: '添加站点', exact: true }).click()

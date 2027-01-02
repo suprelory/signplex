@@ -55,14 +55,14 @@ New API 的余额与奖励按站点 `quota_per_unit` 换算（如 500,000 quota/
 
 全局设置分为四个分类，支持直接访问或收藏：
 
-| 分类 | 地址片段 | 内容 |
+| 分类 | 页面路径 | 内容 |
 | --- | --- | --- |
-| 网络设置 | `#/settings/network` | 全局 User-Agent、代理配置与引用 |
-| 记录清理 | `#/settings/cleanup` | 自动清理期限、下次执行时间与清理结果 |
-| 验证平台 | `#/settings/verification` | [自定义接口](verification-platforms-design.md)、平台顺序、密钥、配额、连接测试和 JSON 导入导出 |
-| 消息通知 | `#/settings/notifications` | 通知渠道、接收端测试与投递历史 |
+| 网络设置 | `/settings/network` | 全局 User-Agent、代理配置与引用 |
+| 记录清理 | `/settings/cleanup` | 自动清理期限、下次执行时间与清理结果 |
+| 验证平台 | `/settings/verification` | [自定义接口](verification-platforms-design.md)、平台顺序、密钥、配额、连接测试和 JSON 导入导出 |
+| 消息通知 | `/settings/notifications` | 通知渠道、接收端测试与投递历史 |
 
-`#/settings` 默认打开网络设置。网络与清理设置在分类切换时会保留草稿，刷新页面、离开设置页或退出登录会清除草稿。验证平台在独立表单中编辑，已保存的密钥不会回显。数据库升级至版本 28 时会清空旧验证平台设置，需重新添加。
+`/settings` 默认打开网络设置。网络与清理设置在分类切换时会保留草稿，刷新页面、离开设置页或退出登录会清除草稿。验证平台在独立表单中编辑，已保存的密钥不会回显。数据库升级至版本 28 时会清空旧验证平台设置，需重新添加。
 
 ## 请求设置和站点图标
 
@@ -73,6 +73,8 @@ New API 的余额与奖励按站点 `quota_per_unit` 换算（如 500,000 quota/
 ## 会话、日志与运维
 
 ### 反向代理与管理会话
+
+面板使用浏览器 History 路由。请将根路径和各页面路径连同查询参数转发给 SignPlex，确保直接打开或刷新 `/sites/站点ID`、`/runs?state=failed` 和 `/settings/cleanup` 时能加载页面。旧的 `/#/…` 书签会自动转换为新地址。
 
 本机 HTTP 直连可沿用默认设置。通过反向代理访问时设置 `SIGNPLEX_ADMIN_TOKEN`，保留浏览器发送的 `Host`，并限制后端端口的可访问范围。仅对外提供 HTTPS 时建议设置 `SIGNPLEX_SECURE_COOKIE=true`，即使代理通过 HTTP 回源且请求没有 `Origin`，登录和注销也会带上 `Secure`。这项设置不会为服务启用 TLS。
 

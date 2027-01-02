@@ -55,6 +55,45 @@ func TestManagementErrorIdentifiesRequestWithoutLoggingInputs(t *testing.T) {
 	}
 }
 
+func TestWorkspaceHistoryRoutes(t *testing.T) {
+	h := New(testRunner(t), "test-admin")
+	const base = "https://panel.example"
+	root := compressionRequest(h, "GET", base+"/", "", nil)
+	if root.Code != http.StatusOK || !strings.Contains(root.Body.String(), `id="root"`) {
+		t.Fatal("missing workspace entry")
+	}
+	for _, path := range []string{
+		"/sites", "/sites/site-id", "/accounts?status=done", "/schedule", "/runs?state=failed&page=2",
+		"/settings", "/settings/network", "/settings/cleanup", "/settings/verification", "/settings/notifications/",
+	} {
+		t.Run(path, func(t *testing.T) {
+			resp := compressionRequest(h, "GET", base+path, "", nil)
+			if resp.Code != http.StatusOK || resp.Body.String() != root.Body.String() || resp.Header().Get("Location") != "" {
+				t.Fatalf("expected the workspace entry, got HTTP %d", resp.Code)
+			}
+			for _, name := range []string{"Content-Type", "Cache-Control", "Content-Security-Policy"} {
+				if got := resp.Header().Get(name); got == "" || got != root.Header().Get(name) {
+					t.Errorf("unexpected %s: %q", name, got)
+				}
+			}
+			compressed := compressionRequest(h, "GET", base+path, "gzip", nil)
+			if decodedBody(t, compressed) != root.Body.String() {
+				t.Error("incorrect compressed workspace entry")
+			}
+			head := compressionRequest(h, "HEAD", base+path, "", nil)
+			if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Type") != root.Header().Get("Content-Type") {
+				t.Errorf("unexpected HEAD response: %d %v", head.Code, head.Header())
+			}
+		})
+	}
+	for _, path := range []string{"/assets/missing.js", "/missing.css", "/missing", "/sites/missing.js", "/sites/id/extra", "/settings/unknown", "/api/v1/missing"} {
+		resp := compressionRequest(h, "GET", base+path, "", http.Header{"Accept": {"text/html"}})
+		if resp.Code != http.StatusNotFound || strings.Contains(resp.Header().Get("Content-Type"), "text/html") {
+			t.Errorf("%s: expected a 404, got %d %v", path, resp.Code, resp.Header())
+		}
+	}
+}
+
 func TestEmbeddedWorkspaceAndAdminSession(t *testing.T) {
 	runner := testRunner(t)
 	verificationtest.Install(t, runner.DB)

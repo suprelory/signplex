@@ -21,7 +21,7 @@ import { CopyButton } from '@/components/copy-button'
 import { ResourceMenu } from '@/components/resource-menu'
 import { ResourceSwitch } from '@/components/resource-switch'
 import { Pagination, usePagination } from './pagination'
-import { Empty, PageHead, PanelHead, SiteIcon, TodayStatus } from './ui'
+import { Empty, PageHead, PanelHead, RouteLink, SiteIcon, TodayStatus } from './ui'
 import { resourceBusy, useControls, type Controls } from '@/stores/ui'
 import { useBalances, useProxy } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
@@ -228,10 +228,10 @@ export function SiteDetail({ site }: { site: SiteView }) {
   const visibleAccounts = site.accounts.slice(paging.offset, paging.offset + paging.pageSize)
   return (
     <>
-      <a className="back" href="#/sites">
+      <RouteLink className="back" href="/sites">
         <ArrowLeft size={15} />
         全部站点
-      </a>
+      </RouteLink>
       <PageHead
         title={
           <span className="identity">

@@ -40,7 +40,7 @@ export async function checkCustomHTTP(browser, baseURL, adminToken) {
     page.on('pageerror', error => errors.push(String(error)))
     await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
     const dialog = page.getByRole('dialog')
-    await page.goto('/#/sites')
+    await page.goto('/sites')
     const row = page.locator('.site-table tbody tr').filter({ hasText: 'HTTP 失败重试回归' })
     await row.getByText('Custom', { exact: true }).waitFor()
     await row.getByRole('link', { name: '管理 HTTP 失败重试回归', exact: true }).click()
@@ -66,7 +66,7 @@ export async function checkCustomHTTP(browser, baseURL, adminToken) {
     const run = batch.accounts[0]
     assert.equal(run.state, 'failed')
     assert.ok(run.next_try_at)
-    await page.goto(`/#/runs?account=${account.account_id}`)
+    await page.goto(`/runs?account=${account.account_id}`)
     await page.getByRole('button', { name: '详情', exact: true }).click()
     await dialog.getByText('等待重试', { exact: true }).waitFor()
     const before = { reads, submissions }

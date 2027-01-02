@@ -1,15 +1,15 @@
 import { TableRow, TableCell, Table, TableHeader, TableHead, TableBody } from '@/components/ui/table'
 import { Card } from '@/components/ui/card'
 import { NativeSelect } from '@/components/ui/native-select'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Check, LoaderCircle, Play, UsersRound } from 'lucide-react'
 import { accountPath, completed, needsAttention, planLabel, running, sitePath, todayState } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
 import { execute, runOperation } from '@/lib/site-actions'
-import { useRouteSearch } from '@/lib/route'
+import { replaceRouteParams, useRouteSearch } from '@/lib/route'
 import { BalanceValue } from '@/components/balance-value'
 import { Pagination, usePagination } from './pagination'
-import { Empty, ListSearch, PageHead, SiteIcon, TextLink, TodayStatus } from './ui'
+import { Empty, ListSearch, PageHead, RouteLink, SiteIcon, TextLink, TodayStatus } from './ui'
 import { StatTiles, type StatTile } from '@/components/stat-tiles'
 import { resourceBusy, useControls } from '@/stores/ui'
 import { useBalances, useSites } from '@/stores/workspace'
@@ -52,13 +52,13 @@ function AccountListRow({ row, reading, now }: { row: AccountRow; reading?: Acco
     <TableRow>
       <TableCell><strong className="account-name" title={account.name}>{account.name}</strong></TableCell>
       <TableCell className="account-site">
-        <a className="identity" href={'#' + sitePath(site)}>
+        <RouteLink className="identity" href={sitePath(site)}>
           <SiteIcon site={site} />
           <span className="account-site-text">
             <strong title={site.name}>{site.name}</strong>
             <small title={site.base_url}>{site.base_url}</small>
           </span>
-        </a>
+        </RouteLink>
       </TableCell>
       <TableCell column="status" data-label="今日状态">
         <TodayStatus site={site} id={account.account_id} emptyLabel={paused || '待签到'} />
@@ -103,10 +103,7 @@ export function Accounts() {
   const [search, setSearch] = useState('')
   const [siteFilter, setSiteFilter] = useState('')
   const [sortBy, setSortBy] = useState<SortMode>('name')
-  const [status, setStatus] = useState<Status>(() => (isStatus(urlStatus) ? urlStatus : 'all'))
-  useEffect(() => {
-    if (isStatus(urlStatus)) setStatus(urlStatus)
-  }, [urlStatus])
+  const status = isStatus(urlStatus) ? urlStatus : 'all'
 
   const rows = useMemo(() => {
     const accounts = sites.flatMap((site) => site.accounts.map((account) => {
@@ -162,7 +159,7 @@ export function Accounts() {
           <StatTiles
             ariaLabel="按今日状态筛选"
             selected={status}
-            onSelect={(key) => { setStatus(key); paging.setPage(1) }}
+            onSelect={key => { replaceRouteParams('/accounts', { status: key === 'all' ? '' : key }); paging.setPage(1) }}
             tiles={[
               { key: 'all', label: statuses.all, count: counts.all, tone: 'neutral' },
               { key: 'pending', label: statuses.pending, count: counts.pending, tone: 'info' },
@@ -186,7 +183,7 @@ export function Accounts() {
         </div>}
         {!rows.length ? (
           <Empty icon={UsersRound} title="还没有账号" detail="进入站点详情即可添加账号。">
-            <TextLink href="#/sites">前往站点与账号</TextLink>
+            <TextLink href="/sites">前往站点与账号</TextLink>
           </Empty>
         ) : matches.length === 0 ? (
           <Empty icon={UsersRound} title="没有匹配的账号" detail="可调整今日状态、站点或搜索条件。" />

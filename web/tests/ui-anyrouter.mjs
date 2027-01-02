@@ -16,7 +16,7 @@ export async function checkAnyRouter(browser, baseURL, adminToken) {
     const errors = []
     page.on('pageerror', error => errors.push(String(error)))
     await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
-    await page.goto('/#/sites/' + site.site_id)
+    await page.goto('/sites/' + site.site_id)
     await page.getByRole('button', { name: '添加账号', exact: true }).click()
     const dialog = page.getByRole('dialog')
     assert.equal(await dialog.getByLabel('认证方式').count(), 0)

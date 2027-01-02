@@ -9,7 +9,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     const scripts = new Set()
     page.on('request', request => { if (request.resourceType() === 'script') scripts.add(new URL(request.url()).pathname) })
     await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
-    await page.goto('/#/sites')
+    await page.goto('/sites')
     const add = page.getByRole('button', { name: '添加站点', exact: true })
     await add.waitFor()
     assert.ok(![...scripts].some(path => /\/(editors|settings|history|proxies|accounts|site-detail|resource-menu)-/.test(path)))
@@ -115,9 +115,6 @@ export async function checkPerformance(browser, baseURL, adminToken) {
       else throw new Error('Unexpected request: ' + path)
       await route.fulfill({ json })
     })
-    async function navigate(path) {
-      await pollPage.evaluate(path => { location.hash = path }, path)
-    }
     async function visibility(hidden) {
       await pollPage.evaluate(hidden => { window.testHidden = hidden; document.dispatchEvent(new Event('visibilitychange')) }, hidden)
     }
@@ -126,7 +123,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
       // Let routed responses and React effects settle before observing counts.
       await pollPage.waitForTimeout(50)
     }
-    await pollPage.goto('/#/settings')
+    await pollPage.goto('/settings')
     await pollPage.getByLabel('User-Agent', { exact: true }).and(pollPage.locator(':enabled')).waitFor()
     assert.equal(count('/settings/history-cleanup'), 0)
     assert.equal(count('/verification-platforms'), 0)
@@ -212,7 +209,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     await pollPage.waitForTimeout(100)
 
     const historyLoaded = pollPage.waitForResponse(response => /\/history-.*\.js$/.test(new URL(response.url()).pathname) && !response.url().includes('history-cleanup'))
-    await navigate('/runs')
+    await pollPage.locator('.side-nav a[href="/runs"]').evaluate(link => link.click())
     await historyLoaded
     await pollPage.waitForTimeout(50)
     await advance(1000)

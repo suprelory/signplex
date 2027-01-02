@@ -110,7 +110,7 @@ export async function checkSettings(browser, baseURL, adminToken) {
     })
 
     // Category navigation keeps drafts in memory and supports history/deep links.
-    await page.goto('/#/settings')
+    await page.goto('/settings')
     const proxyTable = page.locator('.proxy-table')
     await checkTableWrapping(proxyTable)
     const ua = page.getByLabel('User-Agent', { exact: true })
@@ -141,9 +141,12 @@ export async function checkSettings(browser, baseURL, adminToken) {
     assert.equal(await page.getByRole('tabpanel').count(), 1)
     await page.goBack()
     await platformForm.waitFor()
+    assert.equal(page.url(), baseURL + '/settings/verification')
     assert.equal(await platformSwitch.isChecked(), false)
     await page.goForward()
     await ua.waitFor()
+    assert.equal(page.url(), baseURL + '/settings/network')
+    assert.equal(await ua.inputValue(), 'Settings-Draft/1.0')
 
     // Requests keep their existing save contracts; failed writes preserve input.
     await page.route('**/api/v1/settings', async route => {
@@ -397,7 +400,7 @@ export async function checkSettings(browser, baseURL, adminToken) {
     assert.equal(await page.getByRole('tab', { name: '消息通知', exact: true }).getAttribute('aria-selected'), 'true')
     await page.getByRole('tab', { name: '网络设置', exact: true }).focus()
     await page.keyboard.press('ArrowRight')
-    await page.waitForURL('**/#/settings/cleanup')
+    await page.waitForURL('/settings/cleanup')
     await page.getByRole('switch', { name: '启用自动清理' }).waitFor()
     assert.deepEqual(errors, [])
     console.log('PASS: settings drafts, history/deep links, keyboard tabs, saves, credential validation/reset, and responsive notification history with single and bulk deletion.')

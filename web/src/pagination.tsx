@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
-import { replaceRunParams } from '@/lib/route'
+import { replaceRouteParams } from '@/lib/route'
 
 const pageSizes = [10, 20, 50, 100]
 const sizeKey = 'signplex:page-size'
@@ -29,19 +29,19 @@ export function usePagination(total?: number, params?: URLSearchParams) {
   const page = Math.min(requestedPage, pageCount)
 
   useEffect(() => {
-    if (rawPage && rawPage !== String(page)) replaceRunParams({ page: page > 1 ? String(page) : '' })
+    if (rawPage && rawPage !== String(page)) replaceRouteParams('/runs', { page: page > 1 ? String(page) : '' })
     else if (!rawPage && localPage !== page) setLocalPage(page)
   }, [rawPage, localPage, page])
 
   function setPage(next: number) {
-    if (params) replaceRunParams({ page: next > 1 ? String(next) : '' })
+    if (params) replaceRouteParams('/runs', { page: next > 1 ? String(next) : '' })
     else setLocalPage(next)
   }
   function setPageSize(size: number) {
     if (!pageSizes.includes(size)) return
     try { localStorage.setItem(sizeKey, String(size)) } catch { /* Use the in-memory preference. */ }
     setSize(size)
-    if (params) replaceRunParams({ size: String(size), page: '' })
+    if (params) replaceRouteParams('/runs', { size: String(size), page: '' })
     else setLocalPage(1)
   }
   return { total: total ?? 0, page, pageCount, pageSize, offset: (page - 1) * pageSize, setPage, setPageSize }

@@ -1,6 +1,7 @@
 import { accountPath, api, effectiveProxyID, eligible, sitePath } from '../api'
 import type { Account, Batch, SiteView } from '../api'
 import type { Controls } from '../stores/ui'
+import { currentRoute } from './route'
 
 export function runOperation(site: SiteView, account?: Account) {
   const uses = new Set<string>()
@@ -18,10 +19,10 @@ export function runOperation(site: SiteView, account?: Account) {
 // until the batch finishes, so related actions wait as before.
 export function execute(ui: Controls, site: SiteView, account?: Account) {
   const base = account ? accountPath(site, account) : sitePath(site)
-  const route = window.location.hash
+  const route = currentRoute()
   void ui.act(base, async () => {
     const batch = await api<Batch>(base + '/runs', 'POST')
-    await ui.follow(batch, { title: account?.name ?? site.name, show: window.location.hash === route })
+    await ui.follow(batch, { title: account?.name ?? site.name, show: currentRoute() === route })
   }, runOperation(site, account))
 }
 

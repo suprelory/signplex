@@ -157,16 +157,35 @@ func NewWithOptions(runner checkin.Runner, adminToken string, opts Options) http
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "接口不存在") })
 	})
 	files := compressedFiles(webui.Assets())
-	r.Get("/*", func(w http.ResponseWriter, r *http.Request) {
+	serveWeb := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+		if workspacePage(r.URL.Path) {
+			// Serve the same embedded entry as / without redirecting the browser.
+			r = r.Clone(r.Context())
+			r.URL.Path, r.URL.RawPath = "/", ""
+		}
 		if strings.HasPrefix(r.URL.Path, "/assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
 		files.ServeHTTP(w, r)
-	})
+	}
+	r.Get("/*", serveWeb)
+	r.Head("/*", serveWeb)
 	return r
+}
+
+// Limit the SPA fallback to workspace routes so missing files and APIs stay 404s.
+func workspacePage(path string) bool {
+	path = strings.TrimSuffix(path, "/")
+	switch path {
+	case "/sites", "/accounts", "/schedule", "/runs", "/settings",
+		"/settings/network", "/settings/cleanup", "/settings/verification", "/settings/notifications":
+		return true
+	}
+	id, ok := strings.CutPrefix(path, "/sites/")
+	return ok && id != "" && !strings.ContainsAny(id, "./\\")
 }
 
 func jsonResponse(w http.ResponseWriter, status int, v any) {

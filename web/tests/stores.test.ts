@@ -21,7 +21,9 @@ const loggedOut = { authenticated: false, protected: true }
 
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
-  vi.stubGlobal('window', { location: { hash: '#/sites' }, dispatchEvent: vi.fn() })
+  const location = new URL('https://signplex.test/sites')
+  const pushState = vi.fn((_state, _title, url: URL) => { location.href = url.href })
+  vi.stubGlobal('window', { location, history: { pushState }, dispatchEvent: vi.fn() })
   fetchMock.mockReset()
   useSessionStore.getState().expire()
   vi.clearAllMocks()
@@ -310,7 +312,7 @@ describe('shared UI actions', () => {
     expect([...useUIStore.getState().busy.keys()]).toEqual(['new'])
     expect(toast.success).not.toHaveBeenCalled()
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(window.location.hash).toBe('#/sites')
+    expect(window.history.pushState).not.toHaveBeenCalled()
     next.resolve()
     await nextAction
   })
@@ -327,7 +329,7 @@ describe('shared UI actions', () => {
     fetchMock.mockResolvedValueOnce(Response.json(overview()))
     await saved(old, '站点已创建', 'old')
     expect(useUIStore.getState().dialog).toBe(next)
-    expect(window.location.hash).toBe('#/sites')
+    expect(window.history.pushState).not.toHaveBeenCalled()
     const first = { resource: '/sites/old', title: '删除', description: '旧请求', actionLabel: '删除', work: async () => {} }
     const second = { ...first, description: '新请求' }
     confirm(first)
@@ -409,9 +411,10 @@ describe('shared UI actions', () => {
     const pending = deferred<Response>()
     fetchMock.mockReturnValueOnce(pending.promise)
     const save = useUIStore.getState().saved(dialog, '站点已创建', 'created')
-    window.location.hash = '#/settings'
+    window.location.pathname = '/settings'
     pending.resolve(Response.json(overview()))
     await save
-    expect(window.location.hash).toBe('#/settings')
+    expect(window.location.pathname).toBe('/settings')
+    expect(window.history.pushState).not.toHaveBeenCalled()
   })
 })

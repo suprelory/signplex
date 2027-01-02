@@ -29,7 +29,7 @@ async function login(value = session) {
 beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('fetch', fetchMock)
-  vi.stubGlobal('window', { location: { hash: '#/sites' }, dispatchEvent: vi.fn() })
+  vi.stubGlobal('window', { location: new URL('https://signplex.test/sites'), dispatchEvent: vi.fn() })
   fetchMock.mockReset()
   useSessionStore.getState().expire()
   vi.clearAllMocks()

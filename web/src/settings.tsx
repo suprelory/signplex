@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { SettingsActions } from '@/components/settings-form'
 import { lazyView } from '@/components/lazy-view'
 import { usePolling } from '@/hooks/use-polling'
+import { navigate } from '@/lib/route'
 
 const ProxiesPanel = lazyView(() => import('./proxies').then(module => ({ default: module.ProxiesPanel })))
 const HistoryCleanupSettings = lazyView(() => import('./history-cleanup').then(module => ({ default: module.HistoryCleanupSettings })))
@@ -30,7 +31,7 @@ export function GlobalSettings({ section = 'network' }: { section?: string }) {
   useEffect(() => { setVisited(previous => previous.has(selected) ? previous : new Set([...previous, selected])) }, [selected])
   return <div className="settings-page">
     <PageHead title="全局设置" sub="配置请求网络、自动清理、验证服务与消息通知" />
-    <Tabs value={selected} onValueChange={value => { window.location.hash = '/settings/' + value }}>
+    <Tabs value={selected} onValueChange={value => navigate('/settings/' + value)}>
       <TabsList className="settings-tabs grid w-full grid-cols-4 border border-solid border-border p-1.5" aria-label="设置分类">
         {sections.map(({ id, label, short, icon: Icon }) => <TabsTrigger key={id} value={id} aria-label={label} className="data-[state=active]:shadow-xs">
           <Icon /><span className="settings-tab-label">{label}</span><span className="settings-tab-short">{short}</span>

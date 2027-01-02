@@ -50,7 +50,8 @@
 关键约定：
 - 写操作通过 `ui.act(resource, work)` 按资源键互斥（站点与其账号互斥，同站不同账号可并行）；手动签到提交后立即返回，由 `ui.follow` 轮询批次进度（前景 2s / 后台 10s）。
 - 登出或 401 时清空工作区与弹窗并作废旧会话请求，避免迟到回调影响新会话。
-- 筛选与分页写入 URL hash（`replaceState`），每页条数偏好存于 `localStorage`（`signplex:page-size`）；凭据与草稿不落盘。
+- 站内链接使用 `RouteLink`，程序跳转使用 [navigate](../web/src/lib/route.ts)。页面切换通过 `pushState` 写入历史，浏览器前进后退通过 `popstate` 同步。新增页面时同步更新 [Go 页面路径](../internal/api/server.go)，确保直接访问和刷新都能加载前端入口。
+- 账号状态、执行记录筛选与分页通过 `replaceState` 更新查询参数。每页条数偏好存于 `localStorage`（`signplex:page-size`），凭据与草稿不写入地址或本地存储。
 
 ## 轮询与按需加载
 

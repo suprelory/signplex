@@ -3,7 +3,7 @@ import { completed, eligible, planLabel, siteKindLabels, sitePath, siteRunning }
 import type { SiteView } from '../api'
 import { execute, runOperation } from '../lib/site-actions'
 import { resourceBusy, useControls } from '../stores/ui'
-import { SiteIcon } from '../ui'
+import { RouteLink, SiteIcon } from '../ui'
 import { ResourceSwitch } from './resource-switch'
 import { Button } from './ui/button'
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from './ui/table'
@@ -27,9 +27,9 @@ export function SiteTable({ sites, showKind = false }: { sites: SiteView[]; show
         const busy = working || resourceBusy(ui.busy, path)
         const disabled = !site.enabled || !accounts.length || working || resourceBusy(ui.busy, path, runOperation(site))
         return <TableRow key={site.site_id}>
-          <TableCell><a className="identity" href={'#' + path}>
+          <TableCell><RouteLink className="identity" href={path}>
             <SiteIcon site={site} /><span><strong>{site.name}</strong><small>{site.base_url}</small></span>
-          </a></TableCell>
+          </RouteLink></TableCell>
           {showKind && <TableCell data-label="站点类型">{siteKindLabels[site.kind]}</TableCell>}
           <TableCell column="switch" data-label="启用">
             <ResourceSwitch site={site} disabled={busy} />
@@ -49,7 +49,7 @@ export function SiteTable({ sites, showKind = false }: { sites: SiteView[]; show
                 {working ? '签到中…' : '签到'}
               </Button>
               <Button asChild variant="ghost" size="icon-sm">
-                <a aria-label={'管理 ' + site.name} href={'#' + path}><ChevronRight size={17} /></a>
+                <RouteLink aria-label={'管理 ' + site.name} href={path}><ChevronRight size={17} /></RouteLink>
               </Button>
             </div>
           </TableCell>

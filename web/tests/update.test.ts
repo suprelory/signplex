@@ -48,7 +48,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
   vi.stubGlobal('localStorage', makeStorage())
   vi.stubGlobal('window', {
-    location: { hash: '#/' },
+    location: new URL('https://signplex.test/'),
     dispatchEvent: vi.fn(),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),

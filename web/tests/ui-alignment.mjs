@@ -219,7 +219,7 @@ async function checkCleanupLayout(page, api) {
 }
 
 async function checkUpdateLayout(page, api) {
-  await page.goto('/#/sites/s')
+  await page.goto('/sites/s')
   const data = api['/overview']
   const version = 'v0.3.6-rc.1+20261225'
   const overview = await holdResponse(page, '/overview', {
@@ -294,7 +294,7 @@ export async function checkAlignment(browser, baseURL) {
       assert.deepEqual(issues, [], selector + ' at ' + width + 'px: ' + issues.join('; '))
     }
     async function visit(route, selector, button) {
-      await page.goto('/#/' + route)
+      await page.goto('/' + route)
       if (button) await page.getByRole('button', { name: button, exact: true }).click()
       await page.locator(selector).first().waitFor()
       for (const width of widths) await check(selector, width)

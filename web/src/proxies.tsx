@@ -7,7 +7,7 @@ import { api, APIError, effectiveProxyID, label, message, sitePath } from './api
 import type { Account, ProxyConfig, ProxyTestResult, SiteView } from './api'
 import { FormEnd, useSave } from '@/components/form'
 import { LocationValue, useProxyLocations } from './proxy-locations'
-import { Empty, Modal, PanelHead, TextLink } from './ui'
+import { Empty, Modal, PanelHead, RouteLink, TextLink } from './ui'
 import { resourceBusy, useControls } from '@/stores/ui'
 import { useProxies, useSites, useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
@@ -115,7 +115,7 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
           <div className="form-body proxy-references">
             {(usage.get(selected.proxy_id)?.groups ?? []).map(({ site, accounts }) => (
               <section key={site.site_id}>
-                <h3><TextLink href={'#' + sitePath(site)}>{site.name}</TextLink></h3>
+                <h3><TextLink href={sitePath(site)}>{site.name}</TextLink></h3>
                 {(site.proxy_id === selected.proxy_id || !site.enabled) && (
                   <small>{[site.proxy_id === selected.proxy_id && '站点默认代理', !site.enabled && '站点已暂停'].filter(Boolean).join(' · ')}</small>
                 )}
@@ -125,7 +125,7 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
                 ))}</ul> : <p className="hint">此站点下暂无使用该代理的账号。</p>}
               </section>
             ))}
-            {selected.notification_channels > 0 && <p className="hint">另有 {selected.notification_channels} 个通知渠道引用此代理，可前往<a href="#/settings/notifications">消息通知</a>修改发送代理。</p>}
+            {selected.notification_channels > 0 && <p className="hint">另有 {selected.notification_channels} 个通知渠道引用此代理，可前往<RouteLink href="/settings/notifications">消息通知</RouteLink>修改发送代理。</p>}
             {!usage.has(selected.proxy_id) && selected.notification_channels === 0 && <p className="hint">暂无站点、账号或通知渠道引用此代理。</p>}
           </div>
         </Modal>

@@ -20,7 +20,7 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { accountPath, completed, eligible, formatUSD, needsAttention, number, upcoming } from './api'
 import type { DayActivity, SiteView } from './api'
-import { Empty, PageHead, PanelHead, StateTag, TextLink } from './ui'
+import { Empty, PageHead, PanelHead, RouteLink, StateTag, TextLink } from './ui'
 import { execute, runOperation } from '@/lib/site-actions'
 import { SiteTable } from '@/components/site-table'
 import { resourceBusy, useControls, useUIStore } from '@/stores/ui'
@@ -100,7 +100,7 @@ function Metric({
       <small>{note}</small>
     </div>
   </>
-  return href ? <a className="metric" href={href}>{inner}</a> : <article className="metric">{inner}</article>
+  return href ? <RouteLink className="metric" href={href}>{inner}</RouteLink> : <article className="metric">{inner}</article>
 }
 
 // Segments stack from the bottom in this order and use the status tag tones.
@@ -130,7 +130,7 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
         </h2>
         <div className="head-actions">
           <span className="range">近 7 天</span>
-          <TextLink href="#/runs">执行记录</TextLink>
+          <TextLink href="/runs">执行记录</TextLink>
         </div>
       </div>
       <div className="chart-summary">
@@ -205,7 +205,7 @@ function AttentionAccounts({ sites }: { sites: SiteView[] }) {
           <strong>今日状态正常</strong>
           <small>没有需要人工处理的异常账号。</small>
         </div>
-        <TextLink href="#/accounts">全部账号</TextLink>
+        <TextLink href="/accounts">全部账号</TextLink>
       </section>
     )
   }
@@ -276,7 +276,7 @@ export function Dashboard() {
           note={`${sites.filter((s) => s.enabled).length} 个已启用`}
           icon={Globe2}
           tone="violet"
-          href="#/sites"
+          href="/sites"
         />
         <Metric
           title="启用账号"
@@ -284,7 +284,7 @@ export function Dashboard() {
           note={`共 ${all} 个账号`}
           icon={UsersRound}
           tone="blue"
-          href="#/accounts"
+          href="/accounts"
         />
         <Metric
           title="今日已签"
@@ -292,7 +292,7 @@ export function Dashboard() {
           note={enabled.length ? `完成率 ${rate}%` : '暂无启用账号'}
           icon={BadgeCheck}
           tone="mint"
-          href="#/accounts?status=done"
+          href="/accounts?status=done"
           progress={enabled.length ? rate : undefined}
         />
         <Metric
@@ -301,7 +301,7 @@ export function Dashboard() {
           note={balanceCount ? `已统计 ${balanceCount} 个账号` : '等待签到后同步'}
           icon={Wallet}
           tone="tint-3"
-          href="#/accounts"
+          href="/accounts"
         />
       </div>
       <AttentionAccounts sites={sites} />
@@ -309,7 +309,7 @@ export function Dashboard() {
         <ActivityChart days={data.activity} />
         <Card asChild><section className="panel upcoming">
           <PanelHead title="即将执行" icon={CalendarClock}>
-            <TextLink href="#/accounts">查看账号计划</TextLink>
+            <TextLink href="/accounts">查看账号计划</TextLink>
           </PanelHead>
           {next.length ? (
             <ol className="agenda">
@@ -339,7 +339,7 @@ export function Dashboard() {
       </div>
       <Card asChild><section className="panel">
         <PanelHead title="站点概览" icon={Radio}>
-          <TextLink href="#/sites">管理站点</TextLink>
+          <TextLink href="/sites">管理站点</TextLink>
         </PanelHead>
         {sites.length ? (
           <SiteTable sites={sites.slice(0, 5)} />

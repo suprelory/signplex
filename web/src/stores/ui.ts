@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
 import { api, APIError, message } from '../api'
 import type { Account, Batch, ProxyConfig, SiteView } from '../api'
+import { currentRoute, navigate } from '../lib/route'
 import { useWorkspaceStore } from './workspace'
 
 export type DialogState =
@@ -147,7 +148,7 @@ export const useUIStore = create<UIState>()((set, get) => {
       open: dialog => { if (current()) set({ dialog }) },
       confirm: confirmation => { if (current()) set({ confirmation }) },
       notify,
-      navigate: path => { if (current()) window.location.hash = path },
+      navigate: path => { if (current()) navigate(path) },
       closeDialog: expected => { if (current() && get().dialog === expected) set({ dialog: null }) },
       closeConfirmation: expected => { if (current() && get().confirmation === expected) set({ confirmation: null }) },
       closeOverlays: () => { if (current()) set({ dialog: null, confirmation: null }) },
@@ -164,12 +165,12 @@ export const useUIStore = create<UIState>()((set, get) => {
       async saved(dialog, text, newSite) {
         if (!current()) return
         const wasOpen = get().dialog === dialog
-        const route = window.location.hash
+        const route = currentRoute()
         if (wasOpen) set({ dialog: null })
         notify(text)
         await useWorkspaceStore.getState().refresh()
-        if (current() && wasOpen && newSite && window.location.hash === route && !get().dialog) {
-          window.location.hash = '/sites/' + encodeURIComponent(newSite)
+        if (current() && wasOpen && newSite && currentRoute() === route && !get().dialog) {
+          navigate('/sites/' + encodeURIComponent(newSite))
         }
       },
     }

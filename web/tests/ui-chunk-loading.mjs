@@ -12,7 +12,7 @@ export async function checkChunkLoading(browser, baseURL, adminToken) {
     await page.route('**/api/v1/session', async route => { await sessionGate.promise; await route.continue() })
     await page.route('**/api/v1/sites/*/icon*', route => route.fulfill({ status: 204 }))
     const accountsChunk = page.waitForRequest('**/assets/accounts-*.js')
-    await page.goto('/#/accounts', { waitUntil: 'domcontentloaded' })
+    await page.goto('/accounts', { waitUntil: 'domcontentloaded' })
     await accountsChunk
     sessionGate.resolve()
     await page.getByRole('heading', { name: '账号总览' }).waitFor()
@@ -21,7 +21,9 @@ export async function checkChunkLoading(browser, baseURL, adminToken) {
     await page.route('**/assets/sites-*.js', async route => { await slow.promise; await route.continue() })
     await page.clock.install()
     await page.clock.pauseAt(await page.evaluate(() => Date.now()))
-    await page.evaluate(() => { location.hash = '/sites' })
+    // Click without hover or focus so the route isn't preloaded before the test.
+    const navigate = path => page.locator(`.side-nav a[href="${path}"]`).evaluate(link => link.click())
+    await navigate('/sites')
     await page.getByText('正在加载页面…', { exact: true }).waitFor()
     assert.equal(await page.locator('.skeleton i').first().evaluate(e => getComputedStyle(e).animationName), 'none')
     await page.clock.runFor(199)
@@ -38,7 +40,7 @@ export async function checkChunkLoading(browser, baseURL, adminToken) {
     const entry = await page.locator('script[type="module"][src]').getAttribute('src')
     let latest = '/assets/updated-entry-2.js', staleIndex
     let probes = 0, reloads = 0
-    await page.route(url => url.pathname === '/', async route => {
+    await page.route(url => ['/', '/runs', '/accounts', '/settings'].includes(url.pathname), async route => {
       const navigation = route.request().isNavigationRequest()
       if (navigation) reloads++
       else probes++
@@ -46,7 +48,7 @@ export async function checkChunkLoading(browser, baseURL, adminToken) {
     })
     await page.route('**/assets/updated-entry-*.js', route => route.continue({ url: new URL(entry, baseURL).href }))
     await page.route('**/assets/history-*.js', route => reloads ? route.continue() : route.abort())
-    await page.evaluate(() => { location.hash = '/runs' })
+    await navigate('/runs')
     await page.getByRole('heading', { name: '签到记录', exact: true }).waitFor()
     assert.equal(probes, 1)
     assert.equal(reloads, 1)
@@ -55,7 +57,7 @@ export async function checkChunkLoading(browser, baseURL, adminToken) {
     const guard = () => page.evaluate(() => sessionStorage.getItem('signplex:chunk-reload'))
     assert.equal(await guard(), null)
     await page.route('**/assets/accounts-*.js', route => reloads < 2 ? route.abort() : route.continue())
-    await page.evaluate(() => { location.hash = '/accounts' })
+    await navigate('/accounts')
     const retry = page.getByRole('button', { name: '重新加载', exact: true })
     await retry.waitFor()
     await page.waitForLoadState('networkidle')
@@ -73,7 +75,7 @@ export async function checkChunkLoading(browser, baseURL, adminToken) {
     latest = '/assets/updated-entry-4.js'
     await page.route('**/assets/settings-*.js', route => route.abort())
     const navigation = page.waitForEvent('domcontentloaded')
-    await page.evaluate(() => { location.hash = '/settings' })
+    await navigate('/settings')
     await navigation
     await retry.waitFor()
     await page.waitForLoadState('networkidle')

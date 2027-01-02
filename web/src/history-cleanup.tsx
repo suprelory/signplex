@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Clock3, Eraser, History, LoaderCircle } from 'lucide-react'
 import { api, clock, message } from './api'
 import type { SiteView } from './api'
-import { Modal, PanelHead, Problem } from './ui'
+import { Modal, PanelHead, Problem, RouteLink } from './ui'
 import { useControls } from '@/stores/ui'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
@@ -131,7 +131,7 @@ export function HistoryCleanupSettings({ active = true }: { active?: boolean }) 
         <p className="hint">{cleanupWarning}账号配置、余额快照和通知投递历史保留。</p>
         {settings?.last_job && <JobResult job={settings.last_job} />}
       </SettingsDetails>
-      <div className="settings-field-hint"><small>需要按站点或指定日期清理？</small><Button variant="link" size="inline" asChild><a href="#/runs">前往执行记录批量清理</a></Button></div>
+      <div className="settings-field-hint"><small>需要按站点或指定日期清理？</small><Button variant="link" size="inline" asChild><RouteLink href="/runs">前往执行记录批量清理</RouteLink></Button></div>
       {error && <Problem text={error} />}
       <SettingsActions dirty={dirty} busy={saving} reset={() => { setDraft(null); setError('') }} label="保存清理设置" />
     </form>}

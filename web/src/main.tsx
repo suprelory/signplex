@@ -21,8 +21,8 @@ import {
   Sun,
   UsersRound,
 } from 'lucide-react'
-import { clock, message } from './api'
-import { Brand, Empty, Problem } from './ui'
+import { clock, message, sitePath } from './api'
+import { Brand, Empty, Problem, RouteLink } from './ui'
 import '@fontsource-variable/noto-sans-sc'
 import './app.css'
 import { Button } from '@/components/ui/button'
@@ -39,7 +39,7 @@ import { usePolling } from '@/hooks/use-polling'
 import { useSessionActivity } from '@/hooks/use-session-activity'
 import { lazyView } from '@/components/lazy-view'
 import { PageSkeleton, Skeleton } from '@/components/loading'
-import { routePath, useRoutePath } from '@/lib/route'
+import { normalizeRoute, routePath, useRoutePath } from '@/lib/route'
 
 const Dashboard = lazyView(() => import('./dashboard').then(module => ({ default: module.Dashboard })))
 const Sites = lazyView(() => import('./sites').then(module => ({ default: module.Sites })))
@@ -57,9 +57,9 @@ const nav = [
 ]
 function routePage(route: string) {
   if (route.startsWith('/sites/')) return SiteDetail
-  if (route === '/schedule') return Accounts
   return nav.find(item => item.path === '/' + (route.split('/')[1] || ''))
 }
+normalizeRoute()
 routePage(routePath())?.preload()
 
 function Login() {
@@ -118,11 +118,7 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
   const logout = useSessionStore(state => state.logout)
   const loggingOut = useSessionStore(state => state.loggingOut)
   const [collapsed, setCollapsed] = useState(false)
-  const path = useRoutePath()
-  const route = path === '/schedule' ? '/accounts' : path
-  useEffect(() => {
-    if (path !== route) window.location.replace('#' + route)
-  }, [path, route])
+  const route = useRoutePath()
   const section = '/' + (route.split('/')[1] || '')
   const current = nav.find((n) => n.path === section)
   const data = useWorkspaceStore(state => state.data)
@@ -141,19 +137,19 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
     closeOverlays()
     window.scrollTo(0, 0)
   }, [route, closeOverlays])
-  const siteId = route.startsWith('/sites/') ? route.slice(7) : ''
-  const site = siteId ? data?.sites.find((s) => s.site_id === siteId) : undefined
+  const isSiteDetail = route.startsWith('/sites/')
+  const site = isSiteDetail ? data?.sites.find(s => sitePath(s) === route) : undefined
   const title = site?.name ?? current?.label ?? '页面不存在'
   const skeleton = (label?: string) => <PageSkeleton title={title} label={label}
-    shape={route === '/' ? 'dashboard' : route.startsWith('/settings') ? 'form' : siteId ? 'detail' : 'table'} />
+    shape={route === '/' ? 'dashboard' : route.startsWith('/settings') ? 'form' : isSiteDetail ? 'detail' : 'table'} />
   useEffect(() => {
     document.title = title + ' · SignPlex'
   }, [title])
   const online = !!data && !error
   const links = nav.map(({ path, icon: Icon, label, preload }) => (
-    <a
+    <RouteLink
       key={path}
-      href={'#' + path}
+      href={path}
       onPointerEnter={preload}
       onFocus={preload}
       className={path === section ? 'active' : ''}
@@ -163,16 +159,16 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
     >
       <Icon size={19} aria-hidden="true" />
       <span>{label}</span>
-    </a>
+    </RouteLink>
   ))
   return (
     <div className={collapsed ? 'shell is-collapsed' : 'shell'}>
       <a className="skip-to-main" href="#main">跳转到主内容</a>
       <aside className="sidebar">
         <div className="sidebar-head">
-          <a className="brand-link" href="#/" aria-label="SignPlex 首页" title={collapsed ? 'SignPlex 首页' : undefined}>
+          <RouteLink className="brand-link" href="/" aria-label="SignPlex 首页" title={collapsed ? 'SignPlex 首页' : undefined}>
             <Brand />
-          </a>
+          </RouteLink>
           <Button
             type="button"
             variant="ghost"
@@ -229,16 +225,16 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
       </aside>
       <div className="workspace">
         <header className="topbar">
-          <a href="#/" aria-label="SignPlex 首页" className="mobile-brand">
+          <RouteLink href="/" aria-label="SignPlex 首页" className="mobile-brand">
             <Brand />
-          </a>
+          </RouteLink>
           <div className="crumb">
             <PanelsTopLeft size={17} />
             <span>工作区</span>
             <ChevronRight size={13} />
             {site ? (
               <>
-                <a href="#/sites">站点与账号</a>
+                <RouteLink href="/sites">站点与账号</RouteLink>
                 <ChevronRight size={13} />
               </>
             ) : null}
@@ -300,10 +296,10 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
             <GlobalSettings section={route.split('/')[2]} fallback={skeleton()} />
           ) : (
             <Card asChild><section className="panel">
-              <Empty title={siteId ? '站点不存在' : '页面不存在'}>
-                <a className="text-link" href="#/sites">
+              <Empty title={isSiteDetail ? '站点不存在' : '页面不存在'}>
+                <RouteLink className="text-link" href="/sites">
                   返回站点列表
-                </a>
+                </RouteLink>
               </Empty>
             </section></Card>
           )}

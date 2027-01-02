@@ -23,7 +23,7 @@ export async function checkSessionActivity(browser, baseURL, adminToken) {
     page.setDefaultTimeout(10000)
     page.on('pageerror', error => errors.push(String(error)))
     await page.clock.install()
-    await page.goto('/#/sites')
+    await page.goto('/sites')
     await page.getByLabel('管理令牌', { exact: true }).fill(adminToken)
     await page.getByRole('button', { name: '登录工作区', exact: true }).click()
     await page.getByRole('button', { name: '添加站点', exact: true }).waitFor()
@@ -86,7 +86,7 @@ export async function checkSessionActivity(browser, baseURL, adminToken) {
     // tab's draft. Its logout notification must then clear both workspaces.
     const other = await context.newPage()
     other.on('pageerror', error => errors.push(String(error)))
-    await other.goto('/#/sites')
+    await other.goto('/sites')
     await other.getByRole('button', { name: '添加站点', exact: true }).waitFor()
     const beforeLogout = activities
     await other.locator('.sidebar').getByRole('button', { name: '退出登录', exact: true }).click()
@@ -130,11 +130,11 @@ async function checkLoginDuringLoad(browser, baseURL, adminToken) {
       }
       await route.fulfill({ response })
     })
-    await slow.goto('/#/sites')
+    await slow.goto('/sites')
     await initialReady
     const other = await context.newPage()
     other.setDefaultTimeout(10000)
-    await other.goto('/#/sites')
+    await other.goto('/sites')
     await other.getByLabel('管理令牌', { exact: true }).fill(adminToken)
     await other.getByRole('button', { name: '登录工作区', exact: true }).click()
     await other.getByRole('button', { name: '添加站点', exact: true }).waitFor()
@@ -173,7 +173,7 @@ async function checkLoginOnResume(browser, baseURL, adminToken) {
         }
         await route.continue()
       })
-      await waiting.goto('/#/sites')
+      await waiting.goto('/sites')
       await waiting.getByRole('heading', { name: '登录管理面板', exact: true }).waitFor()
       await waiting.getByLabel('管理令牌', { exact: true }).fill('unsent-login-draft')
       await waiting.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, value: true }))
@@ -184,7 +184,7 @@ async function checkLoginOnResume(browser, baseURL, adminToken) {
         : Promise.resolve()
       const other = await context.newPage()
       other.setDefaultTimeout(10000)
-      await other.goto('/#/sites')
+      await other.goto('/sites')
       await other.getByLabel('管理令牌', { exact: true }).fill(adminToken)
       await other.getByRole('button', { name: '登录工作区', exact: true }).click()
       await other.getByRole('button', { name: '添加站点', exact: true }).waitFor()
@@ -233,7 +233,7 @@ async function checkWorkspaceSwitch(browser, baseURL, adminToken) {
       snapshots++
       await route.continue()
     })
-    await page.goto('/#/sites')
+    await page.goto('/sites')
     const add = page.getByRole('button', { name: '添加站点', exact: true })
     await add.click()
     const dialog = page.getByRole('dialog')

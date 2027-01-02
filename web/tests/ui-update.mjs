@@ -47,7 +47,7 @@ export async function checkSystemUpdate(browser, baseURL, adminToken) {
       return route.fulfill({ json: payload })
     })
 
-    await page.goto('/#/')
+    await page.goto('/')
     const topbarTrigger = page.locator('.topbar .update-trigger')
     const sidebarVersion = page.locator('.sidebar .sidebar-version')
     await topbarTrigger.getByText('v0.3.6', { exact: true }).waitFor()
@@ -103,7 +103,7 @@ export async function checkSystemUpdate(browser, baseURL, adminToken) {
     await dialog.getByRole('heading', { name: '版本与更新', exact: true }).waitFor()
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
-    await page.goto('/#/settings')
+    await page.goto('/settings')
     await page.getByRole('tablist', { name: '设置分类' }).waitFor()
     assert.equal(await page.getByRole('tab').count(), 4)
     assert.deepEqual(errors, [])

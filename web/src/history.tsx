@@ -21,7 +21,7 @@ import { HistoryCleanup } from './history-cleanup'
 import { Button } from '@/components/ui/button'
 import { HistoryFilters } from '@/components/history-filters'
 import { CopyButton } from '@/components/copy-button'
-import { replaceRunParams, useRouteSearch } from '@/lib/route'
+import { replaceRouteParams, useRouteSearch } from '@/lib/route'
 import { Skeleton } from '@/components/loading'
 import { usePolling } from '@/hooks/use-polling'
 import { ValueDetails } from '@/components/time-value'
@@ -130,7 +130,7 @@ export function History() {
       <PanelHead title="签到记录" icon={ClipboardList}>
         {stale && !error && <span className="history-loading" role="status"><LoaderCircle className="spin" size={16} />正在更新记录…</span>}
       </PanelHead>
-      <HistoryFilters sites={sites} value={filters} change={next => { replaceRunParams({ ...next, page: '' }); setFailure(null) }} />
+      <HistoryFilters sites={sites} value={filters} change={next => { replaceRouteParams('/runs', { ...next, page: '' }); setFailure(null) }} />
       {error && <div className="history-error"><Problem text={error + (stale ? '。当前显示上一次查询的结果。' : '')} />
         <Button variant="outline" size="sm" onClick={() => { setFailure(null); setReload(n => n + 1) }}>重试</Button></div>}
       <div className="history-results" data-stale={stale} inert={stale} aria-busy={stale && !error}>
