@@ -27,7 +27,8 @@ SignPlex 是自托管的 HTTP 自动签到面板。单实例可管理多个站�
 - **计划、删除与清理**：支持账号级计划覆盖、后台异步手动签到、删除站点/账号，以及自动/手动批量清理历史记录。[使用指南](docs/usage.md)
 - **全局设置**支持网络设置（UA 与代理）、记录清理、自定义验证平台和消息通知。[全局设置](docs/usage.md#全局设置) · [代理配置](docs/proxy-management-design.md) · [验证平台](docs/verification-platforms-design.md)
 - **多渠道通知**：支持 Webhook、Telegram、飞书、钉钉与企业微信，推送批次汇总、异常与恢复提醒。[通知配置](docs/notifications.md)
-- **界面预览与完整索引**：[桌面与移动端预览](docs/assets/web-preview/README.md) · [全部文档](docs/README.md)
+
+更多配置说明和开发参考见[文档索引](docs/README.md)。
 
 ## 部署配置
 
