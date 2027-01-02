@@ -210,7 +210,7 @@ async function checkCleanupLayout(page, api) {
   }
 
   const path = '/settings/history-cleanup'
-  const job = { id: 'last', state: 'succeeded', trigger: 'manual', deleted: 12345678, skipped: 123456, skip_reasons: { changed: 123456 }, finished_at: 1 }
+  const job = { id: 'last', state: 'succeeded', trigger: 'automatic', deleted: 12345678, deliveries_deleted: 87654321, skipped: 123456, skip_reasons: { changed: 123456 }, finished_at: 1 }
   const release = await holdResponse(page, path, { ...api[path], last_job: job })
   await page.reload()
   await page.locator('.cleanup-toolbar[aria-busy="true"]').waitFor()
@@ -218,9 +218,10 @@ async function checkCleanupLayout(page, api) {
   release()
   const summary = page.locator('.cleanup-details summary')
   await summary.waitFor()
+  assert.match(await summary.innerText(), /签到 12345678 条 · 投递 87654321 条/)
   assert.deepEqual(await positions(), before, 'cleanup and filter positions after loading')
   await summary.click()
-  await page.locator('.cleanup-result').waitFor()
+  await page.locator('.cleanup-result').filter({ hasText: '投递 87654321 条' }).waitFor()
   const buttons = before.map(({ width, boxes }) => ({ width, boxes: [boxes[0]] }))
   assert.deepEqual(await controlPositions(page, layoutWidths, button), buttons, 'cleanup button with expanded details')
 

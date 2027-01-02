@@ -29,6 +29,7 @@ interface CleanupJob {
   matched: number
   eligible: number
   deleted: number
+  deliveries_deleted: number
   skipped: number
   skip_reasons: Record<string, number>
   created_at: number
@@ -53,17 +54,35 @@ const reasons: Record<string, string> = { current_day: '当天或未来记录', 
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const timeLabel = (value: number | null) => value === null ? '—' : clock(value, localZone, 'full')
 
+function deletedCounts(job: CleanupJob) {
+  return job.trigger === 'automatic'
+    ? `签到 ${job.deleted} 条 · 投递 ${job.deliveries_deleted ?? 0} 条`
+    : `已清理 ${job.deleted} 条`
+}
+
+function jobSummary(job: CleanupJob) {
+  const skipped = job.skipped ? ` · 跳过 ${job.skipped} 条签到` : ''
+  return `${states[job.state]} · ${deletedCounts(job)}${skipped}`
+}
+
+function failureMessage(job: CleanupJob) {
+  return job.trigger === 'automatic'
+    ? '自动清理中断，已完成的批次已保存。请查看服务日志。'
+    : '清理未全部完成，已完成的批次已保存。请查看服务日志，处理后可重新预览并清理。'
+}
+
 function SkipDetails({ job }: { job: CleanupJob }) {
-  return job.skipped > 0 && <p className="hint">跳过 {job.skipped} 条：{Object.entries(job.skip_reasons).filter(([, count]) => count > 0).map(([reason, count]) => `${reasons[reason] ?? reason} ${count} 条`).join('；')}。</p>
+  return job.skipped > 0 && <p className="hint">跳过 {job.skipped} 条签到 · {Object.entries(job.skip_reasons).filter(([, count]) => count > 0).map(([reason, count]) => `${reasons[reason] ?? reason} ${count} 条`).join(' · ')}</p>
 }
 
 function JobResult({ job }: { job: CleanupJob }) {
+  const remainingRuns = job.matched - job.deleted - job.skipped
   return <div className="cleanup-result" role="status">
     <strong>{pending(job) && <LoaderCircle className="spin" size={16} />} {states[job.state]} · {job.trigger === 'automatic' ? '自动清理' : '手动清理'}</strong>
-    <p>已清理 {job.deleted} 条 · 跳过 {job.skipped} 条{pending(job) && ` · 待处理 ${Math.max(0, job.matched - job.deleted - job.skipped)} 条`}</p>
+    <p>{deletedCounts(job)}{pending(job) && remainingRuns > 0 && ` · 待处理签到 ${remainingRuns} 条`}</p>
     <SkipDetails job={job} />
     {job.finished_at !== null && <p className="hint">结束于 {timeLabel(job.finished_at)}</p>}
-    {job.state === 'failed' && <Problem text="清理未全部完成，已完成的批次已保存。请查看服务日志，处理后可重新预览并清理。" />}
+    {job.state === 'failed' && <Problem text={failureMessage(job)} />}
     {job.state === 'canceled' && <p className="hint">策略已更改，任务已停止。已完成的批次已保存。</p>}
   </div>
 }
@@ -103,8 +122,8 @@ export function HistoryCleanupSettings({ active = true }: { active?: boolean }) 
     if (settings) setDraft({ enabled, days, revision: draft?.revision ?? settings.revision, ...update })
   }
   return <Card asChild><section className="panel settings-card cleanup-settings">
-    <PanelHead title="签到记录清理" icon={Eraser}>
-      <Button variant="ghost" size="sm" asChild><RouteLink href="/runs">批量清理</RouteLink></Button>
+    <PanelHead title="记录清理" icon={Eraser}>
+      <Button variant="ghost" size="sm" asChild><RouteLink href="/runs">批量清理签到记录</RouteLink></Button>
     </PanelHead>
     {!settings && !error ? <Skeleton label="正在读取清理设置…" rows={4} /> : <form className="settings-form" onSubmit={async event => {
       event.preventDefault()
@@ -112,25 +131,25 @@ export function HistoryCleanupSettings({ active = true }: { active?: boolean }) 
       setSaving(true); setError('')
       try {
         const result = await api<CleanupSettings>(settingsPath, 'PUT', { enabled: draft.enabled, retention_days: Number(draft.days), revision: draft.revision })
-        setSettings(result); setDraft(null); ui.notify('签到记录清理设置已保存')
+        setSettings(result); setDraft(null); ui.notify('清理设置已保存')
       } catch (err) { setError(message(err)) }
       finally { setSaving(false) }
     }}>
       <div className="settings-toggle-row">
-        <div><label htmlFor="cleanup-enabled">自动清理</label><p className="hint">每日一次，按各站点业务日期计算。</p></div>
+        <div><label htmlFor="cleanup-enabled">自动清理</label><p className="hint">每日清理签到记录和通知投递历史。</p></div>
         <Switch id="cleanup-enabled" aria-label="启用自动清理" checked={enabled} disabled={!settings || saving} onCheckedChange={enabled => change({ enabled })} />
       </div>
       <div className="cleanup-policy"><DaysInput value={days} change={days => change({ days })} disabled={!settings || saving} /></div>
-      <p className="settings-notice">超期记录将永久删除，含待重试记录。跳过执行中和通知未完成的任务。</p>
+      <p className="settings-notice">超期记录将永久删除，包括待重试的签到。待发送、发送中和等待重试的通知会保留。</p>
       {settings && <div className="settings-status-grid">
         <div className="settings-status"><Clock3 /><div><span>下次自动清理</span><strong>{settings.enabled ? settings.active_job?.trigger === 'automatic' ? '本次任务结束后安排' : timeLabel(settings.next_run_at) : '未启用'}</strong></div></div>
-        <div className="settings-status"><History /><div><span>最近清理</span><strong>{settings.last_job ? `${states[settings.last_job.state]} · 已清理 ${settings.last_job.deleted} 条 · 跳过 ${settings.last_job.skipped} 条` : '尚无清理记录'}</strong>{settings.last_job?.finished_at != null && <small>{timeLabel(settings.last_job.finished_at)}</small>}</div></div>
+        <div className="settings-status"><History /><div><span>最近清理</span><strong>{settings.last_job ? jobSummary(settings.last_job) : '尚无清理记录'}</strong>{settings.last_job?.finished_at != null && <small>{timeLabel(settings.last_job.finished_at)}</small>}</div></div>
       </div>}
       {settings?.active_job && <JobResult job={settings.active_job} />}
       {settings?.last_job?.state === 'failed' && <Problem text="上次清理未全部完成，请展开清理详情查看结果。" />}
       <SettingsDetails title="清理规则与执行详情">
-        <p className="hint">严格清理截止日期之前的记录，保留当天。新策略在下次检查时生效。</p>
-        <p className="hint">{cleanupWarning}账号配置、余额快照和通知投递历史保留。</p>
+        <p className="hint">签到按站点业务日期计算，保留截止日当天。{cleanupWarning}执行中或通知未完成的签到会跳过。账号配置和余额快照保留。</p>
+        <p className="hint">投递历史按结束时间计算，仅清理已发送、失败和已取消的记录。消息正文与发送尝试最多保留 30 天，清理后无法重投。</p>
         {settings?.last_job && <JobResult job={settings.last_job} />}
       </SettingsDetails>
       {error && <Problem text={error} />}
@@ -161,9 +180,9 @@ export function HistoryCleanup({ sites, siteID, accountID, changed }: { sites: S
     <div className="cleanup-toolbar" aria-busy={job === undefined && !error}>
       <Button variant="destructive-outline" disabled={pending(job)} onClick={() => setOpen(true)}><Eraser />批量清理</Button>
     </div>
-    {job && <details className="cleanup-details"><summary>{states[job.state]} · 已清理 {job.deleted} 条 · 跳过 {job.skipped} 条</summary><JobResult job={job} /></details>}
+    {job && <details className="cleanup-details"><summary>{jobSummary(job)}</summary><JobResult job={job} /></details>}
     {error && <Problem text={error} />}
-    {job?.state === 'failed' && <Problem text="上次清理未全部完成，已完成的批次已保存。请查看服务日志后重新预览。" />}
+    {job?.state === 'failed' && <Problem text={failureMessage(job)} />}
     {open && <CleanupDialog sites={sites} initialSite={siteID} initialAccount={accountID} close={() => setOpen(false)} started={next => { previous.current = next; setJob(next); setOpen(false); setReload(n => n + 1); changedRef.current() }} />}
   </>
 }

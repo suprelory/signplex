@@ -160,11 +160,35 @@ func (m Manager) DeleteDeliveries(ctx context.Context, ids []string) error {
 		if removable != found {
 			return ErrDeliveryActive
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM notification_delivery_attempts WHERE delivery_id IN (SELECT value FROM json_each(?))", keys); err != nil {
-			return err
-		}
-		// Keep the event key and state for deduplication and recovery notifications.
-		_, err = tx.ExecContext(ctx, "UPDATE notification_deliveries SET history_deleted_at=?,payload=NULL WHERE id IN (SELECT value FROM json_each(?))", m.Now().Unix(), keys)
+		_, err = deleteDeliveryHistory(ctx, tx, keys, m.Now().Unix())
 		return err
 	})
+}
+
+// CleanupDeliveryHistory removes one batch of completed deliveries from history.
+// The caller holds the write transaction so a retry cannot race the selection.
+func CleanupDeliveryHistory(ctx context.Context, tx *sql.Tx, before, now int64, limit int) (int64, error) {
+	var keys string
+	err := tx.QueryRowContext(ctx, `SELECT json_group_array(id) FROM (
+		SELECT id FROM notification_deliveries
+		WHERE history_deleted_at IS NULL AND state IN ('sent','failed','canceled')
+		  AND COALESCE(finished_at,sent_at,created_at) < ?
+		LIMIT ?
+	)`, before, limit).Scan(&keys)
+	if err != nil || keys == "[]" {
+		return 0, err
+	}
+	return deleteDeliveryHistory(ctx, tx, keys, now)
+}
+
+func deleteDeliveryHistory(ctx context.Context, tx *sql.Tx, keys string, now int64) (int64, error) {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM notification_delivery_attempts WHERE delivery_id IN (SELECT value FROM json_each(?))", keys); err != nil {
+		return 0, err
+	}
+	// Keep the event key and state for deduplication and recovery notifications.
+	result, err := tx.ExecContext(ctx, "UPDATE notification_deliveries SET history_deleted_at=?,payload=NULL WHERE id IN (SELECT value FROM json_each(?))", now, keys)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

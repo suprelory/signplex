@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"signplex/internal/diagnostics"
+	"signplex/internal/notification"
 	"signplex/internal/secret"
 	"signplex/internal/service"
 )
@@ -130,16 +131,27 @@ func (m Manager) processBatch(ctx context.Context, id, owner string) (done bool,
 			return e
 		}
 		if len(ids) == 0 {
+			if j.Trigger == "automatic" {
+				// Deliveries can have no run or site. Use the job's fixed start time
+				// and exclude already hidden history when resuming between batches.
+				before := j.AsOf - int64(j.Scope.OlderThanDays)*86400
+				n, err := notification.CleanupDeliveryHistory(ctx, tx, before, now.Unix(), batchSize)
+				if err != nil {
+					return err
+				}
+				if n > 0 {
+					_, err = tx.ExecContext(ctx, "UPDATE history_cleanup_jobs SET deliveries_deleted=deliveries_deleted+?,lease_until=? WHERE id=?", n, now.Add(time.Minute).Unix(), id)
+					return err
+				}
+				if _, e = tx.ExecContext(ctx, "UPDATE history_cleanup_settings SET next_run_at=? WHERE id=1 AND enabled=1", now.Add(24*time.Hour).Unix()); e != nil {
+					return e
+				}
+			}
 			if _, e = tx.ExecContext(ctx, "DELETE FROM history_cleanup_items WHERE job_id=?", id); e != nil {
 				return e
 			}
 			if _, e = tx.ExecContext(ctx, "UPDATE history_cleanup_jobs SET state='succeeded',finished_at=?,lease_owner=NULL,lease_until=NULL WHERE id=?", now.Unix(), id); e != nil {
 				return e
-			}
-			if j.Trigger == "automatic" {
-				if _, e = tx.ExecContext(ctx, "UPDATE history_cleanup_settings SET next_run_at=? WHERE id=1 AND enabled=1", now.Add(24*time.Hour).Unix()); e != nil {
-					return e
-				}
 			}
 			done = true
 			return nil
@@ -210,8 +222,7 @@ func deleteHistory(ctx context.Context, tx *sql.Tx, ids []int64) error {
 	if err != nil {
 		return err
 	}
-	// Deliveries have immutable payload snapshots and their own retention policy.
-	// Detach the optional run link while preserving summaries and delivery history.
+	// A delivery may finish long after its run. Only detach the optional link here.
 	for _, query := range []string{
 		"UPDATE notification_deliveries SET run_id=NULL WHERE run_id IN (SELECT value FROM json_each(?))",
 		"DELETE FROM notification_run_changes WHERE run_id IN (SELECT value FROM json_each(?))",

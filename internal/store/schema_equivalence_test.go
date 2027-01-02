@@ -158,6 +158,7 @@ func TestSchemaEquivalenceAcrossMigrationsAndConcurrentReads(t *testing.T) {
 	want := inspectSchema(t, freshStore.DB)
 
 	v22 := []string{schema, settingsMigration, siteIconsMigration, accountLastRunMigration, siteRandomDelayMigration, accountRemoteUserIDMigration, proxiesMigration, sub2apiMigration, anyrouterMigration, agentrouterMigration, proxyLocationsMigration, anyrouterCredentialsMigration, accountBalancesMigration, checkinBalancesMigration, newAPICheckinMigration, verificationPlatformsMigration, verificationTasksMigration, customHTTPMigration, notificationsMigration, runIDsMigration, historyCleanupMigration}
+	v26 := append(v22, anyrouterAccessTokenMigration, customHTTPRetriesMigration, cloudflareSolverMigration, notificationHistoryMigration)
 	milestones := []struct {
 		name  string
 		steps []string
@@ -167,7 +168,8 @@ func TestSchemaEquivalenceAcrossMigrationsAndConcurrentReads(t *testing.T) {
 		{"v10_anyrouter", []string{schema, settingsMigration, siteIconsMigration, accountLastRunMigration, siteRandomDelayMigration, accountRemoteUserIDMigration, proxiesMigration, sub2apiMigration, anyrouterMigration}},
 		{"v16_newapi", []string{schema, settingsMigration, siteIconsMigration, accountLastRunMigration, siteRandomDelayMigration, accountRemoteUserIDMigration, proxiesMigration, sub2apiMigration, anyrouterMigration, agentrouterMigration, proxyLocationsMigration, anyrouterCredentialsMigration, accountBalancesMigration, checkinBalancesMigration, newAPICheckinMigration}},
 		{"v22_cleanup", v22},
-		{"v26_notification_history", append(v22, anyrouterAccessTokenMigration, customHTTPRetriesMigration, cloudflareSolverMigration, notificationHistoryMigration)},
+		{"v26_notification_history", v26},
+		{"v28_verification_instances", append(v26, historyIndexesMigration, verificationInstancesMigration)},
 	}
 
 	for _, m := range milestones {

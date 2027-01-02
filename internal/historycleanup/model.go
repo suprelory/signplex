@@ -36,34 +36,35 @@ type Cutoff struct {
 }
 
 type Job struct {
-	ID          string         `json:"id"`
-	Trigger     string         `json:"trigger"`
-	State       string         `json:"state"`
-	Scope       Scope          `json:"scope"`
-	Cutoffs     []Cutoff       `json:"cutoffs"`
-	AsOf        int64          `json:"as_of"`
-	MaxRunID    int64          `json:"-"`
-	Matched     int            `json:"matched"`
-	Eligible    int            `json:"eligible"`
-	Deleted     int            `json:"deleted"`
-	Skipped     int            `json:"skipped"`
-	SkipReasons map[string]int `json:"skip_reasons"`
-	Cursor      int64          `json:"-"`
-	CreatedAt   int64          `json:"created_at"`
-	StartedAt   *int64         `json:"started_at"`
-	FinishedAt  *int64         `json:"finished_at"`
-	Error       string         `json:"error_code"`
-	Owner       string         `json:"-"`
-	LeaseUntil  int64          `json:"-"`
+	ID                string         `json:"id"`
+	Trigger           string         `json:"trigger"`
+	State             string         `json:"state"`
+	Scope             Scope          `json:"scope"`
+	Cutoffs           []Cutoff       `json:"cutoffs"`
+	AsOf              int64          `json:"as_of"`
+	MaxRunID          int64          `json:"-"`
+	Matched           int            `json:"matched"`
+	Eligible          int            `json:"eligible"`
+	Deleted           int            `json:"deleted"`
+	DeliveriesDeleted int            `json:"deliveries_deleted"`
+	Skipped           int            `json:"skipped"`
+	SkipReasons       map[string]int `json:"skip_reasons"`
+	Cursor            int64          `json:"-"`
+	CreatedAt         int64          `json:"created_at"`
+	StartedAt         *int64         `json:"started_at"`
+	FinishedAt        *int64         `json:"finished_at"`
+	Error             string         `json:"error_code"`
+	Owner             string         `json:"-"`
+	LeaseUntil        int64          `json:"-"`
 }
 
-const jobSelect = `SELECT id,trigger,state,scope_json,cutoffs_json,as_of,max_run_id,matched,eligible,deleted,skipped,
+const jobSelect = `SELECT id,trigger,state,scope_json,cutoffs_json,as_of,max_run_id,matched,eligible,deleted,deliveries_deleted,skipped,
  skip_reasons_json,cursor,created_at,started_at,finished_at,error_code,COALESCE(lease_owner,''),COALESCE(lease_until,0)
  FROM history_cleanup_jobs`
 
 func readJob(row interface{ Scan(...any) error }) (j Job, err error) {
 	var scope, cutoffs, reasons string
-	err = row.Scan(&j.ID, &j.Trigger, &j.State, &scope, &cutoffs, &j.AsOf, &j.MaxRunID, &j.Matched, &j.Eligible, &j.Deleted, &j.Skipped,
+	err = row.Scan(&j.ID, &j.Trigger, &j.State, &scope, &cutoffs, &j.AsOf, &j.MaxRunID, &j.Matched, &j.Eligible, &j.Deleted, &j.DeliveriesDeleted, &j.Skipped,
 		&reasons, &j.Cursor, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.Error, &j.Owner, &j.LeaseUntil)
 	if err != nil {
 		return

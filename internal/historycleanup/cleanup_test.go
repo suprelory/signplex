@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"signplex/internal/notification"
 	"signplex/internal/service"
 	"signplex/internal/store"
 	"signplex/internal/storetest"
@@ -309,6 +310,100 @@ func TestCleanupNotificationSnapshotsAndPendingProtection(t *testing.T) {
 	f.count(t, 0, "SELECT COUNT(*) FROM sites")
 	f.count(t, 1, "SELECT COUNT(*) FROM notification_deliveries WHERE id='alert' AND run_id IS NULL")
 	f.foreignKeys(t)
+}
+
+func TestAutomaticCleanupDeliveryHistoryWithoutRuns(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	notices := notification.Manager{Config: f.Config}
+	cutoff := f.Now().Add(-7 * 24 * time.Hour).Unix()
+	f.exec(t, `INSERT INTO notification_channels(id,kind,name,enabled,filters_json,rate_key,created_at) VALUES('channel','webhook','test',1,'{}','test',1)`)
+	f.exec(t, `WITH deliveries(id,kind,state,finished,sent,parent) AS (VALUES
+		('alert','run.alert','sent',?1-1,?1-1,NULL),
+		('failure','channel.test','failed',?1-1,NULL,NULL),
+		('canceled','batch.summary','canceled',?1-1,NULL,NULL),
+		('pruned','batch.summary','sent',NULL,2,NULL),
+		('hidden','channel.test','sent',2,2,NULL),
+		('boundary','channel.test','failed',?1,NULL,NULL),
+		('recent','channel.test','sent',NULL,?1+1,NULL),
+		('recovery','run.recovered','pending',NULL,NULL,'alert'),
+		('sending','channel.test','sending',NULL,NULL,NULL),
+		('waiting','batch.summary','retry_wait',NULL,NULL,NULL)
+	)
+	INSERT INTO notification_deliveries(id,channel_id,routing_epoch,revision,event_key,kind,payload,state,next_attempt_at,created_at,finished_at,sent_at,depends_on)
+	SELECT id,'channel',1,1,id,kind,'{}',state,1,1,finished,sent,parent FROM deliveries`, cutoff)
+	f.exec(t, "UPDATE notification_deliveries SET payload=NULL WHERE id='pruned'")
+	f.exec(t, `INSERT INTO notification_delivery_attempts(delivery_id,attempt_no,started_at,finished_at)
+		SELECT id,1,1,finished_at FROM notification_deliveries WHERE payload IS NOT NULL`)
+	if err := notices.DeleteDelivery(ctx, "hidden"); err != nil {
+		t.Fatal(err)
+	}
+	f.process(t) // Disabled by default.
+	f.count(t, 9, "SELECT COUNT(*) FROM notification_deliveries WHERE history_deleted_at IS NULL")
+	if _, err := f.SaveSettings(ctx, SettingsInput{Enabled: new(true), RetentionDays: 7, Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	f.process(t)
+	s, err := f.Settings(ctx)
+	if err != nil || s.Last == nil || s.Last.State != "succeeded" || s.Last.Deleted != 0 || s.Last.DeliveriesDeleted != 4 {
+		t.Fatal(s.Last, err)
+	}
+	page, err := notices.Deliveries(ctx, notification.DeliveryFilter{Limit: 10})
+	if err != nil || page.Total != 5 || len(page.Items) != 5 {
+		t.Fatal(page, err)
+	}
+	for _, id := range []string{"boundary", "recent", "recovery", "sending", "waiting"} {
+		d, err := notices.Delivery(ctx, id)
+		if err != nil || d.Payload == nil || len(d.History) != 1 {
+			t.Fatal(id, d, err)
+		}
+	}
+	if err := notices.Retry(ctx, "failure"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("removed delivery was still accessible", err)
+	}
+	if err := notices.Retry(ctx, "boundary"); err != nil {
+		t.Fatal("delivery at the cutoff lost its retry", err)
+	}
+	f.count(t, 5, "SELECT COUNT(*) FROM notification_delivery_attempts")
+	f.count(t, 5, "SELECT COUNT(*) FROM notification_deliveries WHERE history_deleted_at IS NOT NULL AND payload IS NULL")
+	f.count(t, 1, `SELECT COUNT(*) FROM notification_deliveries d JOIN notification_deliveries p ON d.depends_on=p.id
+		WHERE d.id='recovery' AND p.event_key='alert' AND p.state='sent'`)
+	f.foreignKeys(t)
+}
+
+func TestAutomaticDeliveryCleanupResumesWithOriginalCutoff(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	f.exec(t, `INSERT INTO notification_channels(id,kind,name,enabled,filters_json,rate_key,created_at) VALUES('channel','webhook','test',1,'{}','test',1)`)
+	f.exec(t, `WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<?)
+		INSERT INTO notification_deliveries(id,channel_id,routing_epoch,event_key,kind,payload,state,next_attempt_at,created_at,finished_at)
+		SELECT n,'channel',1,n,'batch.summary','{}','failed',1,1,2 FROM seq`, batchSize+2)
+	f.exec(t, "UPDATE notification_deliveries SET finished_at=? WHERE id='1'", f.Now().Add(-24*time.Hour).Unix())
+	if _, err := f.SaveSettings(ctx, SettingsInput{Enabled: new(true), RetentionDays: 1, Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	j, err := f.claim(ctx)
+	if err != nil || j.Trigger != "automatic" {
+		t.Fatal(j, err)
+	}
+	if done, err := f.processBatch(ctx, j.ID, j.Owner); done || err != nil {
+		t.Fatal(done, err)
+	}
+	if got := f.job(t, j.ID); got.DeliveriesDeleted != batchSize || got.State != "running" {
+		t.Fatal(got)
+	}
+	f.clock.Add(61) // Reclaim the lease after the cutoff would have moved.
+	f.process(t)
+	if got := f.job(t, j.ID); got.DeliveriesDeleted != batchSize+1 || got.State != "succeeded" {
+		t.Fatal(got)
+	}
+	f.count(t, 1, "SELECT COUNT(*) FROM notification_deliveries WHERE id='1' AND history_deleted_at IS NULL")
+	f.clock.Add(86400)
+	f.process(t)
+	s, err := f.Settings(ctx)
+	if err != nil || s.Last == nil || s.Last.DeliveriesDeleted != 1 {
+		t.Fatal(s.Last, err)
+	}
 }
 
 func TestCleanupSettingsAutomaticCadenceAndPolicyChange(t *testing.T) {

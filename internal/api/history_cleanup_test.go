@@ -76,5 +76,23 @@ func TestHistoryCleanupAPI(t *testing.T) {
 	}
 	f.count(t, 3, "SELECT COUNT(*) FROM accounts")
 	request(h, "GET", "/runs?limit=10", "", "", 200)
+
+	// Automatic cleanup reports deliveries separately from sign-ins. Removing a
+	// run must not remove a recent delivery that references it.
+	f.exec(t, `INSERT INTO runs(account_id,target_day,timezone,first_trigger,state,created_at,updated_at) VALUES(?,'2026-10-02','UTC','manual','signed',1,2)`, f.account.ID)
+	f.exec(t, `INSERT INTO notification_channels(id,kind,name,enabled,filters_json,rate_key,created_at) VALUES('channel','webhook','test',1,'{}','test',1)`)
+	f.exec(t, `INSERT INTO notification_deliveries(id,channel_id,routing_epoch,event_key,kind,run_id,payload,state,next_attempt_at,created_at,finished_at) VALUES
+		('old','channel',1,'old','run.alert',(SELECT id FROM runs),'{}','sent',1,1,2),
+		('recent','channel',1,'recent','run.recovered',(SELECT id FROM runs),'{}','sent',1,1,?),
+		('test','channel',1,'test','channel.test',NULL,'{}','canceled',1,1,NULL)`, f.Now().Unix())
+	request(h, "PUT", settings, `{"enabled":true,"retention_days":30,"revision":3}`, "", 200)
+	if err := (historycleanup.Manager{Config: f.Config}).Process(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	response = request(h, "GET", settings, "", "", 200)
+	if err := json.Unmarshal(response.Body.Bytes(), &config); err != nil || config.Last == nil || config.Last.Deleted != 1 || config.Last.DeliveriesDeleted != 2 {
+		t.Fatal(config.Last, err)
+	}
+	f.count(t, 1, "SELECT COUNT(*) FROM notification_deliveries WHERE id='recent' AND run_id IS NULL AND history_deleted_at IS NULL AND payload IS NOT NULL")
 	f.checkForeignKeys(t)
 }
