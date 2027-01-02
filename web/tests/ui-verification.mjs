@@ -33,7 +33,7 @@ export async function checkVerification(browser, baseURL, adminToken) {
       await dialog.waitFor({ state: 'hidden' })
     }
     await page.goto('/settings/verification')
-    await page.getByText('还没有验证平台', { exact: true }).waitFor()
+    await page.getByText('暂无验证平台', { exact: true }).waitFor()
     traffic.length = 0
     await button('添加平台').click()
     const first = '自定义服务'

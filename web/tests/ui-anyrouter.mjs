@@ -36,7 +36,8 @@ export async function checkAnyRouter(browser, baseURL, adminToken) {
     assert.equal(JSON.stringify(stored).includes('fictional-'), false)
     const id = stored.account_id
 
-    await account.getByRole('button', { name: '更换凭据', exact: true }).click()
+    await account.getByRole('button', { name: /更多操作/ }).click()
+    await page.getByRole('menuitem', { name: '更换凭据', exact: true }).click()
     assert.equal(await dialog.getByLabel('认证方式').count(), 0)
     assert.equal(await dialog.locator('[name="access_token"]').inputValue(), '')
     await dialog.locator('[name="access_token"]').fill('fictional-replacement-token')

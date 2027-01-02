@@ -22,18 +22,18 @@ export function SystemUpdateDialog({ close }: { close: () => void }) {
     } else if (update.hasUpdate) {
       statusText = `发现新版本：${release.tag_name}`
     } else if (update.comparison === 'unknown') {
-      statusText = '当前为开发构建或非标准版本，暂不自动比较新旧。'
+      statusText = '当前版本无法自动比较。'
     } else {
       statusText = '当前已是最新版本。'
     }
   } else if (snapshot?.last_checked_at) {
     statusText = '暂无已发布的版本。'
   } else if (snapshot && !snapshot.auto_check) {
-    statusText = '已关闭自动检查，可点击下方按钮手动检查更新。'
+    statusText = '自动检查已关闭。'
   }
 
   return (
-    <Modal title="版本与更新" sub="查看当前运行版本与 GitHub 最新发行版" close={close}>
+    <Modal title="版本与更新" close={close}>
       <div className="form-body update-dialog-body">
         <dl className="update-meta">
           <div>
@@ -67,7 +67,7 @@ export function SystemUpdateDialog({ close }: { close: () => void }) {
 
         {!update.online && (
           <Alert>
-            <AlertDescription>当前处于离线状态，恢复网络连接后将自动检查更新。</AlertDescription>
+            <AlertDescription>当前离线，联网后自动检查。</AlertDescription>
           </Alert>
         )}
 
@@ -75,18 +75,12 @@ export function SystemUpdateDialog({ close }: { close: () => void }) {
           <Alert variant="destructive">
             <AlertDescription>
               <div>{updateErrorMessage(snapshot.error_code)}</div>
-              {release && <div className="mt-1">当前展示上次成功检查到的发行版信息。</div>}
+              {release && <div className="mt-1">正在显示上次检查结果。</div>}
             </AlertDescription>
           </Alert>
         )}
 
-        {release ? (
-          release.body ? (
-            <ReleaseNotes content={release.body} />
-          ) : (
-            <p className="muted">该版本未提供更新说明。</p>
-          )
-        ) : null}
+        {release?.body && <ReleaseNotes content={release.body} />}
       </div>
 
       <div className="modal-footer update-dialog-footer">

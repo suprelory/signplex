@@ -310,12 +310,17 @@ export const networkCauses: Record<string, string> = {
 export function eligible(site: SiteView) {
   return site.accounts.filter((a) => site.enabled && a.enabled)
 }
+export function nextDue(site: SiteView, account: Account) {
+  if (!site.enabled || !account.enabled) return null
+  return site.today_retries?.[account.account_id] ?? account.next_due_at
+}
 export function upcoming(sites: SiteView[]) {
   return sites
     .flatMap((site) =>
-      eligible(site).flatMap((account) =>
-        account.next_due_at === null ? [] : [{ site, account, at: account.next_due_at }],
-      ),
+      site.accounts.flatMap((account) => {
+        const at = nextDue(site, account)
+        return at == null ? [] : [{ site, account, at }]
+      }),
     )
     .sort((a, b) => a.at - b.at)
 }

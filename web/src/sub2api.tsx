@@ -77,23 +77,23 @@ export function CheckinFields({ config, changed }: { config?: Partial<Sub2APICon
       <legend>签到接口</legend>
       <label className="field">签到状态查询路径（GET）
         <Input name="status_path" required defaultValue={config?.status_path} placeholder="/extensions/attendance/today" spellCheck={false} />
-        <small>相对于站点部署目录。查询参数可用 {'{date}'} 传入业务日期。</small>
+        <small>相对站点目录，{'{date}'} 代表业务日期。</small>
       </label>
       <label className="field">执行签到路径（POST）
         <Input name="submit_path" required defaultValue={config?.submit_path} placeholder="/extensions/attendance" spellCheck={false} />
       </label>
       <label className="field">响应状态字段
         <Input name="status_field" required defaultValue={config?.status_rule?.field ?? 'data.checked_in_today'} placeholder="data.checked" spellCheck={false} />
-        <small>按点分隔各层字段。例如响应为 {'{"data":{"checked":true}}'} 时填写 data.checked。</small>
+        <small>嵌套字段用点分隔。</small>
       </label>
       <label className="field">签到奖励字段（可选）
         <Input name="reward_field" defaultValue={config?.reward_field ?? ''} placeholder="data.reward" spellCheck={false} />
-        <small>从提交回执提取奖励；数值按 USD 展示，并计入本次新领奖励。</small>
+        <small>回执数值按 USD 计入本次新领。</small>
       </label>
       <details className="checkin-rules">
         <summary>响应匹配与可选字段</summary>
         <div>
-          <p className="hint">匹配值使用 JSON，例如 true、1 或 "signed"。清空成功条件的字段可跳过该条件。</p>
+          <p className="hint">匹配值用 JSON 格式。成功条件字段留空则跳过。</p>
           <div className="rule-pair">
             <label className="field">已签值<Input name="signed_value" defaultValue={JSON.stringify(config?.status_rule?.signed_value ?? true)} /></label>
             <label className="field">未签值<Input name="unsigned_value" defaultValue={JSON.stringify(config?.status_rule?.unsigned_value ?? false)} /></label>
@@ -103,11 +103,11 @@ export function CheckinFields({ config, changed }: { config?: Partial<Sub2APICon
           <RuleFields title="重复签到" name="duplicate" rule={config?.duplicate_rule} />
           <label className="field">查询响应日期字段
             <Input name="date_field" defaultValue={config?.date_field} placeholder="data.date" spellCheck={false} />
-            <small>字段值应为 YYYY-MM-DD。留空时按站点时区判断当天。</small>
+            <small>YYYY-MM-DD，留空按站点时区判断当天。</small>
           </label>
           <label className="field">查询响应奖励字段
             <Input name="status_reward_field" defaultValue={config?.status_reward_field} placeholder="data.reward" spellCheck={false} />
-            <small>查到已签且缺少提交奖励时，从此字段补录当天奖励。</small>
+            <small>已签且回执缺少奖励时用于补录。</small>
           </label>
           <label className="check-field"><Checkbox name="empty_json" defaultChecked={config?.empty_json} />签到 POST 发送空 JSON 对象 {'{}'}</label>
         </div>
@@ -116,7 +116,7 @@ export function CheckinFields({ config, changed }: { config?: Partial<Sub2APICon
         <summary>Turnstile 验证</summary>
         <label className="check-field"><Checkbox name="turnstile_enabled" checked={turnstile} onCheckedChange={checked => setTurnstile(checked === true)} />签到接口需要 Turnstile</label>
         {turnstile && <>
-          <p className="hint">查询到尚未签到后，调用全局设置中启用的验证平台。按本站接口填写 token 的提交位置和字段。</p>
+          <p className="hint">仅未签时调用已启用的验证平台。</p>
           <label className="field">Site Key<Input name="turnstile_site_key" required defaultValue={config?.turnstile?.site_key} placeholder="0x4…" spellCheck={false} /></label>
           <label className="field">验证页面路径<Input name="turnstile_page_path" defaultValue={config?.turnstile?.page_path} placeholder="留空使用站点首页，例如 /checkin" /></label>
           <div className="rule-pair">
@@ -147,7 +147,7 @@ export function PanelCredentials({ rotate, zone }: { rotate: boolean; zone: stri
       </label>
       <label className="field">到期时间（token_expires_at）
         <Input name="token_expires_at" inputMode="numeric" pattern="[0-9]{13,15}" value={expires} onChange={event => setExpires(event.target.value)} placeholder="Unix 毫秒时间戳，可选" />
-        <small>{ms >= 1e12 && ms <= 253402300799999 ? clock(ms / 1000, zone, 'full') + ' · ' + zone : '填入后可提前刷新。留空时，收到 401 后尝试刷新。'}</small>
+        <small>{ms >= 1e12 && ms <= 253402300799999 ? clock(ms / 1000, zone, 'full') + ' · ' + zone : '填写后提前刷新，留空则在收到 401 后尝试刷新。'}</small>
       </label>
     </>
   )

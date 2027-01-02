@@ -138,7 +138,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     assert.equal(count('/settings/history-cleanup'), 1)
     await pollPage.clock.resume()
     await pollPage.getByRole('tab', { name: '消息通知', exact: true }).click()
-    await pollPage.getByText('还没有通知渠道', { exact: true }).waitFor()
+    await pollPage.getByText('暂无通知渠道', { exact: true }).waitFor()
     await pollPage.clock.pauseAt(await pollPage.evaluate(() => Date.now()))
     assert.equal(count('/notification-channels'), 1)
 
@@ -214,7 +214,7 @@ export async function checkPerformance(browser, baseURL, adminToken) {
     await pollPage.waitForTimeout(50)
     await advance(1000)
     await pollPage.getByRole('heading', { name: '执行记录', exact: true }).waitFor()
-    await pollPage.getByText('还没有执行记录', { exact: true }).waitFor()
+    await pollPage.getByText('暂无执行记录', { exact: true }).waitFor()
     const leftSettings = count('/notification-channels')
     const idle = count('/settings/history-cleanup')
     await advance(20000)

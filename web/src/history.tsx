@@ -8,18 +8,19 @@ import {
   ExternalLink,
   ListTree,
   LoaderCircle,
+  RotateCcw,
   RotateCw,
 } from 'lucide-react'
 import { api, canRetry, challengeKinds, clock, completed, formatDecimal, formatUSD, formatUSDExact, message, networkCauses, resultLabel, retrying, running, runState } from './api'
 import type { Attempt, Page, Run, SiteView } from './api'
 import { Pagination, usePagination } from './pagination'
-import { Empty, Modal, PageHead, PanelHead, Problem, StateTag } from './ui'
+import { Empty, Modal, PageHead, Problem, StateTag } from './ui'
 import { useUIStore } from '@/stores/ui'
 import { useSites, useWorkspaceStore } from '@/stores/workspace'
 import { verificationResults } from '@/lib/verification-labels'
 import { HistoryCleanup } from './history-cleanup'
 import { Button } from '@/components/ui/button'
-import { HistoryFilters } from '@/components/history-filters'
+import { emptyFilters, HistoryFilters } from '@/components/history-filters'
 import { CopyButton } from '@/components/copy-button'
 import { replaceRouteParams, useRouteSearch } from '@/lib/route'
 import { Skeleton } from '@/components/loading'
@@ -63,37 +64,43 @@ function NewAPIDayHint({ run }: { run: Run }) {
   return <>
     {day?.record_only && <p className="hint">月度记录已有 {run.target_day} 的签到，原站查询时显示今日未签。请核对站点时区与原站的换日时间。</p>}
     {day?.last_signed_at && day.first_unsigned_at && <p className="hint">
-      原站在 {clock(day.last_signed_at, run.timezone, true)} 显示已签，至 {clock(day.first_unsigned_at, run.timezone, true)} 已变为未签。以上时间按 {run.timezone} 显示。
+      原站 {clock(day.last_signed_at, run.timezone, true)} 已签，{clock(day.first_unsigned_at, run.timezone, true)} 已变为未签（{run.timezone}）。
     </p>}
     {waiting ? <p className="hint">
-      请核对站点时区。系统将在目标日内继续检查月度记录。{run.submit_attempted
-        ? '仅在观察到原站从已签变为未签，且目标日仍无记录时，才会再提交一次。'
-        : '原站显示未签且目标日仍无记录时，系统会继续签到。'}「只读核对」仅查询状态。
-    </p> : receiptDateMessage(run) && <p className="hint">请核对站点时区与原站的换日时间。原站出现目标日签到记录后，点击「只读核对」即可更新此任务。</p>}
+      请核对站点时区。目标日内将继续检查月度记录。{run.submit_attempted
+        ? '仅在原站从已签变为未签且目标日仍无记录时，再提交一次。'
+        : '原站显示未签且目标日无记录时，继续签到。'}
+    </p> : receiptDateMessage(run) && <p className="hint">请核对时区和换日时间。原站有目标日记录后可点「只读核对」。</p>}
   </>
 }
-
-const historyColumns = [
-  ['业务日期', 'date'], ['站点 / 账号', undefined], ['签到状态', 'status'],
-  ['触发方式', undefined], ['签到奖励', 'amount'], ['详情', 'actions'],
-] as const
 
 function RunTable({ items, sites, open }: { items: Run[]; sites: SiteView[]; open: (id: number) => void }) {
   const names = new Map(sites.map(site => [site.site_id, site.name]))
   return <div className="table-scroll"><Table className="history-table" aria-label="签到记录">
-    <TableHeader><TableRow>{historyColumns.map(([title, column]) => <TableHead key={title} column={column}>{title}</TableHead>)}</TableRow></TableHeader>
-    <TableBody>{items.map(run => {
-      const cells: Record<typeof historyColumns[number][0], ReactNode> = {
-        '业务日期': <span className="numeric">{run.target_day}</span>,
-        '站点 / 账号': <><strong>{run.account_name}</strong><small>{names.get(run.site_id)}</small></>,
-        '签到状态': <><StateTag value={runState(run)} />{retrying(run) && <small>等待重试：{clock(run.next_try_at!, run.timezone, true)}</small>}{run.challenge && <small>{challengeKinds[run.challenge]}</small>}</>,
-        '触发方式': run.first_trigger === 'manual' ? '手动' : '定时',
-        '签到奖励': <Reward run={run} />,
-        '详情': <Button variant="ghost" size="inline" onClick={() => open(run.run_id)}>详情<ChevronRight size={14} /></Button>,
-      }
-      return <TableRow key={run.run_id}>{historyColumns.map(([title, column]) =>
-        <TableCell key={title} column={column} data-label={title}>{cells[title]}</TableCell>)}</TableRow>
-    })}</TableBody>
+    <TableHeader><TableRow>
+      <TableHead column="date">业务日期</TableHead>
+      <TableHead>账号 / 站点</TableHead>
+      <TableHead column="status">结果</TableHead>
+      <TableHead>触发</TableHead>
+      <TableHead column="amount">奖励</TableHead>
+      <TableHead column="actions">操作</TableHead>
+    </TableRow></TableHeader>
+    <TableBody>{items.map(run => (
+      <TableRow key={run.run_id}>
+        <TableCell column="date"><time dateTime={run.target_day}>{run.target_day}</time></TableCell>
+        <TableCell className="run-identity"><strong>{run.account_name}</strong><small>{names.get(run.site_id)}</small></TableCell>
+        <TableCell column="status">
+          <StateTag value={runState(run)} retry={retrying(run)} />
+          {retrying(run) && <small>{clock(run.next_try_at!, run.timezone, true)}</small>}
+          {run.challenge && <small>{challengeKinds[run.challenge]}</small>}
+        </TableCell>
+        <TableCell className="run-trigger">{run.first_trigger === 'manual' ? '手动' : '定时'}</TableCell>
+        <TableCell column="amount"><Reward run={run} /></TableCell>
+        <TableCell column="actions">
+          <Button variant="ghost" size="inline" className="max-tablet:min-h-10" onClick={() => open(run.run_id)}>详情<ChevronRight size={14} /></Button>
+        </TableCell>
+      </TableRow>
+    ))}</TableBody>
   </Table></div>
 }
 
@@ -114,29 +121,33 @@ export function History() {
   const stale = !!result && result.query !== query
   const error = failure?.query === query ? failure.text : ''
   const filtered = Object.values(filters).some(Boolean)
+  function changeFilters(next: typeof filters) {
+    replaceRouteParams('/runs', { ...next, page: '' })
+    setFailure(null)
+  }
   usePolling(async signal => {
     const data = await api<Page>('/runs?' + query, 'GET', undefined, signal)
     if (!signal.aborted) { setResult({ criteria, query, data }); setFailure(null) }
     return data.items.some(run => running(runState(run)) || retrying(run)) ? 5000 : 60000
   }, [query, revision, reload], { onError: err => setFailure({ query, text: message(err) }) })
   return <>
-    <PageHead title="执行记录" sub="按业务日期查询签到结果，查看每个任务的请求与回执">
-      <HistoryCleanup sites={sites} siteID={filters.site} accountID={filters.account} changed={() => {
-        setReload(n => n + 1)
-        void refresh({ invalidate: false })
-      }} />
-    </PageHead>
+    <PageHead title="执行记录" />
     <Card asChild><section className="panel history-panel">
-      <PanelHead title="签到记录" icon={ClipboardList}>
-        {stale && !error && <span className="history-loading" role="status"><LoaderCircle className="spin" size={16} />正在更新记录…</span>}
-      </PanelHead>
-      <HistoryFilters sites={sites} value={filters} change={next => { replaceRouteParams('/runs', { ...next, page: '' }); setFailure(null) }} />
+      <div className="history-toolbar">
+        <HistoryFilters sites={sites} value={filters} change={changeFilters} />
+        <HistoryCleanup sites={sites} siteID={filters.site} accountID={filters.account} changed={() => {
+          setReload(n => n + 1)
+          void refresh({ invalidate: false })
+        }} />
+        {stale && !error && <span className="history-loading" role="status"><LoaderCircle className="spin" size={16} /><span className="sr-only">正在更新记录…</span></span>}
+      </div>
       {error && <div className="history-error"><Problem text={error + (stale ? '。当前显示上一次查询的结果。' : '')} />
         <Button variant="outline" size="sm" onClick={() => { setFailure(null); setReload(n => n + 1) }}>重试</Button></div>}
       <div className="history-results" data-stale={stale} inert={stale} aria-busy={stale && !error}>
         {page ? page.items.length > 0 ? <RunTable items={page.items} sites={sites} open={id => open({ kind: 'run', id })} />
-          : <Empty icon={ClipboardList} title={filtered ? '没有匹配的记录' : '还没有执行记录'}
-              detail={filtered ? '可调整筛选条件。' : '定时或手动完成第一次签到后，结果将在这里显示。'} />
+          : <Empty icon={ClipboardList} title={filtered ? '无匹配结果' : '暂无执行记录'}>
+              {filtered && <Button size="sm" variant="outline" onClick={() => changeFilters(emptyFilters)}><RotateCcw />重置筛选</Button>}
+            </Empty>
           : !error && <Skeleton shape="table" rows={paging.pageSize} label="正在读取记录…" />}
       </div>
       <Pagination {...paging} total={page?.total ?? 0} />
@@ -212,7 +223,8 @@ export function RunDetail({
   return (
     <Modal
       title={'任务 #' + id}
-      sub={(run && run.account_name + ' / ' + run.target_day) || undefined}
+      titleAction={<CopyButton value={String(id)} label="复制任务编号" />}
+      sub={run && [site?.name, run.account_name, run.target_day].filter(Boolean).join(' / ')}
       close={close}
       busy={busy}
       variant="drawer"
@@ -223,14 +235,9 @@ export function RunDetail({
           <>
             <dl className="detail-list">
               <div>
-                <dt>任务编号</dt>
-                <dd className="inline-copy numeric">#{id}<CopyButton value={String(id)} label="复制任务编号" /></dd>
-              </div>
-              <div>
                 <dt>结果</dt>
                 <dd>
-                  <StateTag value={runState(run)} />
-                  {retrying(run) && <span> 等待重试</span>}
+                  <StateTag value={runState(run)} retry={retrying(run)} />
                 </dd>
               </div>
               <div>
@@ -262,15 +269,15 @@ export function RunDetail({
               )}
             </dl>
             {run.site_kind === 'custom-http' && <p className="hint">
-              已执行 {run.execution_count ?? 0} 次。{retrying(run) ? `本轮失败 ${run.retry_count ?? 0} 次，到期后重新执行签到流程。` : run.state === 'failed' ? '自动重试已停止，可检查原因后重新签到。' : ''}
+              已执行 {run.execution_count ?? 0} 次。{retrying(run) ? `本轮失败 ${run.retry_count ?? 0} 次，将自动重试。` : run.state === 'failed' ? '自动重试已停止，可手动重试。' : ''}
             </p>}
             {challenge && lastAction && <p className="hint">
               {run.site_kind === 'anyrouter' && <>
                 {challenge === 'Turnstile' ? 'Turnstile 验证尚未完成。' : `${lastAction.endpoint === '/api/user/self' ? '读取账号资料' : attemptName(run, lastAction)}时遇到原站浏览器验证（${challenge}）。`}
                 {run.submit_attempted ? '已尝试提交，结果待确认。' : '本次尚未提交签到。'}
               </>}
-              请使用「{run.account_name}」打开原站，核实 {run.target_day} 的签到记录。如仍待签到，请在原站完成验证与签到。
-              {run.receipt_only ? '该站点仅提供签到回执。' : '在原站处理后可返回这里点击「只读核对」。'}</p>}
+              请用「{run.account_name}」核实原站 {run.target_day} 的记录。若未签，请在原站完成验证与签到。
+              {run.receipt_only ? '原站仅提供签到回执。' : '完成后可点「只读核对」。'}</p>}
             {!challenge && run.receipt_only && !completed(run.state) && <p className="hint">该站点未配置状态查询，重试时会再次发送签到请求。</p>}
             {run.site_kind === 'new-api' && <NewAPIDayHint run={run} />}
             {!!run.verification_tasks?.length && <>
@@ -373,7 +380,6 @@ export function BatchResult({ id, close }: { id: string; close: () => void }) {
       <div className="form-body batch-list" aria-busy={batch.running}>
         <span className="sr-only" role="status">{batch.running ? summary[0] : '签到已结束，' + summary[0]}</span>
         {batch.error && <Problem text={batch.error} />}
-        {batch.running && <p className="hint batch-progress"><LoaderCircle className="spin" size={15} />关闭此窗口后签到仍在后台继续，结束时会提示结果。</p>}
         {batch.accounts.map((r) => (
           <Button variant="outline" className="h-auto w-full justify-start whitespace-normal text-left" key={r.run_id} onClick={() => open({ kind: 'run', id: r.run_id })}>
             <span>
@@ -381,8 +387,7 @@ export function BatchResult({ id, close }: { id: string; close: () => void }) {
               <small>{receiptDateMessage(r) || (r.reason ? resultLabel(r.reason, r.challenge, r.site_kind) : r.target_day)}</small>
               {completed(r.state) && <small>{r.site_kind === 'anyrouter' ? '当日奖励' : '签到奖励'} · <Reward run={r} interactive={false} /></small>}
             </span>
-            <StateTag value={runState(r)} />
-            {retrying(r) && <small>等待重试</small>}
+            <StateTag value={runState(r)} retry={retrying(r)} />
             <ChevronRight size={15} />
           </Button>
         ))}

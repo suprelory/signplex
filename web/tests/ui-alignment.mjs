@@ -20,6 +20,7 @@ function fixtures() {
   }
   const other = {
     ...site, site_id: 't', name: '备用工作区', base_url: 'https://second.example/' + 'long-url-'.repeat(7), kind: 'new-api',
+    default_cron: '55 23 * * *', random_delay_minutes: 15,
     accounts: [account('e', 'E 失败', { site_id: 't' }), account('f', 'F 复核', { site_id: 't' })],
     today: { e: 'failed', f: 'verifying' }, today_run_ids: { e: 5, f: 6 }, today_retries: { f: now + 1250 },
   }
@@ -100,11 +101,18 @@ async function measure(selector) {
       const controls = [...action.querySelectorAll('button, a')].map(rect)
       aligned('action centers', controls.map(b => b.top + b.height / 2))
       if (grid) {
-        aligned('action width', [rect(action).width, row.clientWidth - parseFloat(getComputedStyle(row).paddingLeft) - parseFloat(getComputedStyle(row).paddingRight)])
+        const style = getComputedStyle(row)
+        aligned('action right', [rect(action).right, rect(row).right - parseFloat(style.paddingRight)])
+        if (table.matches('.accounts-table, .site-table, .history-table')) {
+          const neighbors = [...row.cells].filter(cell => cell !== action && rect(cell).bottom > rect(action).top && rect(cell).top < rect(action).bottom)
+          if (!neighbors.length || neighbors.some(e => rect(e).right > rect(action).left + 1)) issues.push('overlapping or isolated actions')
+        } else {
+          aligned('action width', [rect(action).width, row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)])
+        }
         if (table.matches('.accounts-table')) {
-          const times = [...row.querySelectorAll('[data-column=time][data-label]')]
-          if (times.length !== 2) issues.push('missing time labels')
-          aligned('time labels', times.map(e => rect(e).top))
+          const next = row.querySelector('[data-column=time][data-label="下次执行"]')
+          if (!next || !row.querySelector('[aria-label^="账号详情"]')) issues.push('missing time or account details')
+          else aligned('account info centers', [next, action, row.querySelector('[data-column=amount]')].map(e => rect(e).top + rect(e).height / 2))
         }
       }
     }
@@ -115,7 +123,10 @@ async function measure(selector) {
       if (column === 'actions') {
         aligned('last action', [...edges, ...cells.map(e => rect([...e.querySelectorAll('button, a')].at(-1)).right)])
       } else if (column === 'count') {
-        aligned('count', [...edges, ...cells.map(e => text(e.querySelector('button') || e).right)])
+        if (table.matches('.site-table') && grid) {
+          aligned('progress', cells.map(e => rect(e.querySelector('.metric-bar')).left))
+          if (cells.some(e => rect(e.querySelector('.metric-bar')).height < 2)) issues.push('missing progress bar')
+        } else aligned('count', [...edges, ...cells.map(e => text(e.querySelector('button') || e).right)])
       } else if (column === 'amount') {
         const amounts = cells.map(e => e.querySelector('.numeric')).filter(e => e && rect(e).width)
         if (amounts.length < 2) issues.push('missing comparison amounts')
@@ -126,11 +137,13 @@ async function measure(selector) {
         aligned('switch', [center(text(head)), ...cells.map(e => center(rect(e.querySelector('[role=switch]'))))])
       } else if (column === 'status') {
         const badges = cells.map(e => e.querySelector('[data-slot=badge]')).filter(Boolean)
-        aligned('badges', badges.map(e => rect(e).left))
+        const start = badges.map(e => rect(e).left)
+        if (start.length && !grid) start.push(text(head).left)
+        aligned('badges and heading', start)
       }
     }
     const attention = [...document.querySelectorAll('.attention-panel li [data-slot=badge]')]
-    if (table.hasAttribute('data-summary') && attention.length < 2) issues.push('missing attention rows')
+    if (table.matches('.site-table') && location.pathname === '/' && attention.length < 2) issues.push('missing attention rows')
     aligned('attention badges', attention.map(e => rect(e).left))
   } else {
     const rows = []
@@ -142,7 +155,7 @@ async function measure(selector) {
     if (innerWidth === 1440 && rows[0].length < 2) issues.push('missing adjacent cards')
     const fields = selector === '.platform-form'
       ? { '.platform-heading': 1, '.platform-connection > span:first-child': 2, '.platform-balance > strong': 1, ':scope > .head-actions': 1, '.settings-details': 1 }
-      : { '.account-head': 1, '.account-common > div > dt': 5, '.card-actions': 1, '.card-foot': 1 }
+      : { '.account-head': 1, '.account-common > div > dt': 3, '.account-details summary': 1, ':scope > .row-actions': 1 }
     for (const row of rows) {
       for (const [field, count] of Object.entries(fields)) {
         const groups = row.map(card => [...card.querySelectorAll(field)].map(child => rect(child).top - rect(card).top))
@@ -189,18 +202,18 @@ async function controlPositions(page, viewports, ...selectors) {
 async function checkCleanupLayout(page, api) {
   const button = '.cleanup-toolbar > button'
   const positions = () => controlPositions(page, layoutWidths, button, '.page-heading', '.history-panel .filters :is(button, select)')
-  await page.getByText('尚无清理记录', { exact: true }).waitFor()
+  await page.locator('.cleanup-toolbar[aria-busy="false"]').waitFor()
+  assert.equal(await page.locator('.cleanup-details').count(), 0)
   const before = await positions()
   for (const { width, boxes: [action, heading] } of before) {
-    const edge = width <= 610 ? 'left' : 'right'
-    assert.equal(action[edge], heading[edge], 'cleanup ' + edge + ' edge at ' + width + 'px')
+    assert.ok(action.right <= heading.right && heading.right - action.right <= 20, 'cleanup right edge at ' + width + 'px')
   }
 
   const path = '/settings/history-cleanup'
   const job = { id: 'last', state: 'succeeded', trigger: 'manual', deleted: 12345678, skipped: 123456, skip_reasons: { changed: 123456 }, finished_at: 1 }
   const release = await holdResponse(page, path, { ...api[path], last_job: job })
   await page.reload()
-  await page.getByText('正在读取清理状态…').waitFor()
+  await page.locator('.cleanup-toolbar[aria-busy="true"]').waitFor()
   assert.deepEqual(await positions(), before, 'cleanup and filter positions while loading')
   release()
   const summary = page.locator('.cleanup-details summary')
@@ -214,12 +227,11 @@ async function checkCleanupLayout(page, api) {
   const failed = { ...api[path], last_job: { ...job, state: 'failed' } }
   await page.route('**/api/v1' + path, route => route.fulfill({ json: failed }), { times: 1 })
   await page.reload()
-  await page.locator('.page-heading').getByRole('alert').waitFor()
+  await page.locator('.history-toolbar').getByRole('alert').waitFor()
   assert.deepEqual(await controlPositions(page, layoutWidths, button), buttons, 'cleanup button with failure alert')
 }
 
 async function checkUpdateLayout(page, api) {
-  await page.goto('/sites/s')
   const data = api['/overview']
   const version = 'v0.3.6-rc.1+20261225'
   const overview = await holdResponse(page, '/overview', {
@@ -228,18 +240,20 @@ async function checkUpdateLayout(page, api) {
   const update = await holdResponse(page, '/system/update', {
     ...api['/system/update'], current_version: version, comparison: 'outdated', has_update: true, release: { tag_name: 'v0.4.0' },
   })
-  await page.reload()
-  const trigger = page.locator('.topbar .update-trigger')
-  await trigger.waitFor()
+  // Apply both response gates before navigating so an earlier load cannot consume them.
+  await page.goto('/sites/s')
+  const trigger = page.locator('.sidebar-version')
+  await trigger.waitFor({ state: 'attached' })
   const positions = () => controlPositions(page, layoutWidths,
-    '.update-trigger', '.update-trigger svg', '.update-trigger-version', '.topbar [aria-label="刷新数据"]')
+    '.update-trigger', '.update-trigger svg', '.sidebar-version', '.topbar [aria-label="刷新数据"]')
   const before = await positions()
   overview()
   await trigger.getByText(version, { exact: true }).waitFor({ state: 'attached' })
   assert.ok((await trigger.getAttribute('title')).includes(version), 'full current version in tooltip')
   assert.deepEqual(await positions(), before, 'topbar while waiting for the update check')
   update()
-  await trigger.getByText('新版本', { exact: true }).waitFor({ state: 'attached' })
+  await trigger.getByText('v0.4.0', { exact: true }).waitFor({ state: 'attached' })
+  await page.locator('.update-trigger-dot').waitFor({ state: 'attached' })
   assert.deepEqual(await positions(), before, 'topbar with an update available')
 }
 
@@ -308,7 +322,15 @@ export async function checkAlignment(browser, baseURL) {
     await page.getByRole('button', { name: '展开侧边栏' }).click()
     await page.emulateMedia({ colorScheme: 'light' })
     await visit('sites', '.site-table')
+    const plan = page.locator('.site-table .site-plan button').last()
+    assert.match(await plan.innerText(), /23:55–次日 00:10/)
+    await plan.click()
+    await page.locator('.value-details:popover-open').getByText(/随机延迟 0–15 分钟/).waitFor()
+    await page.keyboard.press('Escape')
     await visit('sites/s', '.account-card')
+    await page.locator('.account-details summary').nth(1).click()
+    await page.locator('.account-details').nth(1).getByText('签到计划').waitFor()
+    await check('.account-card', 1440)
     await page.locator('.account-card').first().getByRole('button', { name: '测试会话' }).click()
     await page.locator('.account-diag').waitFor()
     await check('.account-card', 1440)
@@ -324,7 +346,7 @@ export async function checkAlignment(browser, baseURL) {
     await page.locator('[popover]:popover-open').getByText('$0.123456', { exact: true }).waitFor()
     await page.keyboard.press('Escape')
     await checkCleanupLayout(page, api)
-    await visit('', '.site-table[data-summary]')
+    await visit('', '.site-table')
     await visit('settings/network', '.proxy-table')
     await checkProxyLayout(page, api)
     await visit('settings/notifications', '.channel-table')

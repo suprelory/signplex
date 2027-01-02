@@ -27,7 +27,8 @@ export function useVisibleNow() {
   return now
 }
 
-const supportsAnchorPosition = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('position-area', 'bottom')
+const supportsAnchorPosition = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
+  CSS.supports('(position-area: bottom) and (position-try-order: most-height)')
 
 export function ValueDetails({
   children,

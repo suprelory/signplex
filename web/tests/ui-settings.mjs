@@ -377,6 +377,8 @@ export async function checkSettings(browser, baseURL, adminToken) {
 
     await page.getByRole('button', { name: '返回渠道', exact: true }).click()
     for (const label of ['网络设置', '记录清理', '验证平台', '消息通知']) {
+      assert.ok(await page.getByRole('tab', { name: label }).evaluate(tab =>
+        tab.scrollWidth <= tab.clientWidth + 1 && tab.offsetHeight <= 44), label + ' tab should fit on one line')
       await page.getByRole('tab', { name: label, exact: true }).click()
       if (label === '网络设置') await checkTableWrapping(proxyTable)
       if (label === '验证平台') {

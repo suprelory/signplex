@@ -169,7 +169,7 @@ export function PlatformEditor({ editor, close, save, reload, retryRefresh }: {
         <label className="field">API 根地址<Input type="url" spellCheck={false} required value={address} onChange={e => setAddress(e.target.value)} placeholder="https://api.example.com" /></label>
         {keyNeeded ? <label className="field">API Key<Input name="api_key" type="password" autoComplete="new-password" spellCheck={false}
           placeholder={destinationChanged ? '更换地址后请重新输入密钥' : p?.has_api_key ? '留空保留原密钥' : '单独加密保存'} required={destinationChanged || enabled && !p?.has_api_key} /></label>
-          : p?.has_api_key && <p className="hint">所有接口均不鉴权，保存后会清除原密钥。</p>}
+          : p?.has_api_key && <p className="hint">已关闭鉴权，保存将清除原密钥。</p>}
         <fieldset><legend>创建任务</legend>
           {fields('create', cfg.create)}
           <label className="field">任务编号字段<Input name="task_id_field" required defaultValue={cfg.task_id_field} /></label>
@@ -203,7 +203,7 @@ export function PlatformEditor({ editor, close, save, reload, retryRefresh }: {
             {fields('health', cfg.test.request)}
             <div className="platform-heading"><span>通过后校验密钥</span><Switch aria-label="通过后校验密钥" checked={verify} onCheckedChange={next => setSettings({ ...settings, verify: next })} /></div>
             <fieldset hidden={!verify} disabled={!verify}>{fields('verify', cfg.test.verify)}</fieldset>
-            <small>请使用只读接口。公开健康检查仅确认服务可达。</small>
+            <small>仅用只读接口。公开检查只能确认服务可达。</small>
           </fieldset>
         </fieldset>
         <details className="checkin-rules"><summary>错误码映射</summary><div>

@@ -72,7 +72,7 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
   }
   return (
     <Card asChild><section className="panel proxy-panel">
-      <PanelHead title="代理配置" sub="管理站点、账号与通知渠道使用的代理" icon={Network}>
+      <PanelHead title="代理配置" icon={Network}>
         <Button variant="outline" size="sm" onClick={() => ui.open({ kind: 'proxy' })}>
           <Plus /> 添加代理
         </Button>
@@ -89,7 +89,7 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
               return (
                 <TableRow key={proxy.proxy_id}>
                   <TableCell><strong>{proxy.name}</strong><small className="font-mono">{proxy.address}</small>
-                    <small>{proxy.authenticated ? '已配置认证' : '未配置认证'}</small></TableCell>
+                    <small>{proxy.authenticated ? '含认证信息' : '无认证信息'}</small></TableCell>
                   <TableCell data-label="出口地理位置">
                     <div className="proxy-location"><LocationValue proxy={proxy} reading={reading} compact /></div>
                   </TableCell>
@@ -109,7 +109,7 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
             })}</TableBody>
           </Table>
         </div>
-      ) : <Empty icon={Network} title="还没有代理配置" detail="添加代理后，可在站点和账号设置中选择。" />}
+      ) : <Empty icon={Network} title="暂无代理" />}
       {selected && active && (
         <Modal title="代理引用明细" sub={selected.name} close={() => setReferenceID('')}>
           <div className="form-body proxy-references">
@@ -122,11 +122,11 @@ export function ProxiesPanel({ active = true }: { active?: boolean }) {
                 {accounts.length ? <ul>{accounts.map(account => (
                   <li key={account.account_id}><strong>{account.name}</strong>
                     <span>{account.proxy_id ? '账号指定' : '继承站点'}{!account.enabled && ' · 已暂停'}</span></li>
-                ))}</ul> : <p className="hint">此站点下暂无使用该代理的账号。</p>}
+                ))}</ul> : <p className="hint">暂无账号引用</p>}
               </section>
             ))}
-            {selected.notification_channels > 0 && <p className="hint">另有 {selected.notification_channels} 个通知渠道引用此代理，可前往<RouteLink href="/settings/notifications">消息通知</RouteLink>修改发送代理。</p>}
-            {!usage.has(selected.proxy_id) && selected.notification_channels === 0 && <p className="hint">暂无站点、账号或通知渠道引用此代理。</p>}
+            {selected.notification_channels > 0 && <p className="hint"><RouteLink className="underline" href="/settings/notifications">{selected.notification_channels} 个通知渠道</RouteLink></p>}
+            {!usage.has(selected.proxy_id) && selected.notification_channels === 0 && <p className="hint">暂无引用</p>}
           </div>
         </Modal>
       )}
@@ -193,7 +193,7 @@ export function ProxyEditor({ proxy, close, saved }: {
             <Input className="font-mono" name="url" type="url" required={!proxy} autoComplete="off" value={address}
               onChange={e => { setAddress(e.target.value); clearTest() }}
               autoCapitalize="none" spellCheck={false} placeholder={proxy?.address ?? 'socks5h://user:password@proxy.example.com:1080'} />
-            <small>支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H。{proxy ? '留空沿用已保存的地址和认证信息，替换时请填写完整地址。' : '需要认证时，请在地址中填写用户名和密码。'}</small>
+            <small>HTTP、HTTPS、SOCKS5、SOCKS5H。{proxy ? '留空保留地址和认证信息，替换时填完整地址。' : '需要认证时在地址中填写用户名和密码。'}</small>
           </label>
           <div className="proxy-test">
             <label className="field">测试目标 URL

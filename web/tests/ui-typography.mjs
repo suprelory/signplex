@@ -7,9 +7,9 @@ const browser = await chromium.launch()
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })
   const at = 1796025600
-  const names = ['备用账号和个人工作区'.repeat(4), '工作室', '测试账号', '生产账号', '备用账号']
-  const states = ['failed', 'needs_action', 'signed', 'checking', '']
-  const accounts = names.map((name, i) => ({ account_id: String(i), name, enabled: true, site_id: 's',
+  const names = ['备用账号和个人工作区'.repeat(4), '工作室', '测试账号', '生产账号', '备用账号', '已暂停账号']
+  const states = ['failed', 'needs_action', 'signed', 'checking', '', '']
+  const accounts = names.map((name, i) => ({ account_id: String(i), name, enabled: i !== 5, site_id: 's',
     last_run_at: at - (i + 1) * 3600, next_due_at: at + (i + 1) * 3600, credential_version: 1 }))
   const site = { site_id: 's', name: '示例工作区', base_url: 'https://example.invalid/workspace',
     timezone: 'Asia/Shanghai', kind: 'new-api', enabled: true, accounts, default_cron: '0 8 * * *', random_delay_minutes: 15,
@@ -28,7 +28,7 @@ try {
   })
   await page.goto('https://signplex.test/accounts')
   const table = page.getByRole('table', { name: '全部账号' })
-  await table.locator('tbody tr').nth(4).waitFor()
+  await table.locator('tbody tr').nth(5).waitFor()
   await page.evaluate(() => document.fonts.ready)
   assert.equal(await page.locator('h1').evaluate(e => parseFloat(getComputedStyle(e).letterSpacing) || 0), 0)
   const client = await page.context().newCDPSession(page)

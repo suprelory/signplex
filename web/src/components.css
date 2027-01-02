@@ -22,16 +22,9 @@
 .check, .check-field { display: flex; align-items: center; gap: 8px; }
 .check { font-size: var(--text-ui); line-height: 1.6; }
 .notification-options .check { display: flex; grid-template-columns: none; }
-.card-foot { display: flex; flex-wrap: wrap; gap: 4px; }
 .side-bottom [data-slot='button'] { align-self: start; color: var(--sidebar-foreground); }
 .batch-list [data-slot='badge'] { margin-left: auto; }
-[data-variant='success'] > .status-dot { background: var(--success-fill); }
-[data-variant='warning'] > .status-dot { background: var(--warning-fill); }
-[data-variant='failure'] > .status-dot { background: var(--destructive-fill); }
-[data-variant='info'] > .status-dot { background: var(--info-fill); }
-[data-variant='neutral'] > .status-dot { background: var(--neutral-fill); }
 .empty [data-slot='button'] { margin-top: 6px; }
-.onboard > [data-slot='button'] { margin-left: auto; }
 .auth form > [data-slot='button'] { width: 100%; }
 .modal { margin: 0; }
 .modal-head { position: sticky; top: 0; z-index: 1; background: var(--popover); }
@@ -44,7 +37,6 @@
 [data-sonner-toast] button { border-style: solid; }
 
 @media (max-width: 610px) {
-  .onboard > [data-slot='button'] { margin-left: 0; }
   .modal-head { padding-inline: 16px; }
   .modal .form-body, .modal-footer { padding-inline: 16px; }
   .filters > label { min-width: 0; }

@@ -8,21 +8,18 @@ import {
   ClipboardList,
   Globe2,
   LayoutDashboard,
-  LockKeyhole,
   LogOut,
   Monitor,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  PanelsTopLeft,
-  Radio,
   RefreshCw,
   Settings,
   Sun,
   UsersRound,
 } from 'lucide-react'
 import { clock, message, sitePath } from './api'
-import { Brand, Empty, Problem, RouteLink } from './ui'
+import { Brand, Empty, PageHead, PageTools, Problem, RouteLink } from './ui'
 import '@fontsource-variable/noto-sans-sc'
 import './app.css'
 import { Button } from '@/components/ui/button'
@@ -49,11 +46,11 @@ const History = lazyView(() => import('./history').then(module => ({ default: mo
 const GlobalSettings = lazyView(() => import('./settings').then(module => ({ default: module.GlobalSettings })))
 
 const nav = [
-  { path: '/', label: '签到总览', icon: LayoutDashboard, preload: Dashboard.preload },
-  { path: '/sites', label: '站点与账号', icon: Globe2, preload: Sites.preload },
-  { path: '/accounts', label: '账号总览', icon: UsersRound, preload: Accounts.preload },
-  { path: '/runs', label: '执行记录', icon: ClipboardList, preload: History.preload },
-  { path: '/settings', label: '全局设置', icon: Settings, preload: GlobalSettings.preload },
+  { path: '/', label: '签到总览', short: '总览', icon: LayoutDashboard, preload: Dashboard.preload },
+  { path: '/sites', label: '站点与账号', short: '站点', icon: Globe2, preload: Sites.preload },
+  { path: '/accounts', label: '账号总览', short: '账号', icon: UsersRound, preload: Accounts.preload },
+  { path: '/runs', label: '执行记录', short: '记录', icon: ClipboardList, preload: History.preload },
+  { path: '/settings', label: '全局设置', short: '设置', icon: Settings, preload: GlobalSettings.preload },
 ]
 function routePage(route: string) {
   if (route.startsWith('/sites/')) return SiteDetail
@@ -84,19 +81,15 @@ function Login() {
     <main className="auth">
       <div className="auth-box">
         <Brand />
-        <div className="auth-icon">
-          <LockKeyhole size={24} />
-        </div>
-        <h1>登录管理面板</h1>
-        <p>输入此实例配置的管理令牌。</p>
+        <h1 className="sr-only">登录管理面板</h1>
         <form onSubmit={submit}>
           <label className="field">
             管理令牌
             <PasswordInput name="token" required autoFocus autoComplete="current-password" />
           </label>
           {error && <Problem text={error} />}
-          <Button type="submit" variant="default" disabled={busy}>
-            {busy ? '登录中…' : '登录工作区'}
+          <Button type="submit" variant="default" disabled={busy} aria-label={busy ? '登录中' : '登录工作区'}>
+            {busy ? '登录中…' : '登录'}
             <ChevronRight />
           </Button>
         </form>
@@ -146,7 +139,7 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
     document.title = title + ' · SignPlex'
   }, [title])
   const online = !!data && !error
-  const links = nav.map(({ path, icon: Icon, label, preload }) => (
+  const links = nav.map(({ path, icon: Icon, label, short, preload }) => (
     <RouteLink
       key={path}
       href={path}
@@ -154,11 +147,12 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
       onFocus={preload}
       className={path === section ? 'active' : ''}
       aria-current={path === section ? 'page' : undefined}
-      aria-label={collapsed ? label : undefined}
+      aria-label={label}
       title={collapsed ? label : undefined}
     >
       <Icon size={19} aria-hidden="true" />
-      <span>{label}</span>
+      <span className="nav-full">{label}</span>
+      <span className="nav-short">{short}</span>
     </RouteLink>
   ))
   return (
@@ -182,20 +176,13 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
             {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
           </Button>
         </div>
-        <div className="sidebar-rule" />
-        <div className="nav-label">工作区</div>
         <nav aria-label="主导航" className="side-nav">
           {links}
         </nav>
         <div className="side-bottom">
-          <div className="service-state" title={online ? '调度服务在线 · 每分钟检查到期计划' : error ? '服务连接中断' : '正在连接'}>
-            <span className={'pulse ' + (online ? 'up' : '')}>
-              <Radio size={19} />
-            </span>
-            <div>
-              <strong>{online ? '调度服务在线' : error ? '服务连接中断' : '正在连接'}</strong>
-              <small>{online ? '每分钟检查到期计划' : '等待服务响应'}</small>
-            </div>
+          <div className="service-state" role="status" title={online ? '调度在线' : error ? '连接中断' : '正在连接'}>
+            <span className={'pulse ' + (online ? 'up' : error ? 'down' : '')} />
+            <span>{online ? '调度在线' : error ? '连接中断' : '正在连接'}</span>
           </div>
           <SidebarVersionAction />
           <div className="sidebar-theme" role="radiogroup" aria-label="界面主题">
@@ -224,26 +211,11 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
         </div>
       </aside>
       <div className="workspace">
-        <header className="topbar">
-          <RouteLink href="/" aria-label="SignPlex 首页" className="mobile-brand">
-            <Brand />
-          </RouteLink>
-          <div className="crumb">
-            <PanelsTopLeft size={17} />
-            <span>工作区</span>
-            <ChevronRight size={13} />
-            {site ? (
-              <>
-                <RouteLink href="/sites">站点与账号</RouteLink>
-                <ChevronRight size={13} />
-              </>
-            ) : null}
-            <strong>{title}</strong>
-          </div>
+        <PageTools value={
           <div className="tools">
             <TopbarUpdateTrigger />
             <Button
-              variant="outline" size="icon-sm" className="with-sidebar:hidden"
+              variant="ghost" size="icon" className="with-sidebar:hidden"
               aria-label={'主题：' + themeLabels[theme] + '，点击切换'}
               title={'界面主题：' + themeLabels[theme] + '（点击切换）'}
               onClick={() => setTheme(themeCycle[theme])}
@@ -251,7 +223,7 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
               {theme === 'light' ? <Sun size={16} /> : theme === 'dark' ? <Moon size={16} /> : <Monitor size={16} />}
             </Button>
             <Button
-              variant="outline" size="icon-sm"
+              variant="ghost" size="icon"
               aria-label="刷新数据"
               title={data ? '上次更新 ' + clock(data.as_of) : '刷新数据'}
               disabled={loading}
@@ -261,7 +233,7 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
             </Button>
             {protectedSession && (
               <Button
-              variant="ghost" size="icon-sm" className="with-sidebar:hidden"
+                variant="ghost" size="icon" className="with-sidebar:hidden"
                 aria-label="退出登录"
                 data-session-logout
                 disabled={loggingOut}
@@ -271,39 +243,42 @@ function Workspace({ theme, setTheme }: { theme: ThemeMode; setTheme: (next: The
               </Button>
             )}
           </div>
-        </header>
-        <main className="content" id="main">
-          {error && <Problem text={error} />}
-          {!data ? (
-            !error || loading ? skeleton('正在读取工作区…') : <Card asChild><div className="panel">
-              <Empty icon={CircleAlert} title="无法读取工作区">
-                  <Button variant="outline" onClick={() => void refresh()}>
-                    重试
-                  </Button>
-              </Empty>
-            </div></Card>
-          ) : route === '/' ? (
-            <Dashboard fallback={skeleton()} />
-          ) : route === '/sites' ? (
-            <Sites fallback={skeleton()} />
-          ) : route === '/accounts' ? (
-            <Accounts fallback={skeleton()} />
-          ) : site ? (
-            <SiteDetail key={site.site_id} site={site} fallback={skeleton()} />
-          ) : route === '/runs' ? (
-            <History fallback={skeleton()} />
-          ) : /^\/settings(?:\/(?:network|cleanup|verification|notifications))?$/.test(route) ? (
-            <GlobalSettings section={route.split('/')[2]} fallback={skeleton()} />
-          ) : (
-            <Card asChild><section className="panel">
-              <Empty title={isSiteDetail ? '站点不存在' : '页面不存在'}>
-                <RouteLink className="text-link" href="/sites">
-                  返回站点列表
-                </RouteLink>
-              </Empty>
-            </section></Card>
-          )}
-        </main>
+        }>
+          <main className="content" id="main">
+            {error && <Problem text={error} />}
+            {!data ? (
+              !error || loading ? skeleton('正在读取工作区…') : <>
+                <PageHead title={title} />
+                <Card asChild><div className="panel">
+                  <Empty icon={CircleAlert} title="无法读取工作区">
+                    <Button variant="outline" onClick={() => void refresh()}>重试</Button>
+                  </Empty>
+                </div></Card>
+              </>
+            ) : route === '/' ? (
+              <Dashboard fallback={skeleton()} />
+            ) : route === '/sites' ? (
+              <Sites fallback={skeleton()} />
+            ) : route === '/accounts' ? (
+              <Accounts fallback={skeleton()} />
+            ) : site ? (
+              <SiteDetail key={site.site_id} site={site} fallback={skeleton()} />
+            ) : route === '/runs' ? (
+              <History fallback={skeleton()} />
+            ) : /^\/settings(?:\/(?:network|cleanup|verification|notifications))?$/.test(route) ? (
+              <GlobalSettings section={route.split('/')[2]} fallback={skeleton()} />
+            ) : (
+              <>
+                <PageHead title={title} />
+                <Card asChild><section className="panel">
+                  <Empty title={isSiteDetail ? '站点不存在' : '未找到该地址'}>
+                    <RouteLink className="text-link" href="/sites">返回站点列表</RouteLink>
+                  </Empty>
+                </section></Card>
+              </>
+            )}
+          </main>
+        </PageTools>
       </div>
       <nav className="mobile-nav" aria-label="移动导航">
         {links}

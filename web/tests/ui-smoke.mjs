@@ -60,7 +60,7 @@ try {
   await page.exposeFunction('reportStyleViolation', directive => styleViolations.push(directive))
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', event => {
-      if (event.effectiveDirective.startsWith('style-src')) window.reportStyleViolation(event.effectiveDirective)
+      if (event.effectiveDirective.startsWith('style-src') || event.effectiveDirective === 'font-src') window.reportStyleViolation(event.effectiveDirective)
     })
   })
   page.on('pageerror', error => errors.push(String(error)))
@@ -242,7 +242,8 @@ try {
   await page.getByRole('heading', { name: '站点与账号', exact: true }).waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   assert.equal(await siteSwitch.isChecked(), true)
-  assert.equal(await siteTable.locator('[data-label="启用"]').evaluate(cell => getComputedStyle(cell, '::before').content), '"启用"')
+  assert.equal(await siteTable.locator('[data-label="启用"]').evaluate(cell => getComputedStyle(cell, '::before').content), 'none')
+  assert.equal(await siteSwitch.getAttribute('title'), '暂停站点 组件回归站点')
   assert.ok(await siteTable.evaluate(table => table.parentElement.scrollWidth <= table.parentElement.clientWidth))
   await siteTable.getByRole('link', { name: '管理 组件回归站点' }).click()
   await account.waitFor()
@@ -250,7 +251,7 @@ try {
   assert.equal(await accountSwitch.isChecked(), false)
   await siteSwitch.click()
   await waitForSwitch(siteSwitch, false)
-  await page.getByText('站点已暂停，所属账号的签到计划已暂停执行。').waitFor()
+  await page.getByText('站点已暂停，所有账号停止自动签到。').waitFor()
   await page.getByRole('button', { name: '列表视图' }).click()
   await accountTable.getByRole('button', { name: /更多操作/ }).waitFor()
   assert.ok(await accountTable.evaluate(table => table.parentElement.scrollWidth <= table.parentElement.clientWidth + 1))
@@ -258,8 +259,8 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await accountTable.getByRole('switch').click()
   await waitForSwitch(accountSwitch, true)
-  assert.equal(await accountTable.getByRole('button', { name: '签到', exact: true }).isDisabled(), true)
-  await accountTable.getByText('未执行', { exact: true }).waitFor()
+  assert.equal(await accountTable.getByRole('button', { name: '立即签到', exact: true }).isDisabled(), true)
+  await accountTable.getByText('已暂停', { exact: true }).waitFor()
 
   // The cancel button gets focus; a rejected deletion stays open and can be retried.
   const more = page.getByRole('button', { name: '更多操作，组件回归站点', exact: true })
@@ -400,7 +401,7 @@ try {
   assert.deepEqual(errors, [])
   assert.deepEqual(warnings, [])
   assert.deepEqual(nativeDialogs, [])
-  assert.deepEqual(styleViolations, [], 'runtime styles violated the production CSP')
+  assert.deepEqual(styleViolations, [], 'runtime styles or fonts violated the production CSP')
   console.log('UI smoke checks passed: authentication/expiry/logout, store reset/navigation, form validation/submission, pending guards, destructive cancel/error/retry, toast layout and mobile focus/overflow.')
   await checkPerformance(browser, baseURL, adminToken)
   await checkLists(browser, baseURL)

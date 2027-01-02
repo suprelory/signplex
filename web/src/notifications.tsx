@@ -139,7 +139,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
     })
   }
   return <Card asChild><section className="panel notification-panel">
-    <PanelHead title={showHistory ? '通知投递历史' : '通知渠道'} sub={showHistory ? '查询消息投递结果、失败原因与重试进度' : '接收签到汇总、异常提醒与恢复通知'} icon={showHistory ? History : Bell}>
+    <PanelHead title={showHistory ? '投递历史' : '通知渠道'} icon={showHistory ? History : Bell}>
       <div className="head-actions">
         <Button variant="outline" size="sm" onClick={() => setShowHistory(v => !v)}>{showHistory ? <ArrowLeft /> : <History />}{showHistory ? '返回渠道' : '投递历史'}</Button>
         {!showHistory && <Button size="sm" onClick={() => setEditor('new')}><Plus />添加渠道</Button>}
@@ -180,7 +180,7 @@ export function NotificationsPanel({ active = true }: { active?: boolean }) {
           </div></TableCell>
         </TableRow>)}
       </TableBody></Table>
-    </div> : <Empty icon={Bell} title="还没有通知渠道" detail="添加接收端并发送测试消息，启用后接收新签到任务的汇总和异常提醒。" />)}
+    </div> : <Empty icon={Bell} title="暂无通知渠道" />)}
     {showHistory && <div className="notification-history" ref={historyRef} role="region" aria-label="通知投递历史记录" tabIndex={-1}>
       <div className="notification-filters">
         <label className="field">渠道<NativeSelect value={channelID} onChange={e => filter(setChannelID, e.target.value)}><option value="">全部渠道（含已删除）</option>{channels.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</NativeSelect></label>
@@ -280,7 +280,7 @@ function ChannelEditor({ channel, sites, close, saved }: { channel?: Channel; si
           <label className="field">{kind === 'webhook' ? 'HMAC 密钥' : '签名密钥'}（可选）<Input name="secret" type="password" autoComplete="new-password" placeholder={channel?.has_secret ? savedHint : ''} /></label>
           {channel?.has_secret && <label className="check"><Checkbox name="clear_secret" />清除已保存的签名密钥</label>}
         </>}
-        {['feishu', 'dingtalk'].includes(kind) && <label className="field">安全关键词（可选）<Input name="keyword" maxLength={50} defaultValue={channel?.keyword} /><small>与机器人后台的关键词设置保持一致。</small></label>}
+      {['feishu', 'dingtalk'].includes(kind) && <label className="field">安全关键词（可选）<Input name="keyword" maxLength={50} defaultValue={channel?.keyword} placeholder="与机器人设置一致" /></label>}
       </div>
       <label className="field">发送代理<NativeSelect name="proxy_id" defaultValue={channel?.proxy_id ?? ''}><option value="">服务端默认网络</option>{proxies.map(p => <option key={p.proxy_id} value={p.proxy_id}>{p.name}</option>)}</NativeSelect></label>
       <label className="field">订阅站点<NativeSelect value={scope} onChange={e => setScope(e.target.value)}><option value="all">全部站点</option><option value="selected">指定站点</option></NativeSelect></label>
@@ -289,10 +289,10 @@ function ChannelEditor({ channel, sites, close, saved }: { channel?: Channel; si
       <div className="field"><span>消息类别</span><div className="notification-options">{Object.entries(events).filter(([key]) => key !== 'channel.test').map(([key, text]) => <label className="check" key={key}><Checkbox checked={selectedEvents.includes(key)} disabled={key === 'run.recovered' && !selectedEvents.includes('run.alert')} onCheckedChange={checked => { let next = toggle(selectedEvents, key, checked === true); if (key === 'run.alert' && checked !== true) next = next.filter(v => v !== 'run.recovered'); setSelectedEvents(next) }} />{text}</label>)}</div></div>
       <label className="check"><Checkbox checked={hideAccount} onCheckedChange={checked => setHideAccount(checked === true)} />使用任务编号代替账号显示名</label>
       <label className="check"><Checkbox name="enabled" defaultChecked={channel?.enabled ?? false} />启用正式通知</label>
-      <p className="hint">保存后可先发送测试消息。正式通知仅订阅启用后新建的签到任务。</p>
+      <p className="hint">仅通知启用后新建的签到任务。</p>
       <details>
         <summary>消息样例</summary>
-        {kind === 'webhook' && <p className="hint">以下为聊天渠道的汇总样例。通用 Webhook 接收结构化 JSON。</p>}
+        {kind === 'webhook' && <p className="hint">聊天渠道预览。Webhook 接收 JSON。</p>}
         <pre className="notification-preview">{summaryExample(hideAccount)}</pre>
       </details>
     </fieldset><FormEnd {...form} action="保存渠道" /></form>

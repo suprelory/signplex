@@ -151,7 +151,7 @@ export function VerificationPlatformsPanel({ active = true }: { active?: boolean
     </div>
     {error && <Problem text={error} />}
     {!platforms && !error && <Skeleton label="正在读取验证平台…" rows={3} />}
-    {platforms?.length === 0 && <Card><Empty icon={ShieldCheck} title="还没有验证平台" detail="添加平台或导入 JSON 配置。启用后按列表顺序尝试。" /></Card>}
+    {platforms?.length === 0 && <Card><Empty icon={ShieldCheck} title="暂无验证平台" /></Card>}
     <div className="platform-grid">
       {platforms?.map((p, index) => {
         const { test, balance } = p.config
@@ -203,7 +203,7 @@ export function VerificationPlatformsPanel({ active = true }: { active?: boolean
         </Card>
       })}
     </div>
-    {!!platforms?.length && <p className="settings-caption">按列表顺序尝试已启用的平台。可拖动序号或在更多操作中调整顺序。</p>}
+    {platforms && platforms.length > 1 && <p className="settings-caption">按序号依次尝试已启用的平台。</p>}
     {active && editor && <PlatformEditor key={editing?.revision} editor={editor} close={() => setEditor(null)} save={update}
       reload={latest && latest.revision !== editing?.revision ? () => edit(latest) : undefined}
       retryRefresh={error ? refresh : undefined} />}

@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
-import { ArrowUpRight, Box, CircleAlert, Search, X } from 'lucide-react'
+import { ArrowRight, Box, Check, CircleAlert, Clock3, LoaderCircle, Pause, RotateCw, Search, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { clock, completed, label, needsAttention, sitePath, todayState } from './api'
+import { completed, label, needsAttention, running, sitePath, todayState } from './api'
 import type { SiteView } from './api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { useDialogFocus } from '@/hooks/use-dialog-focus'
-import { CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { CardHeader, CardTitle } from '@/components/ui/card'
 import { useProxy } from '@/stores/workspace'
 import { navigate } from '@/lib/route'
 
@@ -24,41 +24,51 @@ export function Brand() {
     </span>
   )
 }
+export const PageTools = createContext<ReactNode>(null)
+
 export function PageHead({
   title,
   sub,
+  count,
   children,
 }: {
   title: ReactNode
   sub?: ReactNode
+  count?: number
   children?: ReactNode
 }) {
+  const tools = useContext(PageTools)
   return (
     <header className="page-heading">
-      <div>
-        <h1>{title}</h1>
-        {sub && <p>{sub}</p>}
+      <div className="topbar">
+        <RouteLink href="/" aria-label="SignPlex 首页" className="mobile-brand">
+          <img src={brandIcon} width="28" height="28" alt="" />
+        </RouteLink>
+        <div className="page-title">
+          <h1>{title}</h1>
+          {count != null && <span className="page-count numeric">{count}</span>}
+        </div>
+        {tools}
       </div>
+      {sub && <div className="page-meta">{sub}</div>}
       {children && <div className="head-actions">{children}</div>}
     </header>
   )
 }
 export function PanelHead({
   title,
-  sub,
   children,
   icon: Icon,
 }: {
   title: string
-  sub?: string
   children?: ReactNode
   icon?: LucideIcon
 }) {
   return (
-    <CardHeader className={sub ? 'panel-heading px-6 py-6 max-compact:p-4' : 'panel-heading'}>
+    <CardHeader className="panel-heading min-h-12 px-5 py-3 max-compact:flex-wrap max-compact:px-3">
       <div className="min-w-0"><CardTitle asChild><h2>
         {Icon && <Icon size={19} />} {title}
-      </h2></CardTitle>{sub && <CardDescription className="mt-2 leading-relaxed">{sub}</CardDescription>}</div>
+      </h2></CardTitle></div>
       {children}
     </CardHeader>
   )
@@ -84,12 +94,10 @@ export function ListSearch({ label, placeholder, value, onChange }: {
 export function Empty({
   icon: Icon = Box,
   title,
-  detail,
   children,
 }: {
   icon?: LucideIcon
   title: string
-  detail?: string
   children?: ReactNode
 }) {
   return (
@@ -98,31 +106,28 @@ export function Empty({
         <Icon size={25} strokeWidth={1.6} />
       </span>
       <strong>{title}</strong>
-      {detail && <p>{detail}</p>}
       {children}
     </div>
   )
 }
-export function TodayStatus({ site, id, emptyLabel }: { site: SiteView; id: string; emptyLabel?: string }) {
+export function TodayStatus({ site, id, paused }: { site: SiteView; id: string; paused?: string }) {
   const state = todayState(site, id)
   const next = site.today_retries?.[id]
   return <>
-    <StateTag value={state} emptyLabel={emptyLabel} />
-    {next != null && <small>{state === 'waiting_day' ? '下次核对' : '等待重试'} · {clock(next, site.timezone, true)}</small>}
+    <StateTag value={state} paused={paused} retry={next != null && state === 'failed'} />
+    {state && paused && <small>{paused}</small>}
   </>
 }
-export function StateTag({ value, emptyLabel = '未执行' }: { value?: string; emptyLabel?: string }) {
-  const tone = completed(value)
-    ? 'success'
-    : value === 'failed' ? 'failure' : needsAttention(value)
-      ? 'warning'
-      : value
-        ? 'info'
-        : 'neutral'
+export function StateTag({ value, paused, retry }: { value?: string; paused?: string; retry?: boolean }) {
+  const idle = !value && paused
+  const tone = idle ? 'neutral' : completed(value) ? 'success' : retry || value === 'waiting_day' ? 'warning'
+    : value === 'failed' ? 'failure' : needsAttention(value) ? 'warning' : 'info'
+  const Icon = idle ? Pause : completed(value) ? Check : retry ? RotateCw
+    : running(value) ? LoaderCircle : needsAttention(value) ? CircleAlert : Clock3
   return (
     <Badge variant={tone}>
-      <i className="status-dot size-1.5 rounded-full" />
-      {value ? label(value) : emptyLabel}
+      <Icon aria-hidden="true" className={running(value) ? 'spin' : undefined} />
+      {retry ? '待重试' : value ? label(value) : paused || '待签到'}
     </Badge>
   )
 }
@@ -164,7 +169,7 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
   return (
     <RouteLink className="text-link" href={href}>
       {children}
-      <ArrowUpRight size={14} />
+      <ArrowRight size={14} />
     </RouteLink>
   )
 }
@@ -195,6 +200,7 @@ function useDesktopDrawer(enabled: boolean) {
 
 export function Modal({
   title,
+  titleAction,
   sub,
   children,
   close,
@@ -202,6 +208,7 @@ export function Modal({
   variant = 'modal',
 }: {
   title: string
+  titleAction?: ReactNode
   sub?: ReactNode
   children: ReactNode
   close: () => void
@@ -227,7 +234,10 @@ export function Modal({
       >
         <div className="modal-head">
           <div>
-            <DialogTitle>{title}</DialogTitle>
+            <div className="flex items-center gap-1">
+              <DialogTitle>{title}</DialogTitle>
+              {titleAction}
+            </div>
             {sub && <DialogDescription asChild><div id={descriptionID}>{sub}</div></DialogDescription>}
           </div>
           <Button variant="ghost" size="icon-sm" aria-label="关闭" disabled={busy} onClick={close}>

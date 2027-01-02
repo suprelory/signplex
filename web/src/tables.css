@@ -1,6 +1,5 @@
-/* One card layout for all list tables. Tailwind expands it in the component
-   layer at each table's own container breakpoint. */
-@utility table-cards {
+/* Keep the same headings and controls as the table when its rows stack. */
+@utility table-list {
   display: block;
   & tbody { display: block; }
   & thead {
@@ -12,18 +11,24 @@
   }
   & tbody tr {
     display: grid;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 12px;
+  }
+  & tbody tr:not(:last-child) { border-bottom: 1px solid var(--border); }
+  & tbody td { min-width: 0; border: 0; padding: 0; }
+}
+@utility table-cards {
+  @apply table-list;
+  & tbody tr {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
     gap: 12px 16px;
-    padding: 15px;
   }
-  & tr + tr { border-top: 1px solid var(--border); }
-  & tbody td { min-width: 0; border: 0; padding: 0; }
   & td:not([data-label]), & td[data-column='actions'] { grid-column: 1 / -1; }
   & td:first-child strong { font-size: var(--text-base); }
   & td[data-column='switch'] { text-align: start; }
-  &:is(.accounts-table, .site-accounts-table) td[data-column='amount'],
-  &.site-table td[data-column='count'] { text-align: start; }
+  &.site-accounts-table td[data-column='amount'] { text-align: start; }
   & td[data-column='actions'] { border-top: 1px solid var(--border); padding-top: 10px; }
   & td[data-label]:not([data-column='actions'])::before {
     content: attr(data-label);
@@ -43,10 +48,10 @@
     padding: 0 1px 2px;
     border-radius: 0 0 var(--radius) var(--radius);
   }
-  .accounts-panel .table-scroll { border-radius: inherit; }
-  th, td { text-align: start; padding: 14px 16px; }
-  th:first-child, td:first-child { padding-inline-start: 24px; }
-  th { font-size: var(--text-xs); background: var(--table-heading); }
+  .panel > .table-scroll:first-child { border-radius: var(--radius); }
+  th, td { text-align: start; padding: 12px; }
+  th:first-child, td:first-child { padding-inline-start: 18px; }
+  th { padding-block: 10px; font-size: var(--text-xs); background: var(--table-heading); }
   td { border-top: 1px solid var(--border); vertical-align: middle; overflow-wrap: anywhere; }
   tbody tr:hover { background: var(--accent); }
   :is(th, td):is([data-column='amount'], [data-column='count'], [data-column='actions']) { text-align: end; }
@@ -66,25 +71,34 @@
     justify-content: flex-end;
     gap: 6px;
   }
-  .site-table .row-actions > button:first-child { min-width: 6rem; }
-  .accounts-table .row-actions > button:first-child { min-width: 6.5rem; }
-  /* Reserve space for the longer pending labels on the run and test buttons. */
-  .site-accounts-table .row-actions > button:nth-child(-n+2) { min-width: 5.75rem; }
-  @container (width < 350px) {
-    .site-accounts-table .row-actions > button:nth-child(-n+2) { min-width: 4.375rem; }
-    .site-accounts-table .row-actions > [data-size='sm'] svg { display: none; }
+  :is(.accounts-table, .site-accounts-table) .row-actions > [data-size='sm'][data-variant='ghost'] { min-width: 6.5rem; }
+  @container (width >= 900px) {
+    .site-accounts-table .row-actions { min-width: 13.5rem; }
   }
-  .accounts-table, .proxy-table, .notification-table { table-layout: fixed; }
-  .accounts-table :is(th, td) { padding-inline: 10px; }
+  @container (width < 350px) {
+    .site-accounts-table .row-actions > [data-size='sm'][data-variant='ghost'] { min-width: 4.375rem; }
+    .site-accounts-table .row-actions > [data-size='sm'] svg:not(.spin) { display: none; }
+  }
+  .accounts-table, .site-table, .proxy-table, .notification-table { table-layout: fixed; }
+  .accounts-table :is(th, td):not(:first-child) { padding-inline: 10px; }
+  .accounts-table :is(th, td)[data-column='time'] { padding-inline-start: 24px; }
   .accounts-table th[data-column='status'] { width: 8rem; }
-  .accounts-table th[data-column='amount'] { width: 7.625rem; }
-  .accounts-table th[data-field='last-run'] { width: 6.8125rem; }
-  .accounts-table th[data-field='next-run'] { width: 9rem; }
+  .accounts-table th[data-column='amount'] { width: 9rem; }
+  .accounts-table th[data-column='time'] { width: 9rem; }
   .accounts-table th[data-column='actions'] { width: 10.5rem; }
-  .accounts-table td, .history-table td, .notification-table td { vertical-align: top; }
+  .site-table th[data-column='switch'] { width: 5rem; }
+  .site-table th[data-column='count'] { width: 6.5rem; }
+  .site-table th.site-plan { width: 9rem; }
+  .site-table th[data-column='actions'] { width: 10rem; }
+  .site-table .metric-bar { display: block; width: 4rem; margin: 4px 0 0 auto; }
+  .site-table .count-prefix { display: none; }
+  .notification-table td { vertical-align: top; }
+  .history-table th[data-column='status'] { min-width: 8.5rem; }
+  .history-table .run-identity { max-width: 20rem; }
+  .history-table td[data-column='status'] small { font-size: var(--text-xs); }
   .site-table td[data-column='count'], .history-table td[data-column='date'] { white-space: nowrap; }
   .history-table .reward-note { display: block; color: var(--muted-foreground); font-size: var(--text-xs); }
-  :is(.proxy-table, .notification-table) td { padding-block: 20px; line-height: 1.6; }
+  :is(.proxy-table, .notification-table) td { line-height: 1.6; }
   :is(.proxy-table, .notification-table) :is(td, strong) { overflow-wrap: break-word; }
   .proxy-table th:first-child { width: 32%; }
   .channel-table th[data-field='subscription'] { width: 26%; }
@@ -93,25 +107,103 @@
   .notification-table td small { display: block; margin-top: 5px; }
 
   /* The sidebar changes width independently of each panel. Measure the scroller. */
-  @container (width >= 900px) {
-    .site-accounts-table .row-actions { min-width: 19.5rem; }
-  }
   @container (width < 900px) {
-    .accounts-table, .site-accounts-table { @apply table-cards; }
-  }
-  @container (560px <= width < 900px) {
-    .accounts-table tbody tr { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .accounts-table td:not([data-label]):not([data-column='actions']) { grid-column: span 2; }
+    .site-accounts-table { @apply table-cards; }
+    .accounts-table { @apply table-list; }
+    .accounts-table tbody tr {
+      position: relative;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 8.5rem;
+      grid-template-areas: "name name status" "site site status" "balance time actions";
+      row-gap: 0;
+    }
+    .accounts-table tbody td:not(:first-child) { padding-inline: 0; }
+    .accounts-table .account-summary { grid-area: name; }
+    .accounts-table .account-site { grid-area: site; }
+    .accounts-table tbody td:is(.account-summary, .account-site) { padding-inline-start: 46px; }
+    .account-summary .account-name { font-size: var(--text-sm); }
+    .account-site-text > strong { font-size: var(--text-xs); color: var(--muted-foreground); }
+    .account-site .site-icon { position: absolute; left: 12px; top: 14px; width: 36px; height: 36px; }
+    .accounts-table td:is([data-column='status'], [data-column='actions']) { width: 7rem; justify-self: end; }
+    .accounts-table td[data-column='status'] { grid-area: status; }
+    .accounts-table td[data-column='amount'] { grid-area: balance; text-align: start; font-weight: var(--font-weight-medium); }
+    .accounts-table td[data-column='time'] { grid-area: time; color: var(--muted-foreground); }
+    .accounts-table .next-run { flex-wrap: wrap; gap: 0 3px; max-width: 100%; }
+    .accounts-table td[data-column='actions'] { grid-area: actions; min-width: max-content; }
+    .accounts-table td:is([data-column='amount'], [data-column='time'], [data-column='actions']) { margin-top: 6px; }
+    .accounts-table .row-actions { gap: 4px; }
+    .accounts-table .row-actions > [data-size='sm'][data-variant='ghost'] { min-width: 5.25rem; }
+    .accounts-table .compact-action { margin-inline-end: auto; }
   }
   @container (width < 880px) {
     .proxy-table, .notification-table { @apply table-cards; }
     .notification-history .notification-table tbody tr { padding-inline: 0; }
   }
-  @container (width >= 720px) {
-    .site-table .row-actions { min-width: 9rem; }
-  }
   @container (width < 720px) {
-    .site-table, .history-table { @apply table-cards; }
-    .site-table[data-summary] .site-plan, .history-table td[data-column='amount'] { grid-column: 1 / -1; }
+    .history-table { @apply table-list; }
+    .history-table tbody tr {
+      grid-template-columns: 4.5rem 1.75rem minmax(0, 1fr) 3.625rem;
+      grid-template-areas: "account account status status" "date trigger reward actions";
+      gap: 6px 8px;
+    }
+    .history-table .run-identity { grid-area: account; }
+    .history-table td[data-column='status'] { grid-area: status; justify-self: end; width: 7rem; }
+    .history-table td[data-column='date'] { grid-area: date; }
+    .history-table .run-trigger { grid-area: trigger; }
+    .history-table :is(.run-trigger, td[data-column='date']) { color: var(--muted-foreground); font-size: var(--text-xs); }
+    .history-table td[data-column='amount'] { grid-area: reward; }
+    .history-table td[data-column='actions'] { grid-area: actions; }
+    .site-table { @apply table-list; }
+    .site-table tbody tr {
+      grid-template-columns: minmax(4rem, 1fr) minmax(0, 1.55fr) 7.5rem;
+      grid-template-areas: "site site site" "count plan actions";
+      gap: 10px 8px;
+      padding-block: 14px;
+    }
+    .site-table tbody .site-summary { grid-area: site; padding-inline-end: 58px; }
+    .site-name strong { font-size: var(--text-sm); }
+    .site-summary .site-icon { width: 36px; height: 36px; }
+    .site-table td[data-column='switch'] { grid-area: 1 / 3; justify-self: end; }
+    .site-table td[data-column='count'] { grid-area: count; text-align: start; }
+    .site-table .metric-bar { margin-inline-start: 0; }
+    .site-table .count-prefix { display: inline; color: var(--muted-foreground); font-size: var(--text-xs); }
+    .site-table td.site-plan { grid-area: plan; font-size: var(--text-xs); color: var(--muted-foreground); }
+    .site-table td[data-column='actions'] { grid-area: actions; }
+    .site-table .row-actions { gap: 2px; }
   }
+  @container (width < 340px) {
+    .accounts-table tbody tr, .site-table tbody tr { padding-inline: 9px; column-gap: 5px; font-size: var(--text-xs); }
+    .accounts-table tbody tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 8rem; }
+    .account-site .site-icon { left: 9px; }
+    .site-table tbody tr { grid-template-columns: minmax(3.25rem, 1fr) minmax(0, 1.6fr) 7.5rem; }
+    .site-plan .value-trigger svg { display: none; }
+    .site-table .metric-bar { width: 100%; }
+    .site-table .count-prefix { display: none; }
+  }
+}
+
+@layer utilities {
+  .row-actions > button.compact-action {
+    position: relative;
+    isolation: isolate;
+    min-width: 3.5rem;
+    padding-inline: 4px;
+    gap: 4px;
+    border: 0;
+    background: transparent;
+  }
+  .compact-action:not(:focus-visible) { box-shadow: none; }
+  /* Keep the outline centered within the larger mobile touch target. */
+  .compact-action::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    height: 2rem;
+    margin-block: auto;
+    box-sizing: border-box;
+    border: 1px solid var(--border);
+    border-radius: inherit;
+    background: var(--card);
+  }
+  .compact-action:is(:hover, :active)::before { background: var(--accent); }
 }

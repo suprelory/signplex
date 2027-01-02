@@ -42,7 +42,7 @@ function MobileFilters({ sites, value, change }: Props) {
   const [draft, setDraft] = useState(value)
   const count = Object.values(value).filter(Boolean).length
   return <div className="filters"><Dialog onOpenChange={open => { if (open) setDraft(value) }}>
-    <DialogTrigger asChild><Button size="sm" variant="outline"><ListFilter />筛选（{count}）</Button></DialogTrigger>
+    <DialogTrigger asChild><Button variant="outline"><ListFilter />筛选{count > 0 && `（${count}）`}</Button></DialogTrigger>
     <DialogContent placement="bottom" aria-describedby={undefined}>
       <DialogTitle>筛选执行记录</DialogTitle>
       <div className="filters filter-sheet-fields"><Fields sites={sites} value={draft} change={setDraft} /></div>

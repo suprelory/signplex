@@ -20,6 +20,8 @@ export default defineConfig({
     dedupe: ['react', 'react-dom'],
   },
   build: {
+    // The application serves fonts from the same origin under its CSP.
+    assetsInlineLimit: file => file.endsWith('.woff2') ? false : undefined,
     license: { fileName: 'licenses.md' },
     rolldownOptions: {
       onwarn(warning, warn) {

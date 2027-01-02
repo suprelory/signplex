@@ -68,7 +68,7 @@ export async function checkCustomHTTP(browser, baseURL, adminToken) {
     assert.ok(run.next_try_at)
     await page.goto(`/runs?account=${account.account_id}`)
     await page.getByRole('button', { name: '详情', exact: true }).click()
-    await dialog.getByText('等待重试', { exact: true }).waitFor()
+    await dialog.getByText('待重试', { exact: true }).waitFor()
     const before = { reads, submissions }
     await dialog.getByRole('button', { name: '只读核对', exact: true }).click()
     await dialog.getByText('状态查询显示未签到', { exact: true }).waitFor()

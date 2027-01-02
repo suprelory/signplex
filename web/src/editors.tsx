@@ -73,12 +73,14 @@ function PlanField({
   value,
   change,
   inherited,
+  standalone = false,
   delayMinutes = 0,
   zone = 'UTC',
 }: {
   value: string
   change: (expr: string) => void
   inherited?: string
+  standalone?: boolean
   delayMinutes?: number
   zone?: string
 }) {
@@ -91,7 +93,7 @@ function PlanField({
   }
   return (
     <fieldset>
-      <legend>{inherited ? '账号签到计划' : '默认签到计划'}</legend>
+      <legend className={standalone ? 'sr-only' : undefined}>{inherited ? '账号签到计划' : '默认签到计划'}</legend>
       <div className="segments">
         {(inherited
           ? [
@@ -121,7 +123,7 @@ function PlanField({
         ))}
       </div>
       {mode === 'inherit' ? (
-        <p className="hint">随站点计划执行 · {planLabel(inherited!)}</p>
+        <p className="hint">{planLabel(inherited!, delayMinutes)}</p>
       ) : mode === 'daily' ? (
         <label className="inline-field">
           执行时间
@@ -155,13 +157,14 @@ function PlanField({
           )}
         </div>
       )}
-      {inherited && mode !== 'cron' && delayMinutes > 0 && <p className="hint">本站自动签到会随机延迟 0–{delayMinutes} 分钟。</p>}
+      {inherited && mode === 'daily' && delayMinutes > 0 && <p className="hint">随机延迟 0–{delayMinutes} 分钟</p>}
     </fieldset>
   )
 }
 
 function ProxySelect({ value, site }: { value?: string; site?: SiteView }) {
   const proxies = useProxies()
+  if (!proxies.length && !value) return <input type="hidden" name="proxy_id" value="" />
   const inherited = proxies.find(p => p.proxy_id === site?.proxy_id)?.name ?? '默认网络'
   return (
     <label className="field">
@@ -170,7 +173,6 @@ function ProxySelect({ value, site }: { value?: string; site?: SiteView }) {
         <option value="">{site ? '继承站点 · ' + inherited : '默认网络'}</option>
         {proxies.map(proxy => <option key={proxy.proxy_id} value={proxy.proxy_id}>{proxy.name}</option>)}
       </NativeSelect>
-      {!proxies.length && <small>可在「全局设置」中添加代理。</small>}
     </label>
   )
 }
@@ -218,26 +220,22 @@ export function SiteEditor({
     <Modal title={site ? '编辑站点' : '添加站点'} close={form.close} busy={form.busy} variant={kind === 'sub2api' || kind === 'custom-http' ? 'drawer' : 'modal'}>
       <form onSubmit={submit}>
         <div className="form-body">
-          <div className="field">
-            <label htmlFor="site-kind">站点类型</label>
-            <NativeSelect id="site-kind" aria-describedby="site-kind-hint" autoFocus={!hasAccounts} value={kind} disabled={hasAccounts} onChange={e => setKind(e.target.value as Site['kind'])}>
-              {Object.entries(siteKindLabels).map(([value, name]) => (
-                <option key={value} value={value}>{name}</option>
-              ))}
-            </NativeSelect>
-            <small id="site-kind-hint">{{ 'new-api': '使用标准 New API 签到接口。', sub2api: '按二开站点配置查询与提交规则。', anyrouter: '使用 Access Token 和站点用户 ID。', agentrouter: '通过账号登录领取当日额度。', 'custom-http': '配置 HTTP 请求、凭据字段与签到回执。' }[kind]}</small>
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="site-kind">站点类型</label>
+              <NativeSelect id="site-kind" autoFocus={!hasAccounts} value={kind} disabled={hasAccounts} onChange={e => setKind(e.target.value as Site['kind'])}>
+                {Object.entries(siteKindLabels).map(([value, name]) => (
+                  <option key={value} value={value}>{name}</option>
+                ))}
+              </NativeSelect>
+            </div>
+            <label className="field">
+              站点名称
+              <Input name="name" required maxLength={120} defaultValue={site?.name} autoFocus={hasAccounts} />
+            </label>
           </div>
-          <label className="field">
-            站点名称
-            <Input
-              name="name"
-              required
-              maxLength={120}
-              defaultValue={site?.name}
-              placeholder="例如：我的主站"
-              autoFocus={hasAccounts}
-            />
-          </label>
+          {kind === 'agentrouter' && <p className="hint">登录可能发放当日额度。</p>}
+          {kind === 'anyrouter' && <p className="hint">需要 Access Token 和站点用户 ID。</p>}
           <div className="field">
             <label htmlFor="site-url">站点地址</label>
             <Input
@@ -274,12 +272,12 @@ export function SiteEditor({
               )}
             </div>
             <TimeZoneSelect id="site-zone" name="zone" required value={zone} onChange={setZone} />
-            <small>签到计划和业务日期均按此时区计算。{kind === 'new-api' && '请与 New API 服务器的换日时间保持一致。'}</small>
+            <small>计划与业务日期按此时区计算。{kind === 'new-api' && '请与原站换日时间一致。'}</small>
           </div>
           <ProxySelect value={site?.proxy_id} />
           <PlanField value={cron} change={setCron} zone={zone.trim()} delayMinutes={delay === '' ? NaN : Number(delay)} />
           <label className="field">
-            随机延迟窗口（分钟）
+            随机延迟上限（分钟）
             <Input
               type="number"
               name="random_delay_minutes"
@@ -289,7 +287,7 @@ export function SiteEditor({
               value={delay}
               onChange={e => setDelay(e.target.value)}
             />
-            <small>填 0 按原计划执行。例如 08:20 设置 20 分钟，每个账号会独立排在 08:20 至 08:40。</small>
+            {Number(delay) > 0 && <small>每个账号独立延迟 0–{delay} 分钟</small>}
           </label>
         </div>
         <FormEnd {...form} action={site ? '保存设置' : '创建站点'} />
@@ -311,10 +309,10 @@ function TokenField({ rotate = false, anyRouter = false }: { rotate?: boolean; a
           maxLength={8192}
           autoComplete="new-password"
           spellCheck={false}
-          placeholder={anyRouter ? '输入个人设置中的 Access Token' : '输入 PAT 或旧版 access_token'}
+          placeholder={anyRouter ? '个人设置中的 Access Token' : 'PAT 或旧版 access_token'}
         />
       </span>
-      <small>{anyRouter ? '使用站点个人设置中生成的 Access Token。' : '使用带权限范围的 PAT 时，签到需要 wallet:read 和 wallet:write，余额查询需要 profile:read。'}</small>
+      {!anyRouter && <small>PAT 签到需 wallet:read 和 wallet:write，查余额需 profile:read。</small>}
     </label>
   )
 }
@@ -387,7 +385,6 @@ export function AccountEditor({
                 required
                 maxLength={120}
                 defaultValue={account?.name}
-                placeholder="例如：工作账号"
                 autoFocus
               />
             </label>
@@ -400,7 +397,7 @@ export function AccountEditor({
               </label>
               <label className="field">{rotate ? '新密码' : '登录密码'}
                 <PasswordInput name="password" required autoComplete="new-password" />
-                <small>签到任务使用此密码登录站点。保存后可手动运行首次签到。</small>
+                <small>用于自动登录站点。</small>
               </label>
             </>
           ) : anyRouter ? <TokenField rotate={rotate} anyRouter /> : panel ? <PanelCredentials rotate={rotate} zone={site.timezone} /> : <TokenField rotate={rotate} />)}
@@ -417,13 +414,12 @@ export function AccountEditor({
                 defaultValue={account?.remote_user_id}
                 title="请输入正整数"
               />
-              <small>{anyRouter ? '必填。填写此凭据所属账号的数字用户 ID，可从站点请求的 New-Api-User 请求头中获取。' : '旧版站点提示缺少 New-Api-User 时，填写此账号在该站点的数字用户 ID。'}</small>
+              <small>{anyRouter ? '填写与凭据对应的数字 ID，见 New-Api-User 请求头。' : '仅在旧版站点要求 New-Api-User 时填写。'}</small>
             </label>
           )}
           {rotate ? (
             <p className="hint">
-              请使用同一远端账号的{custom ? '静态凭据' : agent ? '登录凭据' : anyRouter ? '凭据和用户 ID' : '访问令牌'}。保存后凭据版本将从 v{account?.credential_version} 更新为 v
-              {(account?.credential_version ?? 0) + 1}。
+              请使用同一远端账号的{custom ? '静态凭据' : agent ? '登录凭据' : anyRouter ? '凭据和用户 ID' : '访问令牌'}。凭据 v{account?.credential_version} → v{(account?.credential_version ?? 0) + 1}
             </p>
           ) : (
             <PlanField value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} zone={site.timezone} />
@@ -453,7 +449,7 @@ export function AccountPlanEditor({ site, account, close, saved }: {
     <Modal title="编辑签到计划" sub={`${site.name} / ${account.name} · ${site.timezone}`} close={form.close} busy={form.busy}>
       <form onSubmit={submit}>
         <div className="form-body">
-          <PlanField value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} zone={site.timezone} />
+          <PlanField standalone value={cron} change={setCron} inherited={site.default_cron} delayMinutes={site.random_delay_minutes} zone={site.timezone} />
         </div>
         <FormEnd {...form} action="保存计划" />
       </form>

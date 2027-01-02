@@ -53,12 +53,17 @@ function RequestFields({ name, value, submit = false }: { name: string; value?: 
   const [body, setBody] = useState(value?.body_type ?? 'none')
   return <>
     {submit && <label className="field">请求方法<NativeSelect name={name + '_method'} value={method} onChange={e => setMethod(e.target.value as 'GET' | 'POST')}><option>POST</option><option>GET</option></NativeSelect></label>}
-    <label className="field">{submit ? '签到接口路径' : '查询路径（GET）'}<Input name={name + '_path'} required defaultValue={value?.path} placeholder={submit ? '/api/checkin' : '/api/checkin/status'} spellCheck={false} /><small>相对于站点部署目录。查询参数在下方单独填写。</small></label>
-    <PairFields title="查询参数" name={name + '_query'} values={value?.query} />
-    <details className="checkin-rules"><summary>接口专用请求头</summary><PairFields title="请求头" name={name + '_headers'} values={value?.headers} /></details>
+    <label className="field">{submit ? '签到接口路径' : '查询路径（GET）'}<Input name={name + '_path'} required defaultValue={value?.path} placeholder={submit ? '/api/checkin' : '/api/checkin/status'} spellCheck={false} /><small>相对站点目录，不含查询参数。</small></label>
+    <details className="checkin-rules" open={!!(Object.keys(value?.query ?? {}).length || Object.keys(value?.headers ?? {}).length)}>
+      <summary>查询参数与请求头</summary>
+      <div>
+        <PairFields title="查询参数" name={name + '_query'} values={value?.query} />
+        <PairFields title="接口请求头" name={name + '_headers'} values={value?.headers} />
+      </div>
+    </details>
     {submit && method === 'POST' && <>
       <label className="field">请求体<NativeSelect name={name + '_body'} value={body} onChange={e => setBody(e.target.value as 'none' | 'json' | 'form')}><option value="none">无请求体</option><option value="json">JSON</option><option value="form">表单</option></NativeSelect></label>
-      {body === 'json' && <label className="field">JSON 对象<Textarea name={name + '_json'} rows={5} required spellCheck={false} defaultValue={JSON.stringify(value?.json ?? {}, null, 2)} /><small>凭据变量放在字符串值中；较大的整数 ID 请使用字符串。</small></label>}
+      {body === 'json' && <label className="field">JSON 对象<Textarea name={name + '_json'} rows={5} required spellCheck={false} defaultValue={JSON.stringify(value?.json ?? {}, null, 2)} /><small>凭据变量和大整数 ID 请用字符串。</small></label>}
       {body === 'form' && <PairFields title="表单字段" name={name + '_form'} values={value?.form} />}
     </>}
   </>
@@ -86,7 +91,7 @@ export function CustomHTTPFields({ config }: { config?: CustomHTTPConfig }) {
   return <div className="custom-http-fields">
     <fieldset><legend>账号凭据模板</legend>
       <label className="field">应用常用模板<NativeSelect value="" onChange={e => { const preset = presets[e.target.value]; if (preset) { setFields(preset.fields); setHeaders(preset.headers); setHeaderRevision(n => n + 1) } }}><option value="">选择后替换凭据字段和公共请求头</option><option value="cookie">Cookie</option><option value="bearer">Bearer Token</option><option value="api_key">API Key</option><option value="csrf">Cookie + CSRF Token</option></NativeSelect></label>
-      <p className="hint">这里定义字段名称，实际 Cookie、Token 在添加账号时填写。模板支持 {'{{credentials.字段名}}'} 和目标日期 {'{{date}}'}。</p>
+      <p className="hint">凭据在添加账号时填写。模板变量为 {'{{credentials.字段名}}'} 和 {'{{date}}'}。</p>
       {fields.map((field, i) => <div className="custom-credential" key={i}>
         <label className="field">字段名<Input name="custom_credential_name" required pattern="[A-Za-z_][A-Za-z0-9_]{0,63}" value={field.name} onChange={e => setFields(fields.map((f, index) => index === i ? { ...f, name: e.target.value } : f))} spellCheck={false} /></label>
         <label className="field">显示名称<Input name="custom_credential_label" value={field.label ?? ''} onChange={e => setFields(fields.map((f, index) => index === i ? { ...f, label: e.target.value } : f))} /></label>
@@ -103,24 +108,34 @@ export function CustomHTTPFields({ config }: { config?: CustomHTTPConfig }) {
         <RuleFields name="custom_status_success" title="查询成功" value={config?.status?.success ?? (!config ? exampleRule : undefined)} />
         <label className="field">状态字段<Input name="custom_status_field" required defaultValue={config?.status?.rule.field ?? 'data.checked'} /></label>
         <div className="rule-pair"><label className="field">已签值<Input name="custom_signed" required defaultValue={JSON.stringify(config?.status?.rule.signed_value ?? true)} /></label><label className="field">未签值<Input name="custom_unsigned" required defaultValue={JSON.stringify(config?.status?.rule.unsigned_value ?? false)} /></label></div>
-        <label className="field">日期字段（可选）<Input name="custom_status_date" defaultValue={config?.status?.date_field} placeholder="data.date" /><small>字段值为 YYYY-MM-DD；留空只支持当天状态。</small></label>
-        <label className="field">查询奖励字段（可选）<Input name="custom_status_reward" defaultValue={config?.status?.reward_field} placeholder="data.reward_today" /></label>
-      </> : <p className="hint">按提交回执确认。失败重试时再次发送签到请求；测试连接只检查本地配置。</p>}
+        <details className="checkin-rules" open={!!(config?.status?.date_field || config?.status?.reward_field)}>
+          <summary>日期与奖励</summary>
+          <div>
+            <label className="field">日期字段（可选）<Input name="custom_status_date" defaultValue={config?.status?.date_field} placeholder="data.date" /><small>YYYY-MM-DD，留空仅查询当天。</small></label>
+            <label className="field">查询奖励字段（可选）<Input name="custom_status_reward" defaultValue={config?.status?.reward_field} placeholder="data.reward_today" /></label>
+          </div>
+        </details>
+      </> : <p className="hint">仅凭回执确认，重试会再次提交。测试连接仅检查本地配置。</p>}
     </fieldset>
     <fieldset><legend>执行签到</legend>
       <RequestFields name="custom_submit" submit value={config?.submit.request} />
       <RuleFields name="custom_submit_success" title="签到成功" required value={config?.submit.success ?? exampleRule} />
-      <RuleFields name="custom_duplicate" title="重复签到" value={config?.submit.duplicate} />
-      <label className="field">回执日期字段（可选）<Input name="custom_submit_date" defaultValue={config?.submit.date_field} placeholder="data.date" /></label>
-      <label className="field">签到奖励字段（可选）<Input name="custom_submit_reward" defaultValue={config?.submit.reward_field} placeholder="data.reward" /></label>
-      <AmountFields name="custom_reward" value={config?.reward} raw />
+      <details className="checkin-rules" open={!!(config?.submit.duplicate || config?.submit.date_field || config?.submit.reward_field)}>
+        <summary>重复签到、日期与奖励</summary>
+        <div>
+          <RuleFields name="custom_duplicate" title="重复签到" value={config?.submit.duplicate} />
+          <label className="field">回执日期字段（可选）<Input name="custom_submit_date" defaultValue={config?.submit.date_field} placeholder="data.date" /></label>
+          <label className="field">签到奖励字段（可选）<Input name="custom_submit_reward" defaultValue={config?.submit.reward_field} placeholder="data.reward" /></label>
+          <AmountFields name="custom_reward" value={config?.reward} raw />
+        </div>
+      </details>
     </fieldset>
     <fieldset><legend>余额查询</legend><label className="check-field"><Checkbox name="custom_balance_enabled" checked={balance} onCheckedChange={checked => setBalance(checked === true)} />签到成功后刷新余额</label>
       {balance && <><RequestFields name="custom_balance" value={config?.balance?.request} /><RuleFields name="custom_balance_success" title="查询成功" required value={config?.balance?.success ?? exampleRule} /><label className="field">余额字段<Input name="custom_balance_field" required defaultValue={config?.balance?.field ?? 'data.balance'} /></label><AmountFields name="custom_balance" value={config?.balance} /></>}
     </fieldset>
     <fieldset><legend>Turnstile 验证</legend><label className="check-field"><Checkbox name="custom_turnstile_enabled" checked={turnstile} onCheckedChange={checked => setTurnstile(checked === true)} />提交签到前获取验证结果</label>
       {turnstile && <>
-        <p className="hint">使用全局设置中已启用的平台。参数应与站点的验证组件及签到接口一致。</p>
+        <p className="hint">使用全局设置中已启用的平台。</p>
         <label className="field">Site Key<Input name="custom_sitekey" required defaultValue={config?.turnstile?.site_key} /></label>
         <label className="field">验证页面路径<Input name="custom_page" defaultValue={config?.turnstile?.page_path} placeholder="留空使用站点首页" /></label>
         <div className="rule-pair"><label className="field">token 位置<NativeSelect name="custom_token_location" defaultValue={config?.turnstile?.token_location ?? 'query'}><option value="query">查询参数</option><option value="json">JSON 请求体</option><option value="form">表单</option></NativeSelect></label><label className="field">token 字段名<Input name="custom_token_field" required defaultValue={config?.turnstile?.token_field ?? 'turnstile_token'} /></label></div>
@@ -135,6 +150,6 @@ export function CustomHTTPCredentials({ config, configured }: { config: CustomHT
     {config.credential_fields.map(field => <label className="field" key={field.name}>{field.label || field.name}{!field.required && '（可选）'}
       <Input name={'custom_value_' + field.name} required={field.required} type="password" autoComplete="new-password" maxLength={16384} spellCheck={false} placeholder={configured?.includes(field.name) ? '已配置，更新时请重新填写' : undefined} />
     </label>)}
-    <p className="hint">凭据加密保存，过期后请手动更换。更新时将替换整组凭据。</p>
+    <p className="hint">凭据加密保存，过期需手动更换。更新会替换整组凭据。</p>
   </>
 }

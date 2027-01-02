@@ -30,10 +30,10 @@ export function GlobalSettings({ section = 'network' }: { section?: string }) {
   const [visited, setVisited] = useState(() => new Set([selected]))
   useEffect(() => { setVisited(previous => previous.has(selected) ? previous : new Set([...previous, selected])) }, [selected])
   return <div className="settings-page">
-    <PageHead title="全局设置" sub="配置请求网络、自动清理、验证服务与消息通知" />
+    <PageHead title="全局设置" />
     <Tabs value={selected} onValueChange={value => navigate('/settings/' + value)}>
       <TabsList className="settings-tabs grid w-full grid-cols-4 border border-solid border-border p-1.5" aria-label="设置分类">
-        {sections.map(({ id, label, short, icon: Icon }) => <TabsTrigger key={id} value={id} aria-label={label} className="data-[state=active]:shadow-xs">
+        {sections.map(({ id, label, short, icon: Icon }) => <TabsTrigger key={id} value={id} aria-label={label} className="whitespace-nowrap max-compact:gap-1 max-compact:px-1">
           <Icon /><span className="settings-tab-label">{label}</span><span className="settings-tab-short">{short}</span>
         </TabsTrigger>)}
       </TabsList>
@@ -77,25 +77,25 @@ function RequestSettings({ active }: { active: boolean }) {
   }
 
   return <Card asChild><section className="panel settings-card">
-    <PanelHead title="请求配置" sub="统一配置所有站点与账号的请求标识" icon={Globe2} />
+    <PanelHead title="User-Agent" icon={Globe2}>
+      <Button variant="link" size="inline" disabled={current === null || saving} onClick={() => setDraft('')}>使用默认值</Button>
+    </PanelHead>
     {loading && <span className="sr-only" role="status">正在读取设置…</span>}
     <form className="settings-form" onSubmit={save} aria-busy={loading}>
       <div className="field">
-        <label htmlFor="user-agent">User-Agent</label>
+        <label htmlFor="user-agent" className="sr-only">User-Agent</label>
         <Textarea
           id="user-agent"
           className="font-mono"
           aria-describedby="user-agent-hint"
           placeholder={loading ? '正在读取设置…' : undefined}
-          rows={3}
+          rows={2}
           spellCheck={false}
           disabled={current === null || saving}
           value={draft ?? current ?? ''}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <div className="settings-field-hint"><small id="user-agent-hint">所有站点和账号共用此值。清空后保存将恢复默认值。</small>
-          <Button variant="link" size="inline" disabled={current === null || saving} onClick={() => setDraft('')}>使用默认值</Button>
-        </div>
+        <small id="user-agent-hint">所有站点共用，留空恢复默认值。</small>
       </div>
       {error && <Problem text={error} />}
       <SettingsActions dirty={dirty} busy={saving} reset={() => setDraft(null)} label="保存设置" />

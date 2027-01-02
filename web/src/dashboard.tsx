@@ -1,16 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Card } from '@/components/ui/card'
 import {
-  Activity,
   CircleAlert,
   KeyRound,
   ListTree,
   RotateCw,
-  ArrowRight,
   BadgeCheck,
   CalendarClock,
-  CheckCheck,
-  Clock3,
   Globe2,
   Plus,
   Radio,
@@ -18,9 +14,9 @@ import {
   Wallet,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { accountPath, completed, eligible, formatUSD, needsAttention, number, upcoming } from './api'
+import { accountPath, completed, eligible, formatUSD, needsAttention, number, todayState, upcoming } from './api'
 import type { DayActivity, SiteView } from './api'
-import { Empty, PageHead, PanelHead, RouteLink, StateTag, TextLink } from './ui'
+import { Empty, PageHead, PanelHead, RouteLink, SiteIcon, StateTag, TextLink } from './ui'
 import { execute, runOperation } from '@/lib/site-actions'
 import { SiteTable } from '@/components/site-table'
 import { resourceBusy, useControls, useUIStore } from '@/stores/ui'
@@ -68,7 +64,6 @@ function observeMetrics(grid: HTMLElement) {
 
 function Metric({
   icon: Icon,
-  tone,
   title,
   value,
   note,
@@ -76,10 +71,9 @@ function Metric({
   progress,
 }: {
   icon: LucideIcon
-  tone: string
   title: string
   value: string
-  note: string
+  note?: string
   href?: string
   progress?: number
 }) {
@@ -87,18 +81,16 @@ function Metric({
     <div className="metric-head">
       <h2>{title}</h2>
       <div className="metric-value">{value}</div>
-      <span className={'metric-icon ' + tone}>
-        <Icon size={21} />
+      <span className="metric-icon">
+        <Icon size={17} />
       </span>
     </div>
-    <div className="metric-foot">
-      {progress !== undefined && (
-        <div className="metric-bar" aria-hidden="true">
-          <span style={{ width: Math.max(0, Math.min(100, progress)) + '%' }} />
-        </div>
-      )}
-      <small>{note}</small>
-    </div>
+    {progress !== undefined && (
+      <div className="metric-bar" role="progressbar" aria-label="今日完成率" aria-valuenow={progress} title={progress + '%'}>
+        <span style={{ width: progress + '%' }} />
+      </div>
+    )}
+    {note && <small>{note}</small>}
   </>
   return href ? <RouteLink className="metric" href={href}>{inner}</RouteLink> : <article className="metric">{inner}</article>
 }
@@ -124,18 +116,8 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
   return (
     <section className="activity-panel">
       <div className="activity-head">
-        <h2>
-          <Activity size={19} />
-          签到活动
-        </h2>
-        <div className="head-actions">
-          <span className="range">近 7 天</span>
-          <TextLink href="/runs">执行记录</TextLink>
-        </div>
-      </div>
-      <div className="chart-summary">
-        <span>{number(total)}</span>
-        <small>次签到任务</small>
+        <h2>近 7 天签到 <small className="numeric">{number(total)} 次</small></h2>
+        <TextLink href="/runs">执行记录</TextLink>
       </div>
       <div className="chart">
         <div className="y-axis" aria-hidden="true">
@@ -197,20 +179,9 @@ function ActivityChart({ days }: { days: DayActivity[] }) {
 function AttentionAccounts({ sites }: { sites: SiteView[] }) {
   const ui = useControls()
   const rows = sites.flatMap(site => site.accounts.filter(account => needsAttention(site.today[account.account_id]) && !site.today_retries?.[account.account_id]).map(account => ({ site, account })))
-  if (rows.length === 0) {
-    return (
-      <section className="panel attention-panel is-clear">
-        <div className="attention-clear-copy">
-          <BadgeCheck size={18} />
-          <strong>今日状态正常</strong>
-          <small>没有需要人工处理的异常账号。</small>
-        </div>
-        <TextLink href="/accounts">全部账号</TextLink>
-      </section>
-    )
-  }
+  if (!rows.length) return null
   return <section className="panel attention-panel">
-    <PanelHead title={`需处理 · ${rows.length}`} icon={CircleAlert} />
+    <h2><CircleAlert size={17} />需处理 · {rows.length}</h2>
     <ul>
       {rows.map(({ site, account }) => {
         const path = accountPath(site, account)
@@ -219,10 +190,10 @@ function AttentionAccounts({ sites }: { sites: SiteView[] }) {
           <div className="attention-identity"><strong>{account.name}</strong><small>{site.name}</small></div>
           <StateTag value={site.today[account.account_id]} />
           <div className="head-actions">
-            <Button size="sm" variant="ghost" disabled={!id} onClick={() => id && ui.open({ kind: 'run', id })}><ListTree />查看记录</Button>
             <Button size="sm" variant="ghost" disabled={resourceBusy(ui.busy, path)} onClick={() => ui.open({ kind: 'token', site, account })}><KeyRound />更换凭据</Button>
             <Button size="sm" variant="outline" disabled={!site.enabled || !account.enabled || resourceBusy(ui.busy, path, runOperation(site, account))}
               onClick={() => execute(ui, site, account)}><RotateCw />重新签到</Button>
+            {id && <Button size="sm" onClick={() => ui.open({ kind: 'run', id })}><ListTree />查看记录</Button>}
           </div>
         </li>
       })}
@@ -241,7 +212,15 @@ export function Dashboard() {
   }, [data])
   if (!data) return null
   const { sites } = data
+  const openSite = () => open({ kind: 'site' })
+  if (!sites.length && !data.activity.some(day => day.total)) return <>
+    <PageHead title="签到总览" />
+    <section className="panel first-site"><Empty icon={Globe2} title="暂无站点">
+      <Button onClick={openSite}><Plus />添加站点</Button>
+    </Empty></section>
+  </>
   const enabled = sites.flatMap(eligible)
+  const enabledSites = sites.filter(s => s.enabled).length
   const all = sites.reduce((n, site) => n + site.accounts.length, 0)
   const done = sites.reduce(
     (n, site) => n + eligible(site).filter((a) => completed(site.today[a.account_id])).length,
@@ -263,44 +242,39 @@ export function Dashboard() {
   const next = upcoming(sites).slice(0, 3)
   return (
     <>
-      <PageHead title="签到总览" sub="今日签到进度按各站点的当地日期统计">
-        <Button variant="default" onClick={() => open({ kind: 'site' })}>
-          <Plus />
-          添加站点
+      <PageHead title="签到总览">
+        <Button className="overview-add max-compact:size-9 max-compact:px-0" title="添加站点" onClick={openSite}>
+          <Plus /><span className="max-compact:sr-only">添加站点</span>
         </Button>
       </PageHead>
       <div className="metrics" ref={metrics}>
         <Metric
+          title="今日已签"
+          value={number(done) + ' / ' + number(enabled.length)}
+          note={enabled.length ? undefined : '暂无启用账号'}
+          icon={BadgeCheck}
+          href="/accounts?status=done"
+          progress={enabled.length ? rate : undefined}
+        />
+        <Metric
           title="接入站点"
           value={number(sites.length)}
-          note={`${sites.filter((s) => s.enabled).length} 个已启用`}
+          note={enabledSites < sites.length ? `启用 ${number(enabledSites)}` : undefined}
           icon={Globe2}
-          tone="violet"
           href="/sites"
         />
         <Metric
           title="启用账号"
           value={number(enabled.length)}
-          note={`共 ${all} 个账号`}
+          note={enabled.length < all ? `共 ${number(all)} 个` : undefined}
           icon={UsersRound}
-          tone="blue"
           href="/accounts"
-        />
-        <Metric
-          title="今日已签"
-          value={number(done)}
-          note={enabled.length ? `完成率 ${rate}%` : '暂无启用账号'}
-          icon={BadgeCheck}
-          tone="mint"
-          href="/accounts?status=done"
-          progress={enabled.length ? rate : undefined}
         />
         <Metric
           title="账户总余额"
           value={balanceCount ? formatUSD(balanceSum.toFixed(2)) : '—'}
-          note={balanceCount ? `已统计 ${balanceCount} 个账号` : '等待签到后同步'}
+          note={balanceCount < all ? `已统计 ${number(balanceCount)} / ${number(all)}` : undefined}
           icon={Wallet}
-          tone="tint-3"
           href="/accounts"
         />
       </div>
@@ -309,31 +283,24 @@ export function Dashboard() {
         <ActivityChart days={data.activity} />
         <Card asChild><section className="panel upcoming">
           <PanelHead title="即将执行" icon={CalendarClock}>
-            <TextLink href="/accounts">查看账号计划</TextLink>
+            <TextLink href="/accounts">全部账号</TextLink>
           </PanelHead>
           {next.length ? (
             <ol className="agenda">
               {next.map(({ site, account, at }) => (
                 <li key={account.account_id}>
-                  <span className="time-icon">
-                    <Clock3 size={17} />
-                  </span>
+                  <SiteIcon site={site} />
                   <div>
                     <strong>{account.name}</strong>
-                    <small>
-                      {site.name} · {site.timezone}
-                    </small>
+                    <small>{site.name}{site.today_retries?.[account.account_id] != null &&
+                      (todayState(site, account.account_id) === 'waiting_day' ? ' · 换日核对' : ' · 重试')}</small>
                   </div>
                   <RelativeTime at={at} zone={site.timezone} now={now} />
                 </li>
               ))}
             </ol>
           ) : (
-            <Empty
-              icon={Clock3}
-              title="暂无待执行计划"
-              detail="启用账号后，下次签到时间会显示在这里。"
-            />
+            <Empty icon={CalendarClock} title="暂无待执行计划" />
           )}
         </section></Card>
       </div>
@@ -341,26 +308,7 @@ export function Dashboard() {
         <PanelHead title="站点概览" icon={Radio}>
           <TextLink href="/sites">管理站点</TextLink>
         </PanelHead>
-        {sites.length ? (
-          <SiteTable sites={sites.slice(0, 5)} />
-        ) : (
-          <div className="onboard">
-            <div className="onboard-icon">
-              <Globe2 size={30} />
-              <span>
-                <CheckCheck size={14} />
-              </span>
-            </div>
-            <div>
-              <h3>接入第一个站点</h3>
-              <p>选择站点类型并填入地址，再为每个账号配置凭据。</p>
-            </div>
-            <Button variant="outline" onClick={() => open({ kind: 'site' })}>
-              创建站点
-              <ArrowRight size={15} />
-            </Button>
-          </div>
-        )}
+        {sites.length ? <SiteTable sites={sites.slice(0, 5)} /> : <Empty icon={Globe2} title="暂无站点" />}
       </section></Card>
     </>
   )

@@ -35,10 +35,7 @@ export function StatTiles<K extends string>({
             aria-pressed={active}
             onClick={() => onSelect(tile.key)}
           >
-            <span className="stat-tile-head">
-              {tile.tone !== 'neutral' && <i className={cn('stat-dot', 'tone-' + tile.tone)} aria-hidden="true" />}
-              <span className="stat-tile-label">{tile.label}</span>
-            </span>
+            <span className="stat-tile-label">{tile.label}</span>
             <span className={cn('stat-tile-value numeric', toned && 'tone-' + tile.tone)}>
               {' '}
               {tile.count}

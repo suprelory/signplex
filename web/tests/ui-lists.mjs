@@ -51,6 +51,135 @@ async function checkDashboardMetrics(page, overview) {
   await page.setViewportSize({ width: 390, height: 844 })
 }
 
+async function checkCompactLists(page, account, site, overview, now) {
+  const sites = ['北辰', '星河', '云帆', '青岚', '西岭', '南海'].map((name, index) => {
+    const id = String(index)
+    const row = { ...account, name: '账号 ' + id, site_id: id, account_id: id, next_due_at: now + 7000 + index }
+    const retrying = index === 3 || index === 4
+    return {
+      ...site, name, site_id: id, base_url: 'https://test-' + id + '.example', accounts: [row],
+      kind: index === 5 ? 'agentrouter' : site.kind,
+      today: index === 1 ? { [id]: 'signed' } : retrying ? { [id]: 'failed' } : {},
+      today_run_ids: index === 3 ? { [id]: 11 } : {}, today_retries: retrying ? { [id]: now + 600 } : {},
+      default_cron: index === 0 ? '0 8 * * 1-5' : '0 8 * * *', random_delay_minutes: 15,
+    }
+  })
+  const balances = Object.fromEntries(sites.map(s => [s.site_id, { balance_usd: '12.50', rate_source: 'site', balance_at: now }]))
+  await page.route('**/api/v1/overview', route => route.fulfill({ json: { ...overview, sites, balances } }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  let actionStyle
+  async function checkAction(button, context) {
+    await page.mouse.move(0, 0)
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      const { style, ...size } = await button.evaluate(async element => {
+        await document.fonts.ready
+        element.scrollIntoView({ block: 'center', behavior: 'instant' })
+        const rect = element.getBoundingClientRect()
+        const face = getComputedStyle(element, '::before')
+        const text = getComputedStyle(element)
+        const x = rect.left + rect.width / 2
+        return {
+          style: [text.fontSize, text.fontWeight, text.color, face.border, face.borderRadius, face.backgroundColor],
+          face: [face.width, face.height],
+          height: rect.height,
+          tappable: [rect.top + 1, rect.bottom - 1].every(y => element.contains(document.elementFromPoint(x, y))),
+          icon: !!element.querySelector('svg')?.getClientRects().length,
+          shadow: text.boxShadow,
+        }
+      })
+      const label = context + ' at ' + width + 'px'
+      actionStyle ??= style
+      assert.deepEqual(style, actionStyle, label)
+      assert.deepEqual(size, {
+        face: ['56px', '32px'], height: width === 390 ? 40 : 32, tappable: true, icon: false, shadow: 'none',
+      }, label)
+    }
+  }
+  async function checkRows(selector, minimum) {
+    const rows = page.locator(selector + ' tbody tr')
+    await rows.nth(minimum - 1).waitFor()
+    for (const width of [320, 611, 720, 768, 800, 801, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      const fits = await page.locator('h1').evaluate(async title => {
+        await document.fonts.ready
+        const heading = title.closest('header')
+        return title.offsetHeight <= parseFloat(getComputedStyle(title).lineHeight) + 1 &&
+          heading.scrollWidth <= heading.clientWidth + 1
+      })
+      assert.ok(fits, selector + ' heading at ' + width + 'px')
+    }
+    const count = await rows.evaluateAll(async elements => {
+      await document.fonts.ready
+      const bottom = document.querySelector('.mobile-nav').getBoundingClientRect().top
+      return elements.filter(e => e.getBoundingClientRect().bottom <= bottom).length
+    })
+    assert.ok(count >= minimum, selector + ' only fits ' + count + ' full rows')
+    await checkAction(rows.getByRole('button', { name: /^立即签到/ }).first(), selector + ' sign in')
+    return rows
+  }
+  await page.goto('/accounts')
+  const rows = await checkRows('.accounts-table', 5)
+  await checkAction(rows.getByRole('button', { name: '查看记录' }), 'account history')
+  const actionBox = name => rows.getByRole('button', { name, exact: true }).first().evaluate(button => {
+    const { left, right } = button.getBoundingClientRect()
+    const badge = button.closest('tr').querySelector('[data-slot=badge]').getBoundingClientRect()
+    return { left, right, aligned: Math.abs(left - badge.left) <= 1, fits: button.scrollWidth <= button.clientWidth }
+  })
+  const checkin = await actionBox('立即签到')
+  assert.ok(checkin.aligned && checkin.fits)
+  assert.deepEqual(await actionBox('查看记录'), checkin)
+  assert.deepEqual(await actionBox('重新签到'), checkin)
+  const login = await actionBox('登录并签到')
+  assert.ok(login.aligned && login.fits && login.right > checkin.right)
+  const filter = page.getByRole('button', { name: '筛选和排序' })
+  const sort = page.getByLabel('排序方式')
+  assert.equal(await sort.isVisible(), false)
+  await filter.click()
+  await sort.selectOption('next_due')
+  await rows.first().getByText('待重试').waitFor()
+  await page.getByLabel('按站点筛选').selectOption('1')
+  await filter.click()
+  assert.equal(await filter.getAttribute('data-active'), 'true')
+  assert.equal(await rows.count(), 1)
+  await page.getByRole('button', { name: '待签到 0' }).click()
+  await page.getByRole('button', { name: '重置筛选' }).click()
+  assert.equal(await rows.count(), 6)
+  assert.equal(await filter.getAttribute('data-active'), 'false')
+  sites[2].name = '超长站点名称'.repeat(18)
+  sites[2].base_url += '/' + 'long-path/'.repeat(20)
+  sites[2].accounts[0].name += '实验室测试'.repeat(18)
+  await page.reload()
+  await rows.nth(2).getByRole('button', { name: /账号详情/ }).click()
+  const popover = page.locator('.value-details:popover-open')
+  await popover.getByText(sites[2].base_url, { exact: true }).waitFor()
+  assert.ok(await popover.evaluate(e => {
+    const rect = e.getBoundingClientRect()
+    return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth &&
+      e.scrollWidth <= e.clientWidth + 1 && getComputedStyle(e).overflowY === 'auto'
+  }), 'long account details must remain readable within the viewport')
+  await page.keyboard.press('Escape')
+  await page.goto('/sites')
+  const siteRows = await checkRows('.site-table', 4)
+  await siteRows.first().getByRole('button', { name: /默认计划/ }).click()
+  await page.locator('[popover]:popover-open').getByText(/0 8 \* \* 1-5/).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('searchbox', { name: '搜索站点' }).fill('无匹配')
+  await page.getByRole('button', { name: '清除搜索' }).click()
+  assert.equal(await siteRows.count(), 6)
+  for (const [id, name] of [['0', '立即签到'], ['3', '查看记录']]) {
+    await page.goto('/sites/' + id)
+    await checkAction(page.locator('.account-card').getByRole('button', { name }), 'account card ' + name)
+    await page.getByRole('button', { name: '列表视图' }).click()
+    await checkAction(page.locator('.site-accounts-table').getByRole('button', { name }), 'site account table ' + name)
+  }
+  await page.goto('/')
+  await page.locator('.agenda').waitFor()
+  assert.equal(await page.locator('.attention-panel').count(), 0)
+  assert.equal(await page.locator('.agenda li').count(), 3)
+  assert.match(await page.locator('.agenda li').first().innerText(), /重试/)
+}
+
 export async function checkLists(browser, baseURL) {
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' })
   try {
@@ -100,17 +229,28 @@ export async function checkLists(browser, baseURL) {
         full: e.title === e.textContent, clipped: e.scrollWidth > e.clientWidth,
         single: getComputedStyle(e).whiteSpace === 'nowrap', ellipsis: getComputedStyle(e).textOverflow === 'ellipsis',
       })))
-    assert.equal(clipped.length, 3)
+    assert.equal(clipped.length, 2)
     assert.ok(clipped.every(c => c.full && c.clipped && c.single && c.ellipsis))
     assert.ok(await table.evaluate(e => e.parentElement.scrollWidth <= e.parentElement.clientWidth + 1))
     const row = table.locator('tbody tr').filter({ hasText: account.name })
+    await row.getByRole('button', { name: /账号详情/ }).press('Enter')
+    const details = page.locator('[popover]:popover-open')
+    for (const value of [account.name, site.name, site.base_url, '上次执行', '签到计划']) {
+      await details.getByText(value, { exact: true }).waitFor()
+    }
+    await page.keyboard.press('Escape')
+    await row.getByRole('button', { name: '查看记录' }).click()
+    await page.getByRole('dialog').getByRole('heading', { name: '任务 #11' }).waitFor()
+    await page.keyboard.press('Escape')
+    const done = table.locator('tbody tr').filter({ hasText: '已签账号' })
+    assert.equal(await done.getByRole('button', { name: '立即签到' }).count(), 0)
     const balance = row.getByRole('button', { name: /余额明细/ })
     await balance.getByText('$12.35', { exact: true }).waitFor()
     await balance.click()
     await page.locator('[popover]:popover-open').filter({ hasText: '站点公布比例' }).waitFor()
     await page.locator('[popover]:popover-open').getByText('$12.345678', { exact: true }).waitFor()
     await page.keyboard.press('Escape')
-    const relative = row.locator('[data-label="下次运行时间"] button')
+    const relative = row.locator('[data-label="下次执行"] button')
     assert.match(await relative.innerText(), /2\s*小时后/)
     await relative.press('Enter')
     await page.locator('[popover]:popover-open').filter({ hasText: 'UTC' }).waitFor()
@@ -123,6 +263,7 @@ export async function checkLists(browser, baseURL) {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     const more = row.getByRole('button', { name: /更多操作/ })
     await more.click()
+    await page.getByRole('menuitem', { name: '重新签到' }).waitFor()
     await page.getByRole('menuitem', { name: '编辑签到计划' }).click()
     await page.getByRole('dialog').waitFor()
     await page.keyboard.press('Escape')
@@ -145,7 +286,7 @@ export async function checkLists(browser, baseURL) {
     const attention = page.locator('.attention-panel')
     await attention.getByText(account.name, { exact: true }).waitFor()
     await page.locator('a.metric[href="/accounts?status=done"]').click()
-    await table.getByText('已签账号', { exact: true }).waitFor()
+    await table.getByRole('button', { name: '账号详情，已签账号' }).waitFor()
     assert.equal(await table.locator('tbody tr').count(), 1)
     assert.equal(page.url(), baseURL + '/accounts?status=done')
     await page.goBack()
@@ -245,7 +386,7 @@ export async function checkLists(browser, baseURL) {
     assert.ok(await historyDetail.evaluate(el => el.scrollWidth <= el.clientWidth))
     await page.keyboard.press('Escape')
     delete runs[10].verification_tasks
-    await page.getByRole('button', { name: '筛选（0）' }).click()
+    await page.getByRole('button', { name: '筛选', exact: true }).click()
     const sheet = page.getByRole('dialog', { name: '筛选执行记录' })
     const bounds = await sheet.boundingBox()
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 391 && Math.abs(bounds.y + bounds.height - 844) <= 2,
@@ -311,6 +452,7 @@ export async function checkLists(browser, baseURL) {
     assert.ok(await card.getByRole('button', { name: '立即签到' }).isEnabled())
     assert.ok(await card.getByRole('button', { name: '测试连接' }).isEnabled())
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await checkCompactLists(page, account, site, overview, now)
     assert.deepEqual(errors, [])
     console.log('PASS: account truncation, IME and status counts, attention actions, stable history paging, mobile filters, detail and retry')
   } finally {

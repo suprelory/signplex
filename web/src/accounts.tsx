@@ -2,20 +2,18 @@ import { TableRow, TableCell, Table, TableHeader, TableHead, TableBody } from '@
 import { Card } from '@/components/ui/card'
 import { NativeSelect } from '@/components/ui/native-select'
 import { useMemo, useState } from 'react'
-import { Check, LoaderCircle, Play, UsersRound } from 'lucide-react'
-import { accountPath, completed, needsAttention, planLabel, running, sitePath, todayState } from './api'
+import { ChevronDown, ListFilter, RotateCcw, UsersRound } from 'lucide-react'
+import { clock, completed, needsAttention, nextDue, planLabel, sitePath, todayState } from './api'
 import type { Account, AccountBalance, SiteView } from './api'
-import { execute, runOperation } from '@/lib/site-actions'
+import { AccountActions } from '@/components/account-actions'
 import { replaceRouteParams, useRouteSearch } from '@/lib/route'
 import { BalanceValue } from '@/components/balance-value'
 import { Pagination, usePagination } from './pagination'
 import { Empty, ListSearch, PageHead, RouteLink, SiteIcon, TextLink, TodayStatus } from './ui'
 import { StatTiles, type StatTile } from '@/components/stat-tiles'
-import { resourceBusy, useControls } from '@/stores/ui'
 import { useBalances, useSites } from '@/stores/workspace'
 import { Button } from '@/components/ui/button'
-import { ResourceMenu } from '@/components/resource-menu'
-import { RelativeTime, useVisibleNow } from '@/components/time-value'
+import { RelativeTime, useVisibleNow, ValueDetails } from '@/components/time-value'
 
 interface AccountRow {
   site: SiteView
@@ -39,56 +37,51 @@ function rowStatus({ site, account, state }: AccountRow): Status | undefined {
 }
 
 function AccountListRow({ row, reading, now }: { row: AccountRow; reading?: AccountBalance; now: number }) {
-  const ui = useControls()
   const { site, account, state } = row
   const plan = planLabel(account.cron_override || site.default_cron, site.random_delay_minutes)
   const planSource = account.cron_override ? '账号自定义' : '继承站点'
   const paused = !site.enabled ? '站点已暂停' : !account.enabled ? '账号已暂停' : ''
-  const path = accountPath(site, account)
-  const working = ui.busy.get(path)?.kind === 'run' || running(state)
-  const busy = working || resourceBusy(ui.busy, path)
-  const done = completed(state)
+  const retry = site.today_retries?.[account.account_id]
+  const next = nextDue(site, account)
+  const items = [
+    { label: '站点', value: site.name },
+    { label: '地址', value: site.base_url },
+    { label: '时区', value: site.timezone },
+    { label: '上次执行', value: account.last_run_at ? clock(account.last_run_at, site.timezone, 'full') : '尚未运行' },
+    { label: '签到计划', value: plan + ' · ' + planSource },
+  ]
   return (
     <TableRow>
-      <TableCell><strong className="account-name" title={account.name}>{account.name}</strong></TableCell>
+      <TableCell className="account-summary">
+        <ValueDetails title={account.name} label={'账号详情，' + account.name} items={items}
+          detail={items.map(item => item.label + ' · ' + item.value).join('\n')}>
+          <strong className="account-name" title={account.name}>{account.name}</strong><ChevronDown size={14} />
+        </ValueDetails>
+      </TableCell>
       <TableCell className="account-site">
-        <RouteLink className="identity" href={sitePath(site)}>
+        <RouteLink className="identity" href={sitePath(site)} title={site.base_url}>
           <SiteIcon site={site} />
           <span className="account-site-text">
             <strong title={site.name}>{site.name}</strong>
-            <small title={site.base_url}>{site.base_url}</small>
           </span>
         </RouteLink>
       </TableCell>
       <TableCell column="status" data-label="今日状态">
-        <TodayStatus site={site} id={account.account_id} emptyLabel={paused || '待签到'} />
-        {state && paused && <small>{paused}</small>}
+        <TodayStatus site={site} id={account.account_id} paused={paused} />
       </TableCell>
       <TableCell column="amount" data-label="余额（USD）">
         <BalanceValue site={site} reading={reading} />
       </TableCell>
-      <TableCell column="time" data-label="最近运行时间">
-        {account.last_run_at != null ? <RelativeTime at={account.last_run_at} zone={site.timezone} now={now} /> : <span className="muted">尚未运行</span>}
-      </TableCell>
-      <TableCell column="time" data-label="下次运行时间">
-        {!paused && account.next_due_at != null ? <RelativeTime at={account.next_due_at} zone={site.timezone} now={now} /> :
-          <span className="muted">{paused ? '已暂停' : '暂无计划'}</span>}
-        <small className="account-plan" title={plan + ' · ' + planSource}>{plan} · {planSource}</small>
+      <TableCell column="time" data-label="下次执行">
+        {next != null ? (
+          <span className="next-run">
+            {retry != null && <span>{state === 'waiting_day' ? '核对' : '重试'}</span>}
+            <RelativeTime at={next} zone={site.timezone} now={now} />
+          </span>
+        ) : <span className="muted">{paused ? '—' : '暂无计划'}</span>}
       </TableCell>
       <TableCell column="actions">
-        <div className="row-actions">
-          <Button
-            variant="outline" size="sm"
-            disabled={!!paused || working || done || resourceBusy(ui.busy, path, runOperation(site, account))}
-            title={paused || undefined}
-            onClick={() => execute(ui, site, account)}
-          >
-            {working ? <LoaderCircle className="spin" /> : done ? <Check /> : <Play />}
-            {working ? '签到中…' : done ? '已签到' : site.kind === 'agentrouter' ? '登录并签到' : '立即签到'}
-          </Button>
-          <ResourceMenu site={site} account={account} disabled={busy}
-            onEditPlan={() => ui.open({ kind: 'plan', site, account })} />
-        </div>
+        <AccountActions site={site} account={account} overview />
       </TableCell>
     </TableRow>
   )
@@ -103,6 +96,7 @@ export function Accounts() {
   const [search, setSearch] = useState('')
   const [siteFilter, setSiteFilter] = useState('')
   const [sortBy, setSortBy] = useState<SortMode>('name')
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const status = isStatus(urlStatus) ? urlStatus : 'all'
 
   const rows = useMemo(() => {
@@ -114,8 +108,9 @@ export function Accounts() {
   }, [sites])
 
   const query = search.trim().toLowerCase()
+  const selectedSite = sites.some(site => site.site_id === siteFilter) ? siteFilter : ''
   const scoped = rows.filter(({ account, site }) => {
-    if (siteFilter && site.site_id !== siteFilter) return false
+    if (selectedSite && site.site_id !== selectedSite) return false
     if (!query) return true
     return [account.name, site.name, site.base_url].some((field) => field.toLowerCase().includes(query))
   })
@@ -135,24 +130,34 @@ export function Accounts() {
         const nb = bb != null ? Number(bb) : -1
         if (na !== nb) return nb - na
       } else {
-        const ta = a.site.enabled && a.account.enabled && a.account.next_due_at != null ? a.account.next_due_at : Number.MAX_SAFE_INTEGER
-        const tb = b.site.enabled && b.account.enabled && b.account.next_due_at != null ? b.account.next_due_at : Number.MAX_SAFE_INTEGER
+        const ta = nextDue(a.site, a.account) ?? Number.MAX_SAFE_INTEGER
+        const tb = nextDue(b.site, b.account) ?? Number.MAX_SAFE_INTEGER
         if (ta !== tb) return ta - tb
       }
       return a.account.name.localeCompare(b.account.name, 'zh-CN')
     })
   }, [filtered, sortBy, balances])
   const paging = usePagination(matches.length)
+  function resetFilters() {
+    setSearch('')
+    setSiteFilter('')
+    setSortBy('name')
+    replaceRouteParams('/accounts', { status: '' })
+    paging.setPage(1)
+  }
 
   return (
     <>
-      <PageHead title="账号总览" sub={`共 ${rows.length} 个账号 · 今日状态和运行时间按各站点时区显示`}>
-        {rows.length > 0 && (
-          <ListSearch label="搜索账号" placeholder="账号名、站点名或地址" value={search} onChange={(value) => {
+      <PageHead title="账号总览">
+        {rows.length > 0 && <>
+          <ListSearch label="搜索账号" placeholder="搜索账号或站点" value={search} onChange={(value) => {
             setSearch(value)
             paging.setPage(1)
           }} />
-        )}
+          <Button className="account-filter-toggle with-sidebar:hidden" size="icon" variant="outline" aria-label="筛选和排序"
+            aria-controls="account-controls" aria-expanded={filtersOpen} data-active={!!selectedSite || sortBy !== 'name'}
+            onClick={() => setFiltersOpen(!filtersOpen)}><ListFilter /></Button>
+        </>}
       </PageHead>
       <Card asChild><section className="panel accounts-panel">
         {rows.length > 0 && <div className="account-toolbar">
@@ -167,37 +172,38 @@ export function Accounts() {
               { key: 'attention', label: statuses.attention, count: counts.attention, tone: 'warning' },
             ] satisfies StatTile<Status>[]}
           />
-          <div className="account-controls">
+          <div className="account-controls" id="account-controls" data-open={filtersOpen}>
             {sites.length > 1 && (
-              <NativeSelect aria-label="按站点筛选" value={siteFilter} onChange={e => { setSiteFilter(e.target.value); paging.setPage(1) }}>
+              <NativeSelect aria-label="按站点筛选" value={selectedSite} onChange={e => { setSiteFilter(e.target.value); paging.setPage(1) }}>
                 <option value="">全部站点</option>
                 {sites.map(site => <option key={site.site_id} value={site.site_id}>{site.name}</option>)}
               </NativeSelect>
             )}
             <NativeSelect aria-label="排序方式" value={sortBy} onChange={e => { setSortBy(e.target.value as SortMode); paging.setPage(1) }}>
-              <option value="name">按名称排序</option>
-              <option value="balance_desc">按余额从高到低</option>
-              <option value="next_due">按执行时间最近</option>
+              <option value="name">名称排序</option>
+              <option value="balance_desc">余额从高到低</option>
+              <option value="next_due">下次执行优先</option>
             </NativeSelect>
           </div>
         </div>}
         {!rows.length ? (
-          <Empty icon={UsersRound} title="还没有账号" detail="进入站点详情即可添加账号。">
-            <TextLink href="/sites">前往站点与账号</TextLink>
+          <Empty icon={UsersRound} title="暂无账号">
+            <TextLink href="/sites">前往站点添加</TextLink>
           </Empty>
         ) : matches.length === 0 ? (
-          <Empty icon={UsersRound} title="没有匹配的账号" detail="可调整今日状态、站点或搜索条件。" />
+          <Empty icon={UsersRound} title="无匹配结果">
+            <Button variant="outline" size="sm" onClick={resetFilters}><RotateCcw />重置筛选</Button>
+          </Empty>
         ) : (
           <div className="table-scroll">
             <Table className="accounts-table" aria-label="全部账号">
               <TableHeader>
                 <TableRow>
-                  <TableHead>账号名</TableHead>
+                  <TableHead>账号</TableHead>
                   <TableHead>站点</TableHead>
                   <TableHead column="status">今日状态</TableHead>
                   <TableHead column="amount">余额（USD）</TableHead>
-                  <TableHead column="time" data-field="last-run">最近运行时间</TableHead>
-                  <TableHead column="time" data-field="next-run">下次运行时间</TableHead>
+                  <TableHead column="time">下次执行</TableHead>
                   <TableHead column="actions">操作</TableHead>
                 </TableRow>
               </TableHeader>
